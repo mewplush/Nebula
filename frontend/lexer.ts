@@ -1,9 +1,7 @@
-declare function require(name: string)
-const Deno = require('deno')
-
 
 export enum TokenType {
     // Literais
+    Null,
     Number,
     String,
     Identifier,
@@ -16,11 +14,13 @@ export enum TokenType {
     Equals, // = 
     OpenParen, // (
     CloseParen, // )
+    Quotes, // "" || ''
     EOF
 }
 
 const KEYWORDS: Record<string, TokenType> = {
-    definir: TokenType.Definir
+    definir: TokenType.Definir,
+    nulo: TokenType.Null,
 }
 
 export interface Token {
@@ -55,6 +55,7 @@ export class detect {
 export function tokenize(sourceCode: string): Token[] {
     const tokens = new Array<Token>;
     const src = sourceCode.split("");
+    let string_start = false;
     let pos = 0
     const detector = new detect()
     while (src.length > 0) {
@@ -65,6 +66,11 @@ export function tokenize(sourceCode: string): Token[] {
         else if (src[0] == ")") {
             tokens.push(token(src.shift(), TokenType.CloseParen, pos, pos + 1));
             pos++;
+        }
+        else if (src[0] == "'" || src[0] == '"') {
+            tokens.push(token(src.shift(), TokenType.Quotes, pos, pos + 1));
+            pos++;
+            string_start = true;
         }
         else if (src[0] == "+" || src[0] == "-" || src[0] == "*" || src[0] == "/") {
             tokens.push(token(src.shift(), TokenType.BinaryOperator, pos, pos + 1));
@@ -77,7 +83,7 @@ export function tokenize(sourceCode: string): Token[] {
         else {
             if (detector.isint(src[0])) {
                 let num = "";
-                let start_pos = pos;
+                const start_pos = pos;
                 while (src.length > 0 && detector.isint(src[0])) {
                     num += src.shift();
                     pos++;
@@ -90,14 +96,19 @@ export function tokenize(sourceCode: string): Token[] {
                 let ident = "";
                 let start_pos = pos;
 
-                while (src.length > 0 && detector.isalpha(src[0])) {
+                while (src.length > 0 && detector.isalpha(src[0]) && (src[0] != "'" && src[0] != '"')) {
                     ident += src.shift();
                     pos++;
                 }
                 
                 
                 const reserved = KEYWORDS[ident];
-                if (reserved) {
+                if (string_start) {
+                    tokens.push(token(ident, TokenType.String, start_pos, pos));
+                    pos++;
+                    string_start = false;
+                }
+                else if (reserved) {
                     tokens.push(token(ident, reserved, start_pos, pos))
                     pos++;
                 } else {

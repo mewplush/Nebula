@@ -2,7 +2,9 @@ export type NodeType =
     | "Program"
     | "NumericLiteral"
     | "Identifier"
-    | "BinaryExpr";
+    | "BinaryExpr"
+    | "StringLiteral"
+    | "NullLiteral";
 
 
 export interface Stmt {
@@ -43,6 +45,15 @@ export interface NumericLiteral extends Expr {
     end_pos: number;
 }
 
+export interface NullLiteral extends Expr {
+    kind: "NullLiteral";
+    value: "null"
+}
 
-
+export interface StringLiteral extends Expr {
+    kind: "StringLiteral";
+    value: string;
+    start_pos: number;
+    end_pos: number;
+}
 
