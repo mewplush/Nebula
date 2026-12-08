@@ -126,7 +126,8 @@ pub fn compile_source(file: &str, source: &str) -> Result<IRModule, NebError> {
 
 pub fn compile_ast(stmts: &[Stmt], file: &str) -> Result<IRModule, NebError> {
     let res = resolve(stmts, file)?;
-    let mut lw = Lowerer { res: &res, funcs: Vec::new() };
+    let mut lw = Lowerer { res: &res, funcs: Vec::new(), class_names: Default::default() };
+    collect_class_names(stmts, &mut lw.class_names);
     // função 0 = <main> (reservada primeiro)
     lw.funcs.push(IRFunction::default());
     let mut ctx = FnCtx::new(res.main_slots, false, Vec::new());
@@ -190,6 +191,56 @@ impl FnCtx {
 struct Lowerer<'a> {
     res: &'a Resolution,
     funcs: Vec<IRFunction>,
+    /// Nomes de classes e imports do módulo: alvo de `.mapear(...)` com
+    /// nome de classe/módulo é chamada estática, não o MapCall de lista.
+    class_names: std::collections::HashSet<String>,
+}
+
+fn collect_class_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
+    fn expr(e: &Expr, out: &mut std::collections::HashSet<String>) {
+        match e {
+            Expr::Lambda { body, .. } => stmt(body, out),
+            Expr::Call { callee, args, .. } => { expr(callee, out); for a in args { expr(a, out); } }
+            Expr::Member { target, .. } => expr(target, out),
+            Expr::Index { target, index, .. } => { expr(target, out); expr(index, out); }
+            Expr::Binary { left, right, .. } => { expr(left, out); expr(right, out); }
+            Expr::Unary { expr: inner, .. } => expr(inner, out),
+            Expr::List(items, _) => for it in items { expr(it, out); }
+            Expr::Dict(pairs, _) => for (k, v) in pairs { expr(k, out); expr(v, out); }
+            Expr::IfExpr { cond, then_b, else_b, .. } => { expr(cond, out); expr(then_b, out); expr(else_b, out); }
+            Expr::Assign { value, .. } => expr(value, out),
+            _ => {}
+        }
+    }
+    fn stmt(st: &Stmt, out: &mut std::collections::HashSet<String>) {
+        match st {
+            Stmt::ClassDef { name, methods, .. } => {
+                out.insert(name.clone());
+                for m in methods { stmt(m, out); }
+            }
+            Stmt::Import { names, alias, .. } => {
+                for n in names { out.insert(n.clone()); }
+                if let Some(a) = alias { out.insert(a.clone()); }
+            }
+            Stmt::FuncDef { body, .. } => for s in body { stmt(s, out); },
+            Stmt::Decl { value, .. } => expr(value, out),
+            Stmt::If { cond, then_body, else_body, .. } => { expr(cond, out); for s in then_body { stmt(s, out); } for s in else_body { stmt(s, out); } }
+            Stmt::While { cond, body, .. } => { expr(cond, out); for s in body { stmt(s, out); } }
+            Stmt::Expr(e) => expr(e, out),
+            Stmt::Assign { value, .. } => expr(value, out),
+            Stmt::Block(body) => for s in body { stmt(s, out); },
+            Stmt::ForEach { iter, body, .. } => { expr(iter, out); for s in body { stmt(s, out); } }
+            Stmt::ForRange { start, end, step, body, .. } => {
+                expr(start, out); expr(end, out);
+                if let Some(s) = step { expr(s, out); }
+                for s in body { stmt(s, out); }
+            }
+            Stmt::TryCatch { try_body, catch_body, .. } => { for s in try_body { stmt(s, out); } for s in catch_body { stmt(s, out); } }
+            Stmt::Return(Some(e), _) => expr(e, out),
+            _ => {}
+        }
+    }
+    for s in stmts { stmt(s, out); }
 }
 
 enum CallableBody<'a> {
@@ -712,7 +763,9 @@ impl<'a> Lowerer<'a> {
                 if let Expr::Member { target, name, pos: mpos } = &**callee {
                     let is_map = matches!(name.as_str(), "map" | "mapear");
                     let is_filter = matches!(name.as_str(), "filtrar" | "filter");
-                    if (is_map || is_filter) && !args.is_empty() {
+                    // Alvo nome.de.classe/import é chamada estática, não map de lista.
+                    let alvo_e_classe = matches!(&**target, Expr::Var(vn, _) if self.class_names.contains(vn));
+                    if (is_map || is_filter) && !args.is_empty() && !alvo_e_classe {
                         let tr = self.expr(ctx, target);
                         let fr = self.expr(ctx, &args[0]);
                         let d = ctx.fresh();
@@ -1090,7 +1143,7 @@ impl IRInterp {
     pub fn call_value_ir(&mut self, cal: Value, args: Vec<Value>, pos: Pos, file: &str) -> IResult {
         match cal {
             Value::IRClosure(c) => self.exec_func(&c, args, pos),
-            Value::Native(f) => f(args).map_err(|m| NebError::runtime(m, file, Some(pos))),
+            Value::Native(f) => f(args).map_err(|e| e.to_neb_error(file, Some(pos))),
             Value::Class(cls) => self.instantiate(&cls, args, pos, file),
             _ => Err(NebError::runtime("Tentativa de chamar um valor que não é função", file, Some(pos))),
         }
@@ -1143,7 +1196,7 @@ impl IRInterp {
         let toks = crate::lexer::Lexer::new(&path_str, &src).tokenize()?;
         let ast = crate::parser::Parser::new_with_file(toks, &path_str).parse()?;
         let ast: Vec<Stmt> = ast.into_iter().filter(|st| match st {
-            Stmt::FuncDef { .. } | Stmt::ClassDef { .. } | Stmt::Import { .. } => true,
+            Stmt::FuncDef { .. } | Stmt::ClassDef { .. } | Stmt::EnumDecl { .. } | Stmt::Import { .. } => true,
             Stmt::Decl { value, .. } => is_pure(value),
             _ => false,
         }).collect();

@@ -133,6 +133,36 @@ classe Lowerer
   construtor(res)
     esse.res = res
     esse.funcs = []
+    esse.classes_mapa = []
+  fim
+
+  função coletar_classes_mapa(no)
+    se tipo(no) == "dicionário" então
+      se contem(chaves(no), "t") então
+        se no.t == "class" então
+          esse.classes_mapa.colocar(no.nome)
+        fim
+        se no.t == "import" então
+          para cada nm em no.nomes faca
+            esse.classes_mapa.colocar(nm)
+          fim
+          se no.apelido != nulo então
+            esse.classes_mapa.colocar(no.apelido)
+          fim
+        fim
+      fim
+      para cada v em valores(no) faca
+        esse.coletar_classes_mapa(v)
+      fim
+    senão se tipo(no) == "lista" então
+      para cada item em no faca
+        esse.coletar_classes_mapa(item)
+      fim
+    fim
+  fim
+
+  função alvo_e_classe_mapa(alvo)
+    retornar alvo.t == "var" e contem(esse.classes_mapa, alvo.nome)
   fim
 
   função finish_func(ctx)
@@ -863,7 +893,7 @@ classe Lowerer
       declarar nome_m = alvo_m.nome
       declarar eh_map = nome_m == "map" ou nome_m == "mapear"
       declarar eh_filtro = nome_m == "filtrar" ou nome_m == "filter"
-      se (eh_map ou eh_filtro) e tamanho(no.args) != 0 entao
+      se (eh_map ou eh_filtro) e tamanho(no.args) != 0 e nao esse.alvo_e_classe_mapa(alvo_m.alvo) entao
         declarar trm = esse.expr(ctx, alvo_m.alvo)
         declarar frm = esse.expr(ctx, no.args[0])
         declarar dm2 = ctx.fresh()
@@ -895,6 +925,7 @@ fim
 funcao compilar_ast(stmts, arquivo)
   declarar res = resolver_programa(stmts)
   declarar lw = Lowerer(res)
+  lw.coletar_classes_mapa(stmts)
   lw.funcs.colocar(func_padrao())
   declarar ctx0 = FnCtx(res.main_slots, falso, [])
   lw.stmts(ctx0, stmts)
