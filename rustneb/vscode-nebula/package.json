@@ -2,7 +2,7 @@
   "name": "nebula-language",
   "displayName": "Nebula",
   "description": "Sintaxe, diagnósticos e IntelliSense para a linguagem Nebula (.neb) via `neb lsp`",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "mewplush",
   "engines": {
     "vscode": "^1.82.0"
@@ -70,6 +70,11 @@
       {
         "command": "nebula.restartServer",
         "title": "Nebula: Reiniciar servidor",
+        "category": "Nebula"
+      },
+      {
+        "command": "nebula.restartCommand",
+        "title": "Nebula: Reiniciar servidor LSP",
         "category": "Nebula"
       },
       {

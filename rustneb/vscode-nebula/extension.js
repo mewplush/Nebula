@@ -14,7 +14,7 @@ function serverCommand() {
 	return cmd === 'nebula' ? 'neb' : cmd;
 }
 
-function activate() {
+function activate(context) {
 	outputChannel = window.createOutputChannel('Nebula LSP');
 	const command = serverCommand();
 	const args = workspace.getConfiguration('nebula').get('serverArgs', ['lsp']);
@@ -39,6 +39,7 @@ function activate() {
 			await client.stop();
 		} catch (e) { /* já parado */ }
 		client = new LanguageClient('nebula', 'Nebula', serverOptions, clientOptions);
+		if (context) context.subscriptions.push(client);
 		await client.start().catch((error) => {
 			window.showErrorMessage(
 				`Não consegui reiniciar o servidor da Nebula (${command} ${args.join(' ')}): ${error.message}`
@@ -54,10 +55,16 @@ function activate() {
 		);
 	});
 
-	commands.registerCommand('nebula.restartServer', restart);
-	commands.registerCommand('nebula.showServerLog', () => outputChannel.show());
-	commands.registerCommand('nebula.runFile', () => runNebCommand('run'));
-	commands.registerCommand('nebula.buildExe', () => runNebCommand('build'));
+	// Alias legado: documentações/teclas antigas chamam nebula.restartCommand.
+	const disposables = [
+		commands.registerCommand('nebula.restartServer', restart),
+		commands.registerCommand('nebula.restartCommand', restart),
+		commands.registerCommand('nebula.showServerLog', () => outputChannel.show()),
+		commands.registerCommand('nebula.runFile', () => runNebCommand('run')),
+		commands.registerCommand('nebula.buildExe', () => runNebCommand('build')),
+		client,
+	];
+	if (context) context.subscriptions.push(...disposables);
 }
 
 function runNebCommand(verb) {
