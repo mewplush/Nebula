@@ -1,0 +1,1515 @@
+# Parser do nebforge (Stage 8.2): porta fiel de rustneb/src/parser.rs,
+# com classe Parser encapsulando o estado (sub-parse de interpolações ok).
+
+importar TipoToken, tokenizar_bytes, tokenizar_cps, codificar de lexer
+
+classe Parser
+  construtor(toks)
+    esse.toks = toks
+    esse.i = 0
+    esse.nextid = 0
+  fim
+
+  função posicao_atual()
+    se esse.i >= tamanho(esse.toks) entao
+      retornar [0, 0]
+    fim
+    declarar t = esse.toks[esse.i]
+    retornar [t.linha, t.coluna]
+  fim
+
+  função err1(msg)
+    declarar pp = esse.posicao_atual()
+    retornar texto(pp[0]) + ":" + texto(pp[1]) + ":" + msg
+  fim
+
+  função falhar(msg)
+    declarar m = esse.err1(msg)
+    levantar "ErroSintaxe", m
+  fim
+
+  função novo_no(t, l, c)
+    declarar id = esse.nextid
+    esse.nextid += 1
+    retornar {t: t, id: id, l: l, c: c}
+  fim
+
+  função peek()
+    se esse.i >= tamanho(esse.toks) entao
+      retornar esse.toks[tamanho(esse.toks) - 1]
+    fim
+    retornar esse.toks[esse.i]
+  fim
+
+  função avancar()
+    se esse.i >= tamanho(esse.toks) entao
+      retornar esse.toks[tamanho(esse.toks) - 1]
+    fim
+    declarar t = esse.toks[esse.i]
+    esse.i += 1
+    retornar t
+  fim
+
+  função eat_newlines()
+    enquanto esse.peek().kind == TipoToken.NEWLINE faca
+      esse.avancar()
+    fim
+  fim
+
+  função at_kw(w)
+    declarar t = esse.peek()
+    retornar t.kind == TipoToken.KW e t.valor == w
+  fim
+
+  função eat_kw(w)
+    se esse.at_kw(w) entao
+      esse.avancar()
+      retornar verdadeiro
+    fim
+    retornar falso
+  fim
+
+  função expect_kw(w)
+    se esse.at_kw(w) entao
+      esse.avancar()
+      retornar
+    fim
+    esse.falhar("Esperava-se '" + w + "'")
+  fim
+
+  função expect_kw_fim_at(ctx, inicio)
+    se esse.at_kw("fim") entao
+      esse.avancar()
+      retornar
+    fim
+    declarar pp = esse.posicao_atual()
+    levantar "ErroSintaxe", texto(pp[0]) + ":" + texto(pp[1]) + ":Esperava-se 'fim' para fechar '" + ctx + "' (iniciado na linha " + texto(inicio.linha) + ")"
+  fim
+
+  função ident_ou_kw()
+    declarar t = esse.peek()
+    se t.kind == TipoToken.IDENT ou t.kind == TipoToken.KW entao
+      esse.avancar()
+      retornar t.valor
+    fim
+    retornar nulo
+  fim
+
+  função collect_type()
+    declarar partes = []
+    declarar prof = 0
+    enquanto verdadeiro faca
+      declarar t = esse.peek()
+      se t.kind == TipoToken.LBRACKET entao
+        prof += 1
+        partes.colocar("[")
+        esse.avancar()
+      senão se t.kind == TipoToken.RBRACKET entao
+        se prof == 0 entao
+          quebrar
+        fim
+        prof -= 1
+        partes.colocar("]")
+        esse.avancar()
+      senão se t.kind == TipoToken.IDENT ou t.kind == TipoToken.KW entao
+        partes.colocar(t.valor)
+        esse.avancar()
+      senão se t.kind == TipoToken.DOT entao
+        partes.colocar(".")
+        esse.avancar()
+      senão se t.kind == TipoToken.COMMA e prof > 0 entao
+        partes.colocar(",")
+        esse.avancar()
+      senão se t.kind == TipoToken.STAR entao
+        partes.colocar("*")
+        esse.avancar()
+      senão
+        quebrar
+      fim
+    fim
+    retornar partes.juntar("")
+  fim
+
+  função parse_type_annotation()
+    se esse.peek().kind == TipoToken.COLON entao
+      esse.avancar()
+    fim
+    declarar s = esse.collect_type()
+    se s == "" entao
+      retornar nulo
+    fim
+    retornar s
+  fim
+
+  função eh_fim_stmt()
+    declarar t = esse.peek()
+    se t.kind == TipoToken.NEWLINE entao
+      retornar verdadeiro
+    fim
+    se t.kind == TipoToken.EOF entao
+      retornar verdadeiro
+    fim
+    se t.kind == TipoToken.KW entao
+      declarar k = t.valor
+      se k != "verdadeiro" e k != "falso" e k != "nulo" e k != "super" e k != "e" e k != "ou" e k != "não" e k != "nao" entao
+        retornar verdadeiro
+      fim
+    fim
+    retornar falso
+  fim
+
+  função programa()
+    declarar stmts = []
+    esse.eat_newlines()
+    enquanto esse.peek().kind != TipoToken.EOF faca
+      declarar st = esse.stmt()
+      se st != nulo entao
+        stmts.colocar(st)
+      fim
+      esse.eat_newlines()
+    fim
+    retornar stmts
+  fim
+
+  função stmt()
+    esse.eat_newlines()
+    declarar t = esse.peek()
+    se t.kind == TipoToken.KW entao
+      declarar k = t.valor
+      se k == "declarar" entao
+        retornar esse.decl()
+      senão se k == "se" entao
+        retornar esse.if_stmt()
+      senão se k == "enquanto" entao
+        retornar esse.while_stmt()
+      senão se k == "função" ou k == "funcao" entao
+        retornar esse.func_def()
+      senão se k == "construtor" entao
+        retornar esse.method_ctor()
+      senão se k == "retornar" entao
+        retornar esse.return_stmt()
+      senão se k == "classe" entao
+        retornar esse.class_def()
+      senão se k == "enum" entao
+        retornar esse.enum_def()
+      senão se k == "para" entao
+        retornar esse.for_each()
+      senão se k == "caminhando" entao
+        retornar esse.for_range()
+      senão se k == "tentar" entao
+        retornar esse.try_stmt()
+      senão se k == "comparar" entao
+        retornar esse.switch_stmt()
+      senão se k == "quebrar" ou k == "parar" entao
+        declarar p = esse.avancar()
+        declarar no = esse.novo_no("break", p.linha, p.coluna)
+        esse.eat_newlines()
+        retornar no
+      senão se k == "continuar" entao
+        declarar p = esse.avancar()
+        declarar no = esse.novo_no("continue", p.linha, p.coluna)
+        esse.eat_newlines()
+        retornar no
+      senão se k == "importar" entao
+        retornar esse.import_stmt()
+      senão se k == "conferir" entao
+        retornar esse.conferir_stmt()
+      senão se k == "levantar" entao
+        retornar esse.raise_stmt()
+      fim
+    fim
+
+    declarar p0 = esse.peek()
+    declarar expr0 = esse.expr()
+
+    se esse.peek().kind == TipoToken.EQ entao
+      esse.avancar()
+      declarar valor = esse.expr()
+      se expr0.t == "var" entao
+        declarar no = esse.novo_no("assign", expr0.l, expr0.c)
+        no.nome = expr0.nome
+        no.valor = valor
+        esse.eat_newlines()
+        retornar no
+      senão se expr0.t == "member" entao
+        declarar no = esse.novo_no("memberassign", expr0.l, expr0.c)
+        no.alvo = expr0.alvo
+        no.nome = expr0.nome
+        no.valor = valor
+        esse.eat_newlines()
+        retornar no
+      senão se expr0.t == "index" entao
+        declarar no = esse.novo_no("indexassign", expr0.l, expr0.c)
+        no.alvo = expr0.alvo
+        no.indice = expr0.indice
+        no.valor = valor
+        esse.eat_newlines()
+        retornar no
+      fim
+      esse.falhar("Alvo de atribuição inválido")
+    fim
+
+    se esse.peek().kind == TipoToken.PLUSEQ ou esse.peek().kind == TipoToken.MINUSEQ entao
+      declarar op_tok = esse.peek()
+      declarar op = "+"
+      se op_tok.kind == TipoToken.MINUSEQ entao
+        op = "-"
+      fim
+      esse.avancar()
+      declarar rhs = esse.expr()
+      se expr0.t == "var" entao
+        declarar esq = esse.novo_no("var", expr0.l, expr0.c)
+        esq.nome = expr0.nome
+        declarar bn = esse.novo_no("bin", op_tok.linha, op_tok.coluna)
+        bn.op = op
+        bn.esq = esq
+        bn.dir = rhs
+        declarar no = esse.novo_no("assign", expr0.l, expr0.c)
+        no.nome = expr0.nome
+        no.valor = bn
+        esse.eat_newlines()
+        retornar no
+      senão se expr0.t == "member" entao
+        declarar esq2 = esse.novo_no("member", expr0.l, expr0.c)
+        esq2.alvo = expr0.alvo
+        esq2.nome = expr0.nome
+        declarar bn2 = esse.novo_no("bin", op_tok.linha, op_tok.coluna)
+        bn2.op = op
+        bn2.esq = esq2
+        bn2.dir = rhs
+        declarar no = esse.novo_no("memberassign", expr0.l, expr0.c)
+        no.alvo = expr0.alvo
+        no.nome = expr0.nome
+        no.valor = bn2
+        esse.eat_newlines()
+        retornar no
+      fim
+      esse.falhar("Alvo de atribuição inválido")
+    fim
+
+    declarar no2 = esse.novo_no("expr", p0.linha, p0.coluna)
+    no2.expr = expr0
+    esse.eat_newlines()
+    
+    retornar no2
+  fim
+
+  função decl()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar eh_const = esse.eat_kw("constante")
+    declarar tk_nome = esse.avancar()
+    se tk_nome.kind != TipoToken.IDENT e tk_nome.kind != TipoToken.KW entao
+      esse.falhar("Esperava-se nome da variável após 'declarar'")
+    fim
+    declarar nome = tk_nome.valor
+    declarar tipo = nulo
+    se esse.peek().kind == TipoToken.COLON entao
+      tipo = esse.parse_type_annotation()
+    fim
+    se esse.peek().kind == TipoToken.EQ ou esse.peek().kind == TipoToken.ARROW entao
+      esse.avancar()
+    senão se esse.at_kw("como") entao
+      esse.avancar()
+    senão
+      esse.falhar("Esperava-se '=', '=>' ou 'como' na declaração")
+    fim
+    declarar valor = esse.expr()
+    declarar no = esse.novo_no("decl", p.linha, p.coluna)
+    no.nome = nome
+    no.tipo = tipo
+    no.valor = valor
+    no.eh_const = eh_const
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função stmts_until(terminadores)
+    declarar out = []
+    esse.eat_newlines()
+    enquanto esse.peek().kind != TipoToken.EOF faca
+      declarar tk = esse.peek()
+      se tk.kind == TipoToken.KW e contem(terminadores, tk.valor) entao
+        quebrar
+      fim
+      declarar st = esse.stmt()
+      se st != nulo entao
+        out.colocar(st)
+      fim
+      esse.eat_newlines()
+    fim
+    retornar out
+  fim
+
+  função block()
+    retornar esse.stmts_until(["fim"])
+  fim
+
+  função if_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar cond = esse.expr()
+    se esse.at_kw("então") ou esse.at_kw("entao") ou esse.at_kw("faça") ou esse.at_kw("faca") entao
+      esse.avancar()
+    fim
+    declarar bloco_entao = esse.stmts_until(["senão", "senao", "fim"])
+    declarar bloco_senao = []
+    se esse.at_kw("senão") ou esse.at_kw("senao") entao
+      esse.avancar()
+      se esse.at_kw("se") entao
+        bloco_senao.colocar(esse.if_stmt())
+        declarar no0 = esse.novo_no("if", p.linha, p.coluna)
+        no0.cond = cond
+        no0.bloco_entao = bloco_entao
+        no0.bloco_senao = bloco_senao
+        esse.eat_newlines()
+        retornar no0
+      fim
+      bloco_senao = esse.stmts_until(["fim"])
+    fim
+    esse.expect_kw_fim_at("se", p)
+    declarar no = esse.novo_no("if", p.linha, p.coluna)
+    no.cond = cond
+    no.bloco_entao = bloco_entao
+    no.bloco_senao = bloco_senao
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função while_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar cond = esse.expr()
+    se esse.at_kw("faça") ou esse.at_kw("faca") entao
+      esse.avancar()
+    fim
+    declarar corpo = esse.block()
+    esse.expect_kw_fim_at("enquanto", p)
+    declarar no = esse.novo_no("while", p.linha, p.coluna)
+    no.cond = cond
+    no.corpo = corpo
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função for_each()
+    declarar p = esse.peek()
+    esse.avancar()
+    esse.expect_kw("cada")
+    declarar tk = esse.avancar()
+    se tk.kind != TipoToken.IDENT entao
+      esse.falhar("Esperava-se variável no 'para cada'")
+    fim
+    declarar var = tk.valor
+    se esse.at_kw("em") entao
+      esse.avancar()
+    senão
+      esse.falhar("Esperava-se 'em' no 'para cada'")
+    fim
+    declarar iter = esse.expr()
+    se esse.at_kw("faça") ou esse.at_kw("faca") entao
+      esse.avancar()
+    fim
+    declarar corpo = esse.block()
+    esse.expect_kw_fim_at("para", p)
+    declarar no = esse.novo_no("for", p.linha, p.coluna)
+    no.var = var
+    no.iter = iter
+    no.corpo = corpo
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função for_range()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar tk = esse.peek()
+    se tk.kind != TipoToken.IDENT entao
+      esse.falhar("Esperava-se identificador no 'caminhando'")
+    fim
+    esse.avancar()
+    declarar var = tk.valor
+    se esse.at_kw("de") ou esse.peek().kind == TipoToken.EQ ou esse.peek().kind == TipoToken.ARROW entao
+      esse.avancar()
+    fim
+    declarar inicio = esse.expr()
+    se esse.at_kw("até") ou esse.at_kw("ate") entao
+      esse.avancar()
+    senão
+      esse.falhar("Esperava-se 'até' no caminhando")
+    fim
+    declarar fim_expr = esse.expr()
+    declarar passo = nulo
+    se esse.at_kw("mudando") ou esse.at_kw("passo") entao
+      esse.avancar()
+      passo = esse.expr()
+    fim
+    se esse.at_kw("faça") ou esse.at_kw("faca") entao
+      esse.avancar()
+    fim
+    declarar corpo = esse.block()
+    esse.expect_kw_fim_at("caminhando", p)
+    declarar no = esse.novo_no("forrange", p.linha, p.coluna)
+    no.var = var
+    no.inicio = inicio
+    no.fim = fim_expr
+    no.passo = passo
+    no.corpo = corpo
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função try_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar corpo = esse.stmts_until(["capturar", "fim"])
+    declarar erro = nulo
+    declarar bloco_capturar = []
+    se esse.at_kw("capturar") entao
+      esse.avancar()
+      se esse.peek().kind == TipoToken.IDENT entao
+        erro = esse.avancar().valor
+      fim
+      bloco_capturar = esse.stmts_until(["fim"])
+    fim
+    esse.expect_kw_fim_at("tentar", p)
+    declarar no = esse.novo_no("try", p.linha, p.coluna)
+    no.corpo = corpo
+    no.erro = erro
+    no.bloco_capturar = bloco_capturar
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função switch_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar expr_e = esse.expr()
+    esse.eat_newlines()
+    declarar casos = []
+    declarar padrao = nulo
+    enquanto esse.at_kw("caso") faca
+      esse.avancar()
+      declarar val = esse.expr()
+      se esse.at_kw("então") ou esse.at_kw("entao") ou esse.at_kw("faça") ou esse.at_kw("faca") entao
+        esse.avancar()
+      fim
+      declarar corpo = esse.stmts_until(["caso", "senão", "senao", "outro", "fim"])
+      casos.colocar([val, corpo])
+      esse.eat_newlines()
+    fim
+    se esse.at_kw("senão") ou esse.at_kw("senao") ou esse.at_kw("outro") entao
+      esse.avancar()
+      padrao = esse.stmts_until(["fim"])
+    fim
+    esse.expect_kw_fim_at("comparar", p)
+    declarar no = esse.novo_no("switch", p.linha, p.coluna)
+    no.expr = expr_e
+    no.casos = casos
+    no.padrao = padrao
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função raise_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar primeiro = esse.expr()
+    declarar no = esse.novo_no("raise", p.linha, p.coluna)
+    se esse.peek().kind == TipoToken.COMMA ou esse.at_kw("detalhes") entao
+      esse.avancar()
+      no.nome = primeiro
+      no.dets = esse.expr()
+    senão
+      declarar nome_pad = esse.novo_no("str", p.linha, p.coluna)
+      nome_pad.v = "Erro"
+      no.nome = nome_pad
+      no.dets = primeiro
+    fim
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função conferir_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar cond = esse.expr()
+    declarar msg1 = nulo
+    declarar nome1 = nulo
+    se esse.at_kw("usando") entao
+      esse.avancar()
+      nome1 = esse.expr()
+    fim
+    se esse.at_kw("detalhes") entao
+      esse.avancar()
+      msg1 = esse.expr()
+    fim
+    declarar no = esse.novo_no("conferir", p.linha, p.coluna)
+    no.cond = cond
+    no.msg = msg1
+    no.nome = nome1
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função import_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar nomes = []
+    declarar primeiro = esse.ident_ou_kw()
+    se primeiro == nulo entao
+      esse.falhar("Esperava-se nome do módulo")
+    fim
+    nomes.colocar(primeiro)
+    enquanto esse.peek().kind == TipoToken.COMMA faca
+      esse.avancar()
+      declarar nx = esse.ident_ou_kw()
+      se nx == nulo entao
+        esse.falhar("Esperava-se nome após ','")
+      fim
+      nomes.colocar(nx)
+    fim
+    se esse.at_kw("de") entao
+      esse.avancar()
+      declarar tk_mod = esse.avancar()
+      se tk_mod.kind != TipoToken.IDENT e tk_mod.kind != TipoToken.KW entao
+        esse.falhar("Esperava-se nome do módulo após 'de'")
+      fim
+      declarar modulo = tk_mod.valor
+      declarar no = esse.novo_no("import", p.linha, p.coluna)
+      no.nomes = nomes
+      no.modulo = modulo
+      no.apelido = nulo
+      esse.eat_newlines()
+      retornar no
+    fim
+    se tamanho(nomes) == 1 entao
+      declarar modulo2 = nomes[0]
+      declarar apelido = nulo
+      se esse.at_kw("como") entao
+        esse.avancar()
+        apelido = esse.ident_ou_kw()
+        se apelido == nulo entao
+          esse.falhar("Esperava-se apelido após 'como'")
+        fim
+      fim
+      declarar no2 = esse.novo_no("import", p.linha, p.coluna)
+      no2.nomes = []
+      no2.modulo = modulo2
+      no2.apelido = apelido
+      esse.eat_newlines()
+      retornar no2
+    fim
+    esse.falhar("Esperava-se 'de' no importar")
+  fim
+
+  função param_list()
+    se esse.peek().kind != TipoToken.LPAREN entao
+      esse.falhar("Esperava-se '('")
+    fim
+    esse.avancar()
+    declarar params = []
+    declarar tipos = []
+    declarar padroes = []
+    se esse.peek().kind != TipoToken.RPAREN entao
+      enquanto verdadeiro faca
+        declarar tk = esse.avancar()
+        se tk.kind != TipoToken.IDENT e tk.kind != TipoToken.KW entao
+          esse.falhar("Esperava-se nome do parâmetro")
+        fim
+        declarar nome = tk.valor
+        declarar tp = nulo
+        se esse.peek().kind == TipoToken.COLON entao
+          tp = esse.parse_type_annotation()
+        fim
+        declarar pad = nulo
+        se esse.peek().kind == TipoToken.EQ entao
+          esse.avancar()
+          pad = esse.expr()
+        fim
+        params.colocar(nome)
+        tipos.colocar(tp)
+        padroes.colocar(pad)
+        se esse.peek().kind == TipoToken.COMMA entao
+          esse.avancar()
+          esse.eat_newlines()
+        senão
+          quebrar
+        fim
+      fim
+    fim
+    se esse.peek().kind != TipoToken.RPAREN entao
+      esse.falhar("Esperava-se ')'")
+    fim
+    esse.avancar()
+    declarar tiporet = nulo
+    se esse.peek().kind == TipoToken.RARROW entao
+      esse.avancar()
+      declarar tr = esse.collect_type()
+      se tr != "" entao
+        tiporet = tr
+      fim
+    fim
+    retornar [params, tipos, padroes, tiporet]
+  fim
+
+  função func_def()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar nome = "<anon>"
+    se esse.peek().kind == TipoToken.IDENT entao
+      nome = esse.avancar().valor
+    fim
+    se esse.at_kw("usando") entao
+      esse.avancar()
+    fim
+    declarar sig = esse.param_list()
+    declarar no = esse.novo_no("func", p.linha, p.coluna)
+    no.nome = nome
+    no.params = sig[0]
+    no.tipos = sig[1]
+    no.padroes = sig[2]
+    no.tiporet = sig[3]
+    se esse.peek().kind == TipoToken.ARROW entao
+      esse.avancar()
+      declarar ret = esse.novo_no("return", p.linha, p.coluna)
+      ret.valor = esse.expr()
+      no.corpo = [ret]
+    senão
+      no.corpo = esse.block()
+      esse.expect_kw_fim_at("função", p)
+    fim
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função method_ctor()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar sig = esse.param_list()
+    declarar no = esse.novo_no("func", p.linha, p.coluna)
+    no.nome = "construtor"
+    no.params = sig[0]
+    no.tipos = sig[1]
+    no.padroes = sig[2]
+    no.tiporet = sig[3]
+    se esse.peek().kind == TipoToken.ARROW entao
+      esse.avancar()
+      declarar ret = esse.novo_no("return", p.linha, p.coluna)
+      ret.valor = esse.expr()
+      no.corpo = [ret]
+    senão
+      no.corpo = esse.block()
+      esse.expect_kw_fim_at("construtor", p)
+    fim
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função return_stmt()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar valor = nulo
+    se nao esse.eh_fim_stmt() entao
+      valor = esse.expr()
+    fim
+    declarar no = esse.novo_no("return", p.linha, p.coluna)
+    no.valor = valor
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função class_def()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar tk = esse.avancar()
+    se tk.kind != TipoToken.IDENT entao
+      esse.falhar("Esperava-se nome da classe")
+    fim
+    declarar nome = tk.valor
+    declarar pai = nulo
+    se esse.at_kw("extende") entao
+      esse.avancar()
+      declarar tk2 = esse.avancar()
+      se tk2.kind == TipoToken.IDENT entao
+        pai = tk2.valor
+      fim
+    fim
+    esse.eat_newlines()
+    declarar metodos = []
+    enquanto nao esse.at_kw("fim") e esse.peek().kind != TipoToken.EOF faca
+      esse.eat_newlines()
+      se esse.at_kw("fim") entao
+        quebrar
+      fim
+      se esse.at_kw("construtor") entao
+        metodos.colocar(esse.method_ctor())
+      senão se esse.at_kw("função") ou esse.at_kw("funcao") entao
+        metodos.colocar(esse.func_def())
+      senão se esse.at_kw("declarar") entao
+        metodos.colocar(esse.decl())
+      senão
+        esse.falhar("Esperava-se 'função', 'construtor' ou 'fim' dentro da classe")
+      fim
+      esse.eat_newlines()
+    fim
+    esse.expect_kw_fim_at("classe", p)
+    declarar no = esse.novo_no("class", p.linha, p.coluna)
+    no.nome = nome
+    no.pai = pai
+    no.metodos = metodos
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função enum_def()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar tk = esse.avancar()
+    se tk.kind != TipoToken.IDENT entao
+      esse.falhar("Esperava-se nome do enum")
+    fim
+    declarar nome = tk.valor
+    declarar variantes = []
+    enquanto verdadeiro faca
+      esse.eat_newlines()
+      se esse.at_kw("fim") entao
+        quebrar
+      fim
+      se esse.peek().kind == TipoToken.EOF entao
+        quebrar
+      fim
+      se esse.peek().kind == TipoToken.COMMA entao
+        esse.avancar()
+      senão se esse.peek().kind == TipoToken.IDENT entao
+        variantes.colocar(esse.avancar().valor)
+      senão
+        esse.falhar("Esperava-se nome de variante ou 'fim' no enum")
+      fim
+      se esse.peek().kind == TipoToken.COMMA entao
+        esse.avancar()
+      fim
+    fim
+    esse.expect_kw_fim_at("enum", p)
+    declarar no = esse.novo_no("enum", p.linha, p.coluna)
+    no.nome = nome
+    no.variantes = variantes
+    esse.eat_newlines()
+    retornar no
+  fim
+
+  função expr()
+    retornar esse.or_expr()
+  fim
+
+  função bin_no(op, esq, dir, tk)
+    declarar no = esse.novo_no("bin", tk.linha, tk.coluna)
+    no.op = op
+    no.esq = esq
+    no.dir = dir
+    retornar no
+  fim
+
+  função or_expr()
+    declarar esq = esse.and_expr()
+    enquanto esse.at_kw("ou") faca
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no("ou", esq, esse.and_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função and_expr()
+    declarar esq = esse.eq_expr()
+    enquanto esse.at_kw("e") faca
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no("e", esq, esse.eq_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função eq_expr()
+    declarar esq = esse.cmp_expr()
+    enquanto verdadeiro faca
+      declarar op = nulo
+      se esse.peek().kind == TipoToken.EQEQ entao
+        op = "=="
+      senão se esse.peek().kind == TipoToken.BANGEQ entao
+        op = "!="
+      senão
+        quebrar
+      fim
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no(op, esq, esse.cmp_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função cmp_expr()
+    declarar esq = esse.add_expr()
+    enquanto verdadeiro faca
+      declarar op = nulo
+      declarar kk = esse.peek().kind
+      se kk == TipoToken.LT entao
+        op = "<"
+      senão se kk == TipoToken.GT entao
+        op = ">"
+      senão se kk == TipoToken.LTEQ entao
+        op = "<="
+      senão se kk == TipoToken.GTEQ entao
+        op = ">="
+      senão se esse.at_kw("em") entao
+        op = "em"
+      senão
+        quebrar
+      fim
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no(op, esq, esse.add_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função add_expr()
+    declarar esq = esse.mul_expr()
+    enquanto verdadeiro faca
+      declarar op = nulo
+      se esse.peek().kind == TipoToken.PLUS entao
+        op = "+"
+      senão se esse.peek().kind == TipoToken.MINUS entao
+        op = "-"
+      senão
+        quebrar
+      fim
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no(op, esq, esse.mul_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função mul_expr()
+    declarar esq = esse.pow_expr()
+    enquanto verdadeiro faca
+      declarar op = nulo
+      se esse.peek().kind == TipoToken.STAR entao
+        op = "*"
+      senão se esse.peek().kind == TipoToken.SLASH entao
+        op = "/"
+      senão se esse.peek().kind == TipoToken.PERCENT entao
+        op = "%"
+      senão
+        quebrar
+      fim
+      declarar tk = esse.peek()
+      esse.avancar()
+      esq = esse.bin_no(op, esq, esse.pow_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função pow_expr()
+    declarar esq = esse.unary()
+    se esse.peek().kind == TipoToken.CARET entao
+      declarar tk = esse.peek()
+      esse.avancar()
+      retornar esse.bin_no("^", esq, esse.pow_expr(), tk)
+    fim
+    retornar esq
+  fim
+
+  função unary()
+    declarar t = esse.peek()
+    se t.kind == TipoToken.MINUS entao
+      esse.avancar()
+      declarar no = esse.novo_no("un", t.linha, t.coluna)
+      no.op = "neg"
+      no.expr = esse.unary()
+      retornar no
+    fim
+    se t.kind == TipoToken.KW e (t.valor == "não" ou t.valor == "nao") entao
+      esse.avancar()
+      declarar no = esse.novo_no("un", t.linha, t.coluna)
+      no.op = "nao"
+      no.expr = esse.unary()
+      retornar no
+    fim
+    retornar esse.postfix()
+  fim
+
+  função postfix()
+    declarar expr0 = esse.primary()
+    enquanto verdadeiro faca
+      se esse.peek().kind == TipoToken.LPAREN entao
+        declarar tk = esse.peek()
+        esse.avancar()
+        declarar args = []
+        se esse.peek().kind != TipoToken.RPAREN entao
+          enquanto verdadeiro faca
+            args.colocar(esse.expr())
+            se esse.peek().kind == TipoToken.COMMA entao
+              esse.avancar()
+            senão
+              quebrar
+            fim
+          fim
+        fim
+        se esse.peek().kind != TipoToken.RPAREN entao
+          esse.falhar("Esperava-se ')'")
+        fim
+        esse.avancar()
+        declarar no = esse.novo_no("call", tk.linha, tk.coluna)
+        no.f = expr0
+        no.args = args
+        expr0 = no
+      senão se esse.peek().kind == TipoToken.DOT entao
+        declarar tk = esse.peek()
+        esse.avancar()
+        declarar tk2 = esse.avancar()
+        se tk2.kind != TipoToken.IDENT e tk2.kind != TipoToken.KW entao
+          esse.falhar("Esperava-se nome do membro após '.'")
+        fim
+        declarar no = esse.novo_no("member", tk.linha, tk.coluna)
+        no.alvo = expr0
+        no.nome = tk2.valor
+        expr0 = no
+      senão se esse.peek().kind == TipoToken.LBRACKET entao
+        declarar tk = esse.peek()
+        esse.avancar()
+        declarar idx = esse.expr()
+        se esse.peek().kind != TipoToken.RBRACKET entao
+          esse.falhar("Esperava-se ']'")
+        fim
+        esse.avancar()
+        declarar no = esse.novo_no("index", tk.linha, tk.coluna)
+        no.alvo = expr0
+        no.indice = idx
+        expr0 = no
+      senão
+        quebrar
+      fim
+    fim
+    retornar expr0
+  fim
+
+  função desc_tok(t)
+    declarar k = t.kind
+    se k == TipoToken.INT entao
+      retornar "Int(" + texto(t.valor) + ")"
+    fim
+    se k == TipoToken.FLOAT entao
+      retornar "Float(" + texto(t.valor) + ")"
+    fim
+    se k == TipoToken.STR entao
+      retornar "Str(" + esse.esc_texto(t.valor) + ")"
+    fim
+    se k == TipoToken.INTERP entao
+      retornar "InterpStr(" + esse.esc_texto(t.valor) + ")"
+    fim
+    se k == TipoToken.IDENT entao
+      retornar "Ident(" + esse.esc_texto(t.valor) + ")"
+    fim
+    se k == TipoToken.KW entao
+      retornar "Kw(" + esse.esc_texto(t.valor) + ")"
+    fim
+    se k == TipoToken.PLUS entao
+      retornar "Plus"
+    fim
+    se k == TipoToken.MINUS entao
+      retornar "Minus"
+    fim
+    se k == TipoToken.STAR entao
+      retornar "Star"
+    fim
+    se k == TipoToken.SLASH entao
+      retornar "Slash"
+    fim
+    se k == TipoToken.PERCENT entao
+      retornar "Percent"
+    fim
+    se k == TipoToken.CARET entao
+      retornar "Caret"
+    fim
+    se k == TipoToken.EQ entao
+      retornar "Eq"
+    fim
+    se k == TipoToken.EQEQ entao
+      retornar "EqEq"
+    fim
+    se k == TipoToken.BANGEQ entao
+      retornar "BangEq"
+    fim
+    se k == TipoToken.LT entao
+      retornar "Lt"
+    fim
+    se k == TipoToken.GT entao
+      retornar "Gt"
+    fim
+    se k == TipoToken.LTEQ entao
+      retornar "LtEq"
+    fim
+    se k == TipoToken.GTEQ entao
+      retornar "GtEq"
+    fim
+    se k == TipoToken.ARROW entao
+      retornar "Arrow"
+    fim
+    se k == TipoToken.RARROW entao
+      retornar "RArrow"
+    fim
+    se k == TipoToken.LPAREN entao
+      retornar "LParen"
+    fim
+    se k == TipoToken.RPAREN entao
+      retornar "RParen"
+    fim
+    se k == TipoToken.LBRACE entao
+      retornar "LBrace"
+    fim
+    se k == TipoToken.RBRACE entao
+      retornar "RBrace"
+    fim
+    se k == TipoToken.LBRACKET entao
+      retornar "LBracket"
+    fim
+    se k == TipoToken.RBRACKET entao
+      retornar "RBracket"
+    fim
+    se k == TipoToken.COMMA entao
+      retornar "Comma"
+    fim
+    se k == TipoToken.COLON entao
+      retornar "Colon"
+    fim
+    se k == TipoToken.DOT entao
+      retornar "Dot"
+    fim
+    se k == TipoToken.NEWLINE entao
+      retornar "Newline"
+    fim
+    se k == TipoToken.PLUSEQ entao
+      retornar "PlusEq"
+    fim
+    se k == TipoToken.MINUSEQ entao
+      retornar "MinusEq"
+    fim
+    retornar "Eof"
+  fim
+
+  função esc_texto(s)
+    declarar partes = ["\""]
+    para cada ch em s faca
+      se ch == "\\" entao
+        partes.colocar("\\\\")
+      senão se ch == "\"" entao
+        partes.colocar("\\\"")
+      senão se ch == "\n" entao
+        partes.colocar("\\n")
+      senão se ch == "\t" entao
+        partes.colocar("\\t")
+      senão se ch == "\r" entao
+        partes.colocar("\\r")
+      senão
+        partes.colocar(ch)
+      fim
+    fim
+    partes.colocar("\"")
+    retornar partes.juntar("")
+  fim
+
+  função msg_de(erro)
+    declarar d = erro.mensagem
+    declarar i = 0
+    declarar vistos = 0
+    declarar corte = 0
+    enquanto i < tamanho(d) faca
+      se d[i] == ":" e vistos < 2 entao
+        vistos += 1
+        corte = i + 1
+      fim
+      i += 1
+    fim
+    se vistos == 2 entao
+      retornar subtexto(d, corte, tamanho(d))
+    fim
+    retornar d
+  fim
+
+  função esse_interp(tok)
+    declarar valor = tok.valor
+    declarar partes = []
+    declarar atual = []
+    declarar i = 0
+    declarar n = tamanho(valor)
+    enquanto i < n faca
+      declarar ch = valor[i]
+      se ch == "$" e i + 1 < n e valor[i + 1] == "{" entao
+        se tamanho(atual) != 0 entao
+          partes.colocar(atual.juntar(""))
+          atual = []
+        fim
+        declarar prof = 1
+        declarar j = i + 2
+        declarar sub = []
+        enquanto j < n e prof != 0 faca
+          declarar ch2 = valor[j]
+          se ch2 == "{" entao
+            prof += 1
+            sub.colocar(ch2)
+          senão se ch2 == "}" entao
+            prof -= 1
+            se prof != 0 entao
+              sub.colocar(ch2)
+            fim
+          senão
+            sub.colocar(ch2)
+          fim
+          j += 1
+        fim
+        declarar subtext = sub.juntar("")
+        declarar subexpr = nulo
+        tentar
+          declarar subtoks = tokenizar_cps(texto_para_cps(subtext), tok.linha, tok.coluna + i + 3)
+          declarar subp = Parser(subtoks)
+          subexpr = subp.expr()
+        capturar erro_interp
+          declarar t2 = tok
+          levantar "ErroSintaxe", texto(t2.linha) + ":" + texto(t2.coluna) + ":Erro na interpolação: " + esse.msg_de(erro_interp)
+        fim
+        partes.colocar(subexpr)
+        i = j
+      senão
+        atual.colocar(ch)
+        i += 1
+      fim
+    fim
+    se tamanho(atual) != 0 entao
+      partes.colocar(atual.juntar(""))
+    fim
+    declarar acc = nulo
+    para cada p2 em partes faca
+      declarar no = nulo
+      se tipo(p2) == "string" entao
+        no = esse.novo_no("str", tok.linha, tok.coluna)
+        no.v = p2
+      senão
+        no = p2
+      fim
+      se acc == nulo entao
+        acc = no
+      senão
+        declarar bn = esse.novo_no("bin", tok.linha, tok.coluna)
+        bn.op = "+"
+        bn.esq = acc
+        bn.dir = no
+        acc = bn
+      fim
+    fim
+    se acc == nulo entao
+      declarar e0 = esse.novo_no("str", tok.linha, tok.coluna)
+      e0.v = ""
+      retornar e0
+    fim
+    retornar acc
+  fim
+
+  função corpo_lambda(p)
+    declarar is_expr = falso
+    declarar corpo = nulo
+    se esse.peek().kind == TipoToken.ARROW entao
+      esse.avancar()
+      se esse.peek().kind == TipoToken.LBRACE entao
+        esse.avancar()
+        declarar stmts2 = []
+        esse.eat_newlines()
+        enquanto esse.peek().kind != TipoToken.RBRACE e esse.peek().kind != TipoToken.EOF faca
+          stmts2.colocar(esse.stmt())
+          esse.eat_newlines()
+        fim
+        se esse.peek().kind != TipoToken.RBRACE entao
+          esse.falhar("Esperava-se '}' na lambda")
+        fim
+        esse.avancar()
+        declarar no2 = esse.novo_no("block", p.linha, p.coluna)
+        no2.corpo = stmts2
+        corpo = no2
+        is_expr = falso
+      senão
+        declarar ret = esse.novo_no("return", p.linha, p.coluna)
+        ret.valor = esse.expr()
+        corpo = ret
+        is_expr = verdadeiro
+      fim
+    senão
+      declarar stmts3 = esse.block()
+      esse.expect_kw_fim_at("função", p)
+      declarar no3 = esse.novo_no("block", p.linha, p.coluna)
+      no3.corpo = stmts3
+      corpo = no3
+      is_expr = falso
+    fim
+    retornar [corpo, is_expr]
+  fim
+
+  função primary()
+    declarar t = esse.peek()
+    se t.kind == TipoToken.INT entao
+      esse.avancar()
+      declarar no = esse.novo_no("int", t.linha, t.coluna)
+      no.v = t.valor
+      retornar no
+    fim
+    se t.kind == TipoToken.FLOAT entao
+      esse.avancar()
+      declarar no = esse.novo_no("float", t.linha, t.coluna)
+      no.v = t.valor
+      retornar no
+    fim
+    se t.kind == TipoToken.STR entao
+      esse.avancar()
+      declarar no = esse.novo_no("str", t.linha, t.coluna)
+      no.v = t.valor
+      retornar no
+    fim
+    se t.kind == TipoToken.INTERP entao
+      esse.avancar()
+      retornar esse.esse_interp(t)
+    fim
+    se t.kind == TipoToken.KW entao
+      declarar k = t.valor
+      se k == "verdadeiro" entao
+        esse.avancar()
+        declarar no = esse.novo_no("bool", t.linha, t.coluna)
+        no.v = verdadeiro
+        retornar no
+      fim
+      se k == "falso" entao
+        esse.avancar()
+        declarar no = esse.novo_no("bool", t.linha, t.coluna)
+        no.v = falso
+        retornar no
+      fim
+      se k == "nulo" entao
+        esse.avancar()
+        declarar no = esse.novo_no("nulo", t.linha, t.coluna)
+        retornar no
+      fim
+      se k == "super" entao
+        esse.avancar()
+        declarar no = esse.novo_no("super", t.linha, t.coluna)
+        retornar no
+      fim
+      se k == "função" ou k == "funcao" entao
+        esse.avancar()
+        declarar sig = esse.param_list()
+        declarar par = esse.corpo_lambda(t)
+        declarar lam = esse.novo_no("lambda", t.linha, t.coluna)
+        lam.params = sig[0]
+        lam.tipos = sig[1]
+        lam.padroes = sig[2]
+        lam.tiporet = sig[3]
+        lam.corpo = par[0]
+        lam.is_expr = par[1]
+        retornar lam
+      fim
+    fim
+    se t.kind == TipoToken.IDENT entao
+      esse.avancar()
+      declarar no = esse.novo_no("var", t.linha, t.coluna)
+      no.nome = t.valor
+      retornar no
+    fim
+    se t.kind == TipoToken.LBRACKET entao
+      declarar p = t
+      esse.avancar()
+      declarar itens = []
+      esse.eat_newlines()
+      se esse.peek().kind != TipoToken.RBRACKET entao
+        enquanto verdadeiro faca
+          esse.eat_newlines()
+          itens.colocar(esse.expr())
+          esse.eat_newlines()
+          se esse.peek().kind == TipoToken.COMMA entao
+            esse.avancar()
+          senão
+            quebrar
+          fim
+        fim
+      fim
+      esse.eat_newlines()
+      se esse.peek().kind != TipoToken.RBRACKET entao
+        esse.falhar("Esperava-se ']'")
+      fim
+      esse.avancar()
+      declarar no = esse.novo_no("list", p.linha, p.coluna)
+      no.itens = itens
+      retornar no
+    fim
+    se t.kind == TipoToken.LBRACE entao
+      declarar p = t
+      esse.avancar()
+      declarar pares = []
+      esse.eat_newlines()
+      se esse.peek().kind != TipoToken.RBRACE entao
+        enquanto verdadeiro faca
+          esse.eat_newlines()
+          declarar chave = nulo
+          declarar tk = esse.peek()
+          se tk.kind == TipoToken.IDENT ou tk.kind == TipoToken.STR entao
+            esse.avancar()
+            chave = esse.novo_no("str", tk.linha, tk.coluna)
+            chave.v = tk.valor
+          senão
+            chave = esse.expr()
+          fim
+          se esse.peek().kind != TipoToken.COLON entao
+            esse.falhar("Esperava-se ':' no dicionário")
+          fim
+          esse.avancar()
+          declarar val = esse.expr()
+          pares.colocar([chave, val])
+          esse.eat_newlines()
+          se esse.peek().kind == TipoToken.COMMA entao
+            esse.avancar()
+            esse.eat_newlines()
+          senão
+            quebrar
+          fim
+        fim
+      fim
+      esse.eat_newlines()
+      se esse.peek().kind != TipoToken.RBRACE entao
+        esse.falhar("Esperava-se '}'")
+      fim
+      esse.avancar()
+      declarar no = esse.novo_no("dict", p.linha, p.coluna)
+      no.pares = pares
+      retornar no
+    fim
+    se t.kind == TipoToken.LPAREN entao
+      retornar esse.paren_or_lambda()
+    fim
+    esse.falhar("Expressão inesperada: " + esse.desc_tok(t))
+  fim
+
+  função paren_or_lambda()
+    declarar salvo_i = esse.i
+    declarar salvo_id = esse.nextid
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar params = []
+    declarar tipos = []
+    declarar padroes = []
+    declarar ok = verdadeiro
+    se esse.peek().kind == TipoToken.RPAREN entao
+      esse.avancar()
+    senão
+      enquanto verdadeiro faca
+        se esse.peek().kind == TipoToken.IDENT entao
+          params.colocar(esse.avancar().valor)
+        senão
+          ok = falso
+          quebrar
+        fim
+        declarar tp = nulo
+        se esse.peek().kind == TipoToken.COLON entao
+          tp = esse.parse_type_annotation()
+        fim
+        declarar pad = nulo
+        se esse.peek().kind == TipoToken.EQ entao
+          esse.avancar()
+          tentar
+            pad = esse.expr()
+          capturar erro_trial
+            pad = nulo
+          fim
+        fim
+        tipos.colocar(tp)
+        padroes.colocar(pad)
+        se esse.peek().kind == TipoToken.COMMA entao
+          esse.avancar()
+        senão se esse.peek().kind == TipoToken.RPAREN entao
+          esse.avancar()
+          quebrar
+        senão
+          ok = falso
+          quebrar
+        fim
+      fim
+    fim
+    se ok e esse.peek().kind == TipoToken.RARROW entao
+      esse.avancar()
+      esse.collect_type()
+    fim
+    se nao ok ou esse.peek().kind != TipoToken.ARROW entao
+      esse.i = salvo_i
+      esse.nextid = salvo_id
+      esse.avancar()
+      declarar e2 = esse.expr()
+      se esse.peek().kind != TipoToken.RPAREN entao
+        esse.falhar("Esperava-se ')'")
+      fim
+      esse.avancar()
+      retornar e2
+    fim
+    esse.avancar()
+    declarar lam = esse.novo_no("lambda", p.linha, p.coluna)
+    declarar corpo = nulo
+    declarar is_expr = falso
+    se esse.peek().kind == TipoToken.LBRACE entao
+      esse.avancar()
+      declarar stmts2 = []
+      esse.eat_newlines()
+      enquanto esse.peek().kind != TipoToken.RBRACE e esse.peek().kind != TipoToken.EOF faca
+        stmts2.colocar(esse.stmt())
+        esse.eat_newlines()
+      fim
+      se esse.peek().kind != TipoToken.RBRACE entao
+        esse.falhar("Esperava-se '}' na lambda")
+      fim
+      esse.avancar()
+      declarar no2 = esse.novo_no("block", p.linha, p.coluna)
+      no2.corpo = stmts2
+      corpo = no2
+      is_expr = falso
+    senão
+      declarar ret = esse.novo_no("return", p.linha, p.coluna)
+      ret.valor = esse.expr()
+      corpo = ret
+      is_expr = verdadeiro
+    fim
+    lam.params = params
+    lam.tipos = tipos
+    lam.padroes = padroes
+    lam.tiporet = nulo
+    lam.corpo = corpo
+    lam.is_expr = is_expr
+    retornar lam
+  fim
+fim
+
+funcao texto_para_cps(s)
+  declarar cps = []
+  para cada ch em s faca
+    declarar bytes = codificar([codigo_char(ch)])
+    declarar acc = bytes[0]
+    se tamanho(bytes) == 2 entao
+      acc = (bytes[0] - 192) * 64 + (bytes[1] - 128)
+    senão se tamanho(bytes) == 3 entao
+      acc = (bytes[0] - 224) * 4096 + (bytes[1] - 128) * 64 + (bytes[2] - 128)
+    senão se tamanho(bytes) == 4 entao
+      acc = (bytes[0] - 240) * 262144 + (bytes[1] - 128) * 4096 + (bytes[2] - 128) * 64 + (bytes[3] - 128)
+    fim
+    cps.colocar(acc)
+  fim
+  retornar cps
+fim
+
+funcao analisar(fonte_bytes)
+  declarar toks = tokenizar_bytes(fonte_bytes)
+  declarar p2 = Parser(toks)
+  retornar p2.programa()
+fim
