@@ -1,0 +1,5 @@
+declarar t = ""
+caminhando i de 1 ate 20000 faca
+  t = t + "ab"
+fim
+falar(tamanho(t))

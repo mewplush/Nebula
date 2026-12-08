@@ -1,0 +1,7 @@
+funcao fib(n)
+  se n < 2 entao
+    retornar n
+  fim
+  retornar fib(n - 1) + fib(n - 2)
+fim
+falar(fib(25))

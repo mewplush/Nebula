@@ -9,19 +9,26 @@ const NEB_BIN: &str = env!("CARGO_BIN_EXE_neb");
 
 #[test]
 fn run_all_tests() {
-    let (passed, failed) = check_all(false);
+    let (passed, failed) = check_all("interp");
     println!("\nPassed: {}, Failed: {}", passed, failed.len());
     assert!(failed.is_empty(), "{} test(s) failed: {:?}", failed.len(), failed);
 }
 
 #[test]
 fn ir_run_all_tests() {
-    let (passed, failed) = check_all(true);
+    let (passed, failed) = check_all("ir");
     println!("\nIR Passed: {}, Failed: {}", passed, failed.len());
     assert!(failed.is_empty(), "{} IR test(s) failed: {:?}", failed.len(), failed);
 }
 
-fn check_all(use_ir: bool) -> (usize, Vec<String>) {
+#[test]
+fn vm_run_all_tests() {
+    let (passed, failed) = check_all("vm");
+    println!("\nVM Passed: {}, Failed: {}", passed, failed.len());
+    assert!(failed.is_empty(), "{} VM test(s) failed: {:?}", failed.len(), failed);
+}
+
+fn check_all(mode: &str) -> (usize, Vec<String>) {
     let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut failed = Vec::new();
     let mut passed = 0;
@@ -47,7 +54,11 @@ fn check_all(use_ir: bool) -> (usize, Vec<String>) {
 
             let mut cmd = Command::new(NEB_BIN);
             cmd.arg("run");
-            if use_ir { cmd.arg("--ir"); }
+            match mode {
+                "ir" => { cmd.arg("--ir"); }
+                "interp" => { cmd.arg("--interp"); }
+                _ => {} // "vm" é o padrão
+            }
             let output = cmd
                 .arg(&path)
                 .output()

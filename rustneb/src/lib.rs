@@ -6,6 +6,7 @@ pub mod value;
 pub mod interpreter;
 pub mod resolver;
 pub mod ir;
+pub mod bytecode;
 
 /// Executa um programa Nebula. Roda numa thread com pilha grande para que
 /// recursão profunda dê um erro do Nebula em vez de estourar a pilha do processo.
@@ -66,6 +67,124 @@ pub fn check(filename: &str, source: &str) -> Result<(), String> {
     let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| e.to_string())?;
     let _res = resolver::resolve(&ast, filename).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Compila um programa inteiro (principal + todos os módulos importados,
+/// onde quer que o import apareça) para bytecode. Devolve os bytes codificados.
+pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, String> {
+    use std::collections::{HashSet, VecDeque};
+    let parse = |file: &str, src: &str| -> Result<Vec<ast::Stmt>, String> {
+        let tokens = lexer::Lexer::new(file, src).tokenize().map_err(|e| e.to_string())?;
+        parser::Parser::new_with_file(tokens, file).parse().map_err(|e| e.to_string())
+    };
+    let main_ast = parse(filename, source)?;
+    let mut modules: Vec<(String, ir::IRModule)> = Vec::new();
+    modules.push((String::new(), ir::compile_ast(&main_ast, filename).map_err(|e| e.to_string())?));
+    let mut queue: VecDeque<(String, String)> = VecDeque::new();
+    let mut names = Vec::new();
+    collect_import_names(&main_ast, &mut names);
+    for n in names { queue.push_back((n, filename.to_string())); }
+    let mut seen: HashSet<String> = HashSet::new();
+    while let Some((name, importer)) = queue.pop_front() {
+        if !seen.insert(name.clone()) { continue; }
+        let (path, src) = interpreter::locate_module(&importer, &name)
+            .ok_or_else(|| format!("Módulo '{}' não encontrado (importado em {})", name, importer))?;
+        let mod_ast = parse(&path, &src)?;
+        let mut sub = Vec::new();
+        collect_import_names(&mod_ast, &mut sub);
+        for n in sub { queue.push_back((n, path.clone())); }
+        // módulos importados expõem só definições (mesma regra do interpretador de referência)
+        let filtered: Vec<ast::Stmt> = mod_ast.into_iter().filter(|st| match st {
+            ast::Stmt::FuncDef { .. } | ast::Stmt::ClassDef { .. } | ast::Stmt::Import { .. } => true,
+            ast::Stmt::Decl { value, .. } => interpreter::is_pure(value),
+            _ => false,
+        }).collect();
+        let compiled = ir::compile_ast(&filtered, &path).map_err(|e| e.to_string())?;
+        modules.push((name, compiled));
+    }
+    Ok(bytecode::encode_program(&modules))
+}
+
+/// Como `compile_program_bytes`, devolvendo também o nome do arquivo principal (para o payload).
+pub fn encode_program_for_file(filename: &str, source: &str) -> Result<(String, Vec<u8>), String> {
+    let bytes = compile_program_bytes(filename, source)?;
+    let name = std::path::Path::new(filename).file_name().and_then(|s| s.to_str()).unwrap_or("main.neb").to_string();
+    Ok((name, bytes))
+}
+
+/// Executa um programa Nebula no backend VM (bytecode). Pilha grande como no `run`.
+pub fn run_vm(filename: &str, source: &str) -> Result<(), String> {
+    let bytes = compile_program_bytes(filename, source)?;
+    execute_program_bytes(&bytes)
+}
+
+/// Executa bytes de bytecode (payload do .exe gerado) na thread de execução.
+pub fn execute_program_bytes(bytes: &[u8]) -> Result<(), String> {
+    let bytes = bytes.to_vec();
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || bytecode::execute_program(&bytes))
+        .map_err(|e| format!("não consegui criar a thread de execução: {}", e))?;
+    handle.join().unwrap_or_else(|_| Err("a VM encerrou de forma inesperada".to_string()))
+}
+
+fn collect_import_names(stmts: &[ast::Stmt], out: &mut Vec<String>) {
+    for st in stmts { collect_import_stmt(st, out); }
+}
+
+fn collect_import_stmt(st: &ast::Stmt, out: &mut Vec<String>) {
+    use ast::Stmt as S;
+    match st {
+        S::Import { module, .. } => out.push(module.clone()),
+        S::Expr(e) => collect_import_expr(e, out),
+        S::Decl { value, .. } => collect_import_expr(value, out),
+        S::Assign { value, .. } => collect_import_expr(value, out),
+        S::MemberAssign { target, value, .. } => { collect_import_expr(target, out); collect_import_expr(value, out); }
+        S::IndexAssign { target, index, value, .. } => { collect_import_expr(target, out); collect_import_expr(index, out); collect_import_expr(value, out); }
+        S::If { cond, then_body, else_body, .. } => { collect_import_expr(cond, out); collect_import_names(then_body, out); collect_import_names(else_body, out); }
+        S::While { cond, body, .. } => { collect_import_expr(cond, out); collect_import_names(body, out); }
+        S::FuncDef { body, .. } => collect_import_names(body, out),
+        S::Return(Some(e), _) => collect_import_expr(e, out),
+        S::Return(None, _) => {}
+        S::Block(s) => collect_import_names(s, out),
+        S::ClassDef { methods, .. } => { for m in methods { collect_import_stmt(m, out); } }
+        S::ForEach { iter, body, .. } => { collect_import_expr(iter, out); collect_import_names(body, out); }
+        S::ForRange { start, end, step, body, .. } => {
+            collect_import_expr(start, out); collect_import_expr(end, out);
+            if let Some(s) = step { collect_import_expr(s, out); }
+            collect_import_names(body, out);
+        }
+        S::Conferir { cond, msg, name, .. } => {
+            collect_import_expr(cond, out);
+            if let Some(e) = msg { collect_import_expr(e, out); }
+            if let Some(e) = name { collect_import_expr(e, out); }
+        }
+        S::Raise { name, details, .. } => { collect_import_expr(name, out); collect_import_expr(details, out); }
+        S::TryCatch { try_body, catch_body, .. } => { collect_import_names(try_body, out); collect_import_names(catch_body, out); }
+        S::Switch { expr, cases, default, .. } => {
+            collect_import_expr(expr, out);
+            for (cv, body) in cases { collect_import_expr(cv, out); collect_import_names(body, out); }
+            if let Some(b) = default { collect_import_names(b, out); }
+        }
+        S::Break(_) | S::Continue(_) => {}
+    }
+}
+
+fn collect_import_expr(e: &ast::Expr, out: &mut Vec<String>) {
+    use ast::Expr as E;
+    match e {
+        E::Lambda { body, .. } => collect_import_stmt(body, out),
+        E::Unary { expr, .. } => collect_import_expr(expr, out),
+        E::Binary { left, right, .. } => { collect_import_expr(left, out); collect_import_expr(right, out); }
+        E::Assign { value, .. } => collect_import_expr(value, out),
+        E::Call { callee, args, .. } => { collect_import_expr(callee, out); for a in args { collect_import_expr(a, out); } }
+        E::List(items, _) => { for it in items { collect_import_expr(it, out); } }
+        E::Dict(pairs, _) => { for (k, v) in pairs { collect_import_expr(k, out); collect_import_expr(v, out); } }
+        E::Index { target, index, .. } => { collect_import_expr(target, out); collect_import_expr(index, out); }
+        E::Member { target, .. } => collect_import_expr(target, out),
+        E::IfExpr { cond, then_b, else_b, .. } => { collect_import_expr(cond, out); collect_import_expr(then_b, out); collect_import_expr(else_b, out); }
+        _ => {}
+    }
 }
 
 /// Coleta (recursivamente) os módulos importados por um programa, validando a sintaxe de cada um.

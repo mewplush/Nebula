@@ -18,13 +18,15 @@ const MAX_DEPTH: usize = 2000;
 
 #[derive(Clone)]
 pub struct IRModule {
-    pub file: String,
+    pub file: Rc<str>,
     pub functions: Vec<IRFunction>,
 }
 
 #[derive(Clone)]
 pub struct IRFunction {
     pub name: String,
+    /// Arquivo de origem (preenchido na decodificação do bytecode; vazio na IR em memória).
+    pub file: Rc<str>,
     pub param_count: usize,
     pub has_esse: bool,
     pub num_slots: usize,
@@ -35,7 +37,7 @@ pub struct IRFunction {
 
 impl Default for IRFunction {
     fn default() -> Self {
-        Self { name: String::new(), param_count: 0, has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
+        Self { name: String::new(), file: Rc::from(""), param_count: 0, has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
     }
 }
 
@@ -124,10 +126,10 @@ pub fn compile_ast(stmts: &[Stmt], file: &str) -> Result<IRModule, NebError> {
     lw.stmts(&mut ctx, stmts);
     let ret = lw.finish_func(&mut ctx);
     lw.funcs[0] = IRFunction {
-        name: "<main>".to_string(), param_count: 0, has_esse: false,
+        name: "<main>".to_string(), file: Rc::from(""), param_count: 0, has_esse: false,
         num_slots: ret.0, num_regs: ret.1, captures: Vec::new(), blocks: ctx.blocks,
     };
-    Ok(IRModule { file: file.to_string(), functions: lw.funcs })
+    Ok(IRModule { file: Rc::from(file), functions: lw.funcs })
 }
 
 // ---------- Lowering ----------
@@ -232,7 +234,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = self.finish_func(&mut ctx);
         self.funcs[id] = IRFunction {
-            name: name.to_string(),
+            name: name.to_string(), file: Rc::from(""),
             param_count: effective.len(),
             has_esse: is_method,
             num_slots, num_regs,
@@ -252,7 +254,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = (ctx.num_slots, ctx.next_reg);
         self.funcs[id] = IRFunction {
-            name: "<padrao>".to_string(), param_count: 0, has_esse: false,
+            name: "<padrao>".to_string(), file: Rc::from(""), param_count: 0, has_esse: false,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -591,7 +593,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = self.finish_func(&mut ctx);
         self.funcs[id] = IRFunction {
-            name: "<campos>".to_string(), param_count: 0, has_esse: true,
+            name: "<campos>".to_string(), file: Rc::from(""), param_count: 0, has_esse: true,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -776,10 +778,13 @@ fn expr_pos(e: &Expr) -> Pos {
 type IResult = Result<Value, NebError>;
 
 pub struct IRInterp {
-    modules: Vec<IRModule>,
+    modules: Vec<Rc<IRModule>>,
     bundle: HashMap<String, String>,
     importing: Vec<String>,
     depth: usize,
+    /// Modo bytecode (VM): nome do módulo -> id global da função principal.
+    vm_modules: Option<HashMap<String, usize>>,
+    regs_pool: Vec<Vec<Value>>,
 }
 
 struct Frame {
@@ -788,7 +793,7 @@ struct Frame {
     captures: Vec<Rc<RefCell<Value>>>,
     globals: Rc<RefCell<Globals>>,
     module: usize,
-    file: String,
+    file: Rc<str>,
 }
 
 impl Frame {
@@ -811,11 +816,11 @@ pub fn builtins_globals() -> Rc<RefCell<Globals>> {
 
 impl IRInterp {
     pub fn new(bundle: HashMap<String, String>) -> Self {
-        Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0 }
+        Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0, vm_modules: None, regs_pool: Vec::new() }
     }
 
     pub fn run_compiled(&mut self, module: IRModule) -> Result<(), String> {
-        self.modules.push(module);
+        self.modules.push(Rc::new(module));
         let globals = builtins_globals();
         let main = IRClosure {
             name: "<main>".to_string(), module: 0, func: 0,
@@ -830,9 +835,29 @@ impl IRInterp {
         Ok(())
     }
 
+    /// Executa um programa decodificado do bytecode (Stage 3): pool único de
+    /// funções, módulos resolvidos pela tabela `module_mains` (nome -> func principal).
+    pub fn run_bytecode(&mut self, funcs: Vec<IRFunction>, main_file: String, module_mains: HashMap<String, usize>, entry_func: usize) -> Result<(), String> {
+        self.modules.push(Rc::new(IRModule { file: Rc::from(main_file.as_str()), functions: funcs }));
+        self.vm_modules = Some(module_mains);
+        let globals = builtins_globals();
+        let clos = IRClosure {
+            name: "<main>".to_string(), module: 0, func: entry_func,
+            captures: Vec::new(), default_closures: Vec::new(), bound: None,
+            globals: globals.clone(),
+        };
+        self.exec_func(&Rc::new(clos), Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+        let principal = globals.borrow().vars.get("principal").cloned();
+        if let Some(Value::IRClosure(c)) = principal {
+            self.exec_func(&c, Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     fn exec_func(&mut self, closure: &IRClosure, args: Vec<Value>, pos: Pos) -> IResult {
-        let func = self.modules[closure.module].functions[closure.func].clone();
-        let file = self.modules[closure.module].file.clone();
+        let module_rc = self.modules[closure.module].clone();
+        let func = &module_rc.functions[closure.func];
+        let file_rc: Rc<str> = if func.file.is_empty() { module_rc.file.clone() } else { func.file.clone() };
         let provided = args.len();
         // obrigatórios = parâmetros efetivos até o último sem padrão
         let req = {
@@ -842,18 +867,18 @@ impl IRInterp {
         };
         if provided > func.param_count || provided < req {
             let esperado = if req == func.param_count { format!("{}", func.param_count) } else { format!("entre {} e {}", req, func.param_count) };
-            return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, provided), &file, Some(pos)));
+            return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, provided), &file_rc, Some(pos)));
         }
         if self.depth >= MAX_DEPTH {
-            return Err(NebError::runtime("Limite de recursão excedido", &file, Some(pos)));
+            return Err(NebError::runtime("Limite de recursão excedido", &file_rc, Some(pos)));
         }
         self.depth += 1;
-        let r = self.exec_frame(&func, closure, args, &file, pos);
+        let r = self.exec_frame(func, closure, args, &file_rc, pos);
         self.depth -= 1;
         r
     }
 
-    fn exec_frame(&mut self, func: &IRFunction, closure: &IRClosure, args: Vec<Value>, file: &str, pos: Pos) -> IResult {
+    fn exec_frame(&mut self, func: &IRFunction, closure: &IRClosure, args: Vec<Value>, file: &Rc<str>, pos: Pos) -> IResult {
         let mut slots: Vec<Rc<RefCell<Value>>> = (0..func.num_slots).map(|_| Rc::new(RefCell::new(Value::Null))).collect();
         let offset = if func.has_esse { 1usize } else { 0usize };
         if func.has_esse {
@@ -875,22 +900,31 @@ impl IRInterp {
             };
             *slots[slot].borrow_mut() = v;
         }
+        let mut regs = self.regs_pool.pop().unwrap_or_default();
+        regs.clear();
+        regs.resize(func.num_regs.max(1), Value::Null);
         let mut fr = Frame {
-            regs: vec![Value::Null; func.num_regs.max(1)],
+            regs,
             slots,
             captures: closure.captures.clone(),
             globals: closure.globals.clone(),
             module: closure.module,
-            file: file.to_string(),
+            file: file.clone(),
         };
+        let result = self.exec_loop(&mut fr, func, file);
+        self.regs_pool.push(fr.regs);
+        result
+    }
+
+    fn exec_loop(&mut self, fr: &mut Frame, func: &IRFunction, file: &str) -> IResult {
         let mut handlers: Vec<(usize, usize)> = Vec::new();
         let mut cur_block = 0usize;
         let mut pc = 0usize;
         loop {
             if pc < func.blocks[cur_block].instrs.len() {
-                let instr = func.blocks[cur_block].instrs[pc].clone();
+                let instr = &func.blocks[cur_block].instrs[pc];
                 pc += 1;
-                match self.step(&mut fr, &instr, &mut handlers) {
+                match self.step(fr, instr, &mut handlers, file) {
                     Ok(()) => continue,
                     Err(e) => {
                         if let Some((cb, err_reg)) = handlers.pop() {
@@ -1004,6 +1038,9 @@ impl IRInterp {
     }
 
     fn exec_import_ir(&mut self, fr: &mut Frame, names: &[String], module: &str, alias: Option<&str>, targets: &[(String, DeclRes)], pos: Pos) -> Result<(), NebError> {
+        if self.vm_modules.is_some() {
+            return self.exec_import_vm(fr, names, module, alias, targets, pos);
+        }
         let file = fr.file.clone();
         let (path_str, src) = if let Some(src) = self.bundle.get(module) {
             (format!("{}.neb", module), src.clone())
@@ -1022,7 +1059,7 @@ impl IRInterp {
             _ => false,
         }).collect();
         let compiled = compile_ast(&ast, &path_str)?;
-        self.modules.push(compiled);
+        self.modules.push(Rc::new(compiled));
         let midx = self.modules.len() - 1;
         let mod_globals = builtins_globals();
         let clos = IRClosure {
@@ -1037,6 +1074,11 @@ impl IRInterp {
         self.importing.pop();
         res?;
         let exports = mod_globals.borrow().vars.clone();
+        self.apply_exports(fr, exports, names, module, alias, targets, pos)
+    }
+
+    fn apply_exports(&mut self, fr: &mut Frame, exports: HashMap<String, Value>, names: &[String], module: &str, alias: Option<&str>, targets: &[(String, DeclRes)], pos: Pos) -> Result<(), NebError> {
+        let file = fr.file.clone();
         let store = |fr: &mut Frame, res: DeclRes, value: Value| {
             match res {
                 DeclRes::Local(slot) => {
@@ -1045,6 +1087,7 @@ impl IRInterp {
                 DeclRes::Global => { /* nome resolvido pelo chamador */ }
             }
         };
+
         if let Some(alias_name) = alias {
             let exp: HashMap<String, Value> = exports.into_iter().filter(|(k, _)| !k.starts_with('_')).collect();
             let v = Value::Module(Rc::new(Module { name: module.to_string(), exports: exp }));
@@ -1071,8 +1114,28 @@ impl IRInterp {
         Ok(())
     }
 
-    fn step(&mut self, fr: &mut Frame, instr: &Instr, handlers: &mut Vec<(usize, usize)>) -> Result<(), NebError> {
+    fn exec_import_vm(&mut self, fr: &mut Frame, names: &[String], module: &str, alias: Option<&str>, targets: &[(String, DeclRes)], pos: Pos) -> Result<(), NebError> {
         let file = fr.file.clone();
+        let main_func = self.vm_modules.as_ref().and_then(|m| m.get(module).copied())
+            .ok_or_else(|| NebError::runtime(format!("Módulo '{}' não encontrado", module), &file, Some(pos)))?;
+        if self.importing.contains(&module.to_string()) {
+            return Err(NebError::runtime(format!("Importação circular do módulo '{}'", module), &file, Some(pos)));
+        }
+        let mod_globals = builtins_globals();
+        let clos = IRClosure {
+            name: "<main>".to_string(), module: 0, func: main_func,
+            captures: Vec::new(), default_closures: Vec::new(), bound: None,
+            globals: mod_globals.clone(),
+        };
+        self.importing.push(module.to_string());
+        let res = self.exec_func(&Rc::new(clos), Vec::new(), pos);
+        self.importing.pop();
+        res?;
+        let exports = mod_globals.borrow().vars.clone();
+        self.apply_exports(fr, exports, names, module, alias, targets, pos)
+    }
+
+    fn step(&mut self, fr: &mut Frame, instr: &Instr, handlers: &mut Vec<(usize, usize)>, file: &str) -> Result<(), NebError> {
         match instr {
             Instr::ConstInt { dst, val } => fr.set(*dst, Value::Int(*val)),
             Instr::ConstFloat { dst, val } => fr.set(*dst, Value::Float(*val)),
@@ -1080,8 +1143,8 @@ impl IRInterp {
             Instr::ConstBool { dst, val } => fr.set(*dst, Value::Bool(*val)),
             Instr::ConstNull { dst } => fr.set(*dst, Value::Null),
             Instr::Copy { dst, src } => { let v = fr.get(*src); fr.set(*dst, v); }
-            Instr::LoadLocal { dst, slot } => { let v = fr.slot_cell(*slot).borrow().clone(); fr.set(*dst, v); }
-            Instr::StoreLocal { slot, src } => { let v = fr.get(*src); *fr.slot_cell(*slot).borrow_mut() = v; }
+            Instr::LoadLocal { dst, slot } => { let v = if *slot < fr.slots.len() { fr.slots[*slot].borrow().clone() } else { Value::Null }; fr.set(*dst, v); }
+            Instr::StoreLocal { slot, src } => { let v = fr.get(*src); if *slot < fr.slots.len() { *fr.slots[*slot].borrow_mut() = v; } }
             Instr::DeclLocal { slot, src } => {
                 let v = fr.get(*src);
                 if *slot < fr.slots.len() { fr.slots[*slot] = Rc::new(RefCell::new(v)); }
@@ -1308,13 +1371,17 @@ impl IRInterp {
                 *fr.slot_cell(*idx_slot).borrow_mut() = Value::Int(0);
             }
             Instr::IterAdvance { dst, item_slot, items_slot, idx_slot } => {
-                let items = match fr.slot_cell(*items_slot).borrow().clone() {
-                    Value::List(l) => l.borrow().clone(),
-                    _ => Vec::new(),
-                };
                 let idx = match fr.slot_cell(*idx_slot).borrow().clone() { Value::Int(n) => n, _ => 0 };
-                if idx >= 0 && (idx as usize) < items.len() {
-                    fr.slots[*item_slot] = Rc::new(RefCell::new(items[idx as usize].clone()));
+                let item = if idx >= 0 {
+                    let cell = fr.slot_cell(*items_slot);
+                    let b = cell.borrow();
+                    match &*b {
+                        Value::List(l) => l.borrow().get(idx as usize).cloned(),
+                        _ => None,
+                    }
+                } else { None };
+                if let Some(item) = item {
+                    fr.slots[*item_slot] = Rc::new(RefCell::new(item));
                     *fr.slot_cell(*idx_slot).borrow_mut() = Value::Int(idx + 1);
                     fr.set(*dst, Value::Bool(true));
                 } else {

@@ -18,6 +18,11 @@ Stage 2 additions: `test_duplicate_declaration`,
 The whole suite is also run through the IR backend (`neb run --ir`)
 in `ir_run_all_tests` and must produce identical output.
 
+Stage 3: `neb run` now defaults to the bytecode VM (reference via
+`--interp`); `vm_run_all_tests` runs the suite through it.
+`neb build` embeds bytecode (payload v2, versioned + checksummed,
+no source). See `../bench.py`.
+
 ## Current behavior recorded as spec (80 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,

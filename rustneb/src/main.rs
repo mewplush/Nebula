@@ -1,20 +1,42 @@
 use std::io::Read;
 
-fn magic_bytes() -> Vec<u8> {
+fn magic_v1() -> Vec<u8> {
     // split to avoid the literal appearing in the runner binary itself
     let mut m = b"\0NEBULA_".to_vec();
     m.extend_from_slice(b"EXE_PAYLOAD_V1\0\n");
     m
 }
 
+fn magic_v2() -> Vec<u8> {
+    let mut m = b"\0NEBULA_".to_vec();
+    m.extend_from_slice(b"EXE_PAYLOAD_V2\0\n");
+    m
+}
+
+fn fnv1a(data: &[u8]) -> u32 {
+    let mut h: u32 = 0x811c9dc5;
+    for b in data {
+        h ^= *b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    h
+}
+
 fn main() {
-    // Se este executável tiver um payload embutido, executa ele (modo .exe gerado pelo build)
-    if let Some((name, src, mods)) = read_embedded_payload() {
-        if let Err(e) = rustneb::run_bundled(&name, &src, mods.into_iter().collect()) {
+    // Se este executável tiver um payload v2 embutido, executa o bytecode dele
+    match read_embedded_payload_v2() {
+        Ok(Some((_name, prog))) => {
+            if let Err(e) = rustneb::execute_program_bytes(&prog) {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => {
             eprintln!("{}", e);
             std::process::exit(1);
         }
-        return;
     }
 
     let mut args = std::env::args().skip(1);
@@ -22,10 +44,13 @@ fn main() {
         Some("run") => {
             let rest: Vec<String> = args.collect();
             let use_ir = rest.iter().any(|a| a == "--ir");
+            let use_interp = rest.iter().any(|a| a == "--interp");
             let path = rest.iter().find(|a| !a.starts_with("--")).cloned()
-                .unwrap_or_else(|| { eprintln!("Uso: neb run [--ir] <arquivo.neb>"); std::process::exit(1); });
+                .unwrap_or_else(|| { eprintln!("Uso: neb run [--interp|--ir] <arquivo.neb>"); std::process::exit(1); });
             let src = read_file(&path);
-            let result = if use_ir { rustneb::run_ir(&path, &src) } else { rustneb::run(&path, &src) };
+            let result = if use_ir { rustneb::run_ir(&path, &src) }
+                else if use_interp { rustneb::run(&path, &src) }
+                else { rustneb::run_vm(&path, &src) };
             if let Err(e) = result {
                 eprintln!("{}", e);
                 std::process::exit(1);
@@ -67,11 +92,11 @@ fn main() {
                 std::process::exit(1);
             }
             let out_path = out.unwrap_or_else(|| default_exe_name(&path));
-            let mods = match rustneb::collect_modules(&path, &src) {
-                Ok(m) => m,
+            let (prog_name, prog_bytes) = match rustneb::encode_program_for_file(&path, &src) {
+                Ok(v) => v,
                 Err(e) => { eprintln!("{}", e); std::process::exit(1); }
             };
-            if let Err(e) = build_exe(&path, &src, &mods, &out_path) {
+            if let Err(e) = build_exe(&prog_name, &prog_bytes, &out_path) {
                 eprintln!("Erro ao gerar executável: {}", e);
                 std::process::exit(1);
             }
@@ -102,8 +127,12 @@ fn main() {
         }
         Some(other) => {
             if other.ends_with(".neb") || std::path::Path::new(other).exists() {
+                let rest: Vec<String> = args.collect();
                 let src = read_file(other);
-                if let Err(e) = rustneb::run(other, &src) {
+                let result = if rest.iter().any(|a| a == "--ir") { rustneb::run_ir(other, &src) }
+                    else if rest.iter().any(|a| a == "--interp") { rustneb::run(other, &src) }
+                    else { rustneb::run_vm(other, &src) };
+                if let Err(e) = result {
                     eprintln!("{}", e);
                     std::process::exit(1);
                 }
@@ -137,32 +166,32 @@ fn default_exe_name(path: &str) -> String {
     out.to_string_lossy().to_string()
 }
 
-fn build_exe(source_path: &str, source: &str, mods: &[(String, String)], out_path: &str) -> Result<(), String> {
+fn build_exe(name: &str, prog: &[u8], out_path: &str) -> Result<(), String> {
     let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut runner = std::fs::read(&self_exe).map_err(|e| format!("não consegui ler o runner '{}': {}", self_exe.display(), e))?;
 
-    // remove payload anterior se o runner já for um exe empacotado
-    if let Some(pos) = find_magic(&runner) {
-        runner.truncate(pos);
-    }
+    // remove payload anterior (v1 ou v2) se o runner já for um exe empacotado.
+    // Só trunca numa posição que valida como payload de verdade: a sequência
+    // mágica pode aparecer por acidente nos dados do próprio binário.
+    strip_old_payload(&mut runner);
 
-    let name = std::path::Path::new(source_path)
-        .file_name().and_then(|s| s.to_str()).unwrap_or("main.neb");
-    let name_bytes = name.as_bytes();
-    let src_bytes = source.as_bytes();
+    // payload v2: [name_len u32][name][prog_len u64][bytecode]
+    let mut payload: Vec<u8> = Vec::new();
+    payload.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    payload.extend_from_slice(name.as_bytes());
+    payload.extend_from_slice(&(prog.len() as u64).to_le_bytes());
+    payload.extend_from_slice(prog);
 
-    runner.extend_from_slice(&magic_bytes());
-    runner.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
-    runner.extend_from_slice(name_bytes);
-    runner.extend_from_slice(&(src_bytes.len() as u64).to_le_bytes());
-    runner.extend_from_slice(src_bytes);
-    runner.extend_from_slice(&(mods.len() as u32).to_le_bytes());
-    for (m, ms) in mods {
-        runner.extend_from_slice(&(m.len() as u32).to_le_bytes());
-        runner.extend_from_slice(m.as_bytes());
-        runner.extend_from_slice(&(ms.len() as u64).to_le_bytes());
-        runner.extend_from_slice(ms.as_bytes());
-    }
+    let version: u32 = 2;
+    let mut checked: Vec<u8> = Vec::new();
+    checked.extend_from_slice(&version.to_le_bytes());
+    checked.extend_from_slice(&payload);
+    let checksum = fnv1a(&checked);
+
+    runner.extend_from_slice(&magic_v2());
+    runner.extend_from_slice(&version.to_le_bytes());
+    runner.extend_from_slice(&checksum.to_le_bytes());
+    runner.extend_from_slice(&payload);
 
     std::fs::write(out_path, &runner).map_err(|e| format!("não consegui escrever '{}': {}", out_path, e))?;
 
@@ -178,63 +207,128 @@ fn build_exe(source_path: &str, source: &str, mods: &[(String, String)], out_pat
     Ok(())
 }
 
-fn read_embedded_payload() -> Option<(String, String, Vec<(String, String)>)> {
-    let self_exe = std::env::current_exe().ok()?;
-    let mut f = std::fs::File::open(self_exe).ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    let pos = find_magic(&buf)?;
-    parse_payload_at(&buf, pos)
+fn find_last_before(buf: &[u8], needle: &[u8], before: usize) -> Option<usize> {
+    let hay = &buf[..before.min(buf.len())];
+    if needle.is_empty() || hay.len() < needle.len() { return None; }
+    hay.windows(needle.len()).rposition(|w| w == needle)
 }
 
-fn parse_payload_at(buf: &[u8], pos: usize) -> Option<(String, String, Vec<(String, String)>)> {
-    let mut i = pos + magic_bytes().len();
-    if i + 4 > buf.len() { return None; }
-    let name_len = u32::from_le_bytes(buf[i..i+4].try_into().ok()?) as usize;
-    i += 4;
-    if i + name_len > buf.len() || name_len == 0 || name_len > 4096 { return None; }
-    let name = String::from_utf8(buf[i..i+name_len].to_vec()).ok()?;
-    if !name.ends_with(".neb") { return None; }
-    i += name_len;
-    if i + 8 > buf.len() { return None; }
-    let src_len = u64::from_le_bytes(buf[i..i+8].try_into().ok()?) as usize;
-    i += 8;
-    if i + src_len + 4 > buf.len() { return None; }
-    let src = String::from_utf8(buf[i..i+src_len].to_vec()).ok()?;
-    i += src_len;
-    let n = u32::from_le_bytes(buf[i..i+4].try_into().ok()?) as usize;
-    i += 4;
-    let mut mods = Vec::new();
-    for _ in 0..n {
-        if i + 4 > buf.len() { return None; }
-        let l = u32::from_le_bytes(buf[i..i+4].try_into().ok()?) as usize; i += 4;
-        if i + l > buf.len() { return None; }
-        let m = String::from_utf8(buf[i..i+l].to_vec()).ok()?; i += l;
-        if i + 8 > buf.len() { return None; }
-        let l = u64::from_le_bytes(buf[i..i+8].try_into().ok()?) as usize; i += 8;
-        if i + l > buf.len() { return None; }
-        mods.push((m, String::from_utf8(buf[i..i+l].to_vec()).ok()?)); i += l;
-    }
-    if i != buf.len() { return None; }
-    Some((name, src, mods))
-}
-
-fn find_magic(buf: &[u8]) -> Option<usize> {
-    let m = magic_bytes();
-    if buf.len() < m.len() { return None; }
-    for i in (0..=buf.len() - m.len()).rev() {
-        if &buf[i..i + m.len()] == m.as_slice() {
-            if parse_payload_at(buf, i).is_some() { return Some(i); }
+fn strip_old_payload(buf: &mut Vec<u8>) {
+    let mut from = buf.len();
+    while let Some(pos) = find_last_before(buf, &magic_v2(), from) {
+        if parse_payload_v2(buf, pos).is_some() {
+            buf.truncate(pos);
+            return;
         }
+        from = pos;
     }
-    None
+    let mut from = buf.len();
+    while let Some(pos) = find_last_before(buf, &magic_v1(), from) {
+        if payload_v1_valid(buf, pos) {
+            buf.truncate(pos);
+            return;
+        }
+        from = pos;
+    }
+}
+
+/// Validação estrutural de payload v1 (nome .neb, comprimentos exatos até o fim do arquivo).
+fn payload_v1_valid(buf: &[u8], pos: usize) -> bool {
+    let mut i = pos + magic_v1().len();
+    let rd32 = |buf: &[u8], i: &mut usize| -> Option<u32> {
+        if *i + 4 > buf.len() { return None; }
+        let v = u32::from_le_bytes(buf[*i..*i + 4].try_into().ok()?);
+        *i += 4;
+        Some(v)
+    };
+    let rd64 = |buf: &[u8], i: &mut usize| -> Option<u64> {
+        if *i + 8 > buf.len() { return None; }
+        let v = u64::from_le_bytes(buf[*i..*i + 8].try_into().ok()?);
+        *i += 8;
+        Some(v)
+    };
+    let Some(name_len) = rd32(buf, &mut i) else { return false };
+    let name_len = name_len as usize;
+    if name_len == 0 || name_len > 4096 || i + name_len > buf.len() { return false; }
+    let Ok(name) = std::str::from_utf8(&buf[i..i + name_len]) else { return false };
+    if !name.ends_with(".neb") { return false; }
+    i += name_len;
+    let Some(src_len) = rd64(buf, &mut i) else { return false };
+    let src_len = src_len as usize;
+    if i + src_len + 4 > buf.len() { return false; }
+    i += src_len;
+    let Some(n) = rd32(buf, &mut i) else { return false };
+    for _ in 0..n {
+        let Some(l) = rd32(buf, &mut i) else { return false };
+        let l = l as usize;
+        if i + l > buf.len() { return false; }
+        i += l;
+        let Some(l) = rd64(buf, &mut i) else { return false };
+        let l = l as usize;
+        if i + l > buf.len() { return false; }
+        i += l;
+    }
+    i == buf.len()
+}
+
+fn read_embedded_payload_v2() -> Result<Option<(String, Vec<u8>)>, String> {
+    let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::open(self_exe).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let magic = magic_v2();
+    // Procura de trás para frente um payload que valida. A sequência mágica
+    // pode aparecer por acidente nos dados do próprio binário; nesses casos
+    // (sem versão 2 válida adiante) tratamos como "sem payload".
+    let mut from = buf.len();
+    let mut saw_version2 = false;
+    while let Some(pos) = find_last_before(&buf, &magic, from) {
+        let vpos = pos + magic.len();
+        if vpos + 4 <= buf.len() && buf[vpos..vpos + 4] == 2u32.to_le_bytes() {
+            saw_version2 = true;
+        }
+        if let Some(parsed) = parse_payload_v2(&buf, pos) {
+            return Ok(Some(parsed));
+        }
+        from = pos;
+    }
+    if saw_version2 {
+        Err("Erro: executável gerado está corrompido (formato ou checksum inválido)".to_string())
+    } else {
+        Ok(None)
+    }
+}
+
+fn parse_payload_v2(buf: &[u8], pos: usize) -> Option<(String, Vec<u8>)> {
+    let i = pos + magic_v2().len();
+    if i + 8 > buf.len() { return None; }
+    let version = u32::from_le_bytes(buf[i..i + 4].try_into().ok()?);
+    if version != 2 { return None; }
+    let checksum = u32::from_le_bytes(buf[i + 4..i + 8].try_into().ok()?);
+    let payload = &buf[i + 8..];
+    let mut checked: Vec<u8> = Vec::with_capacity(4 + payload.len());
+    checked.extend_from_slice(&version.to_le_bytes());
+    checked.extend_from_slice(payload);
+    if fnv1a(&checked) != checksum { return None; }
+    let mut j = 0usize;
+    if j + 4 > payload.len() { return None; }
+    let name_len = u32::from_le_bytes(payload[j..j + 4].try_into().ok()?) as usize;
+    j += 4;
+    if name_len == 0 || name_len > 4096 || j + name_len > payload.len() { return None; }
+    let name = String::from_utf8(payload[j..j + name_len].to_vec()).ok()?;
+    j += name_len;
+    if j + 8 > payload.len() { return None; }
+    let prog_len = u64::from_le_bytes(payload[j..j + 8].try_into().ok()?) as usize;
+    j += 8;
+    if j + prog_len != payload.len() { return None; }
+    Some((name, payload[j..j + prog_len].to_vec()))
 }
 
 fn print_help() {
     println!("neb — a linguagem Nebula");
     println!();
     println!("Uso:");
-    println!("  neb run [--ir] <arquivo.neb>        Executa um programa (a IR é só para teste)");
+    println!("  neb run [--interp|--ir] <arquivo.neb>  Executa um programa (padrão: VM)");
     println!("  neb build <arquivo.neb> [-o app]   Gera um .exe executável");
     println!("  neb build --emit-ir <arquivo.neb>  Imprime a IR do programa");
     println!("  neb ir <arquivo.neb>               Imprime a IR do programa");

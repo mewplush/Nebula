@@ -1,0 +1,5 @@
+declarar s = 0
+caminhando i de 1 ate 1000000 faca
+  s += i
+fim
+falar(s)
