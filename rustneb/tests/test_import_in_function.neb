@@ -1,0 +1,10 @@
+funcao usa()
+  importar modmatematica
+  retornar dobro(5)
+fim
+falar(usa())
+tentar
+  falar(dobro(1))
+capturar erro
+  falar("nao vaza")
+fim

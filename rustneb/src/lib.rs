@@ -96,7 +96,7 @@ pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, St
         // módulos importados expõem só definições (mesma regra do interpretador de referência)
         let filtered: Vec<ast::Stmt> = mod_ast.into_iter().filter(|st| match st {
             ast::Stmt::FuncDef { .. } | ast::Stmt::ClassDef { .. } | ast::Stmt::Import { .. } => true,
-            ast::Stmt::Decl { value, .. } => interpreter::is_pure(value),
+            ast::Stmt::Decl { value, .. } => nebrt::ops::is_pure(value),
             _ => false,
         }).collect();
         let compiled = ir::compile_ast(&filtered, &path).map_err(|e| e.to_string())?;

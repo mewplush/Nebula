@@ -1,0 +1,10 @@
+[package]
+name = "nebrt"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "nebrt"
+path = "src/lib.rs"
+
+[dependencies]

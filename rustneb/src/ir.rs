@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use crate::ast::*;
 use crate::error::{NebError, Pos};
-use crate::interpreter::{binop_values, error_to_value, install_builtins_into, is_pure, locate_module, member_get_value};
+use crate::interpreter::locate_module;
+use nebrt::builtins::install_builtins_into;
+use nebrt::ops::{binop_values, error_to_value, is_pure, member_get_value};
 use crate::resolver::{resolve, CaptureSrc, DeclRes, Resolution, VarRes};
 use crate::value::*;
 
@@ -794,6 +796,11 @@ struct Frame {
     globals: Rc<RefCell<Globals>>,
     module: usize,
     file: Rc<str>,
+    /// Nomes trazidos por `importar modulo` inteiro dentro desta função:
+    /// vivem no ambiente local da chamada, não vazam para os globais
+    /// (mesma semântica do interpretador de referência).
+    overlay: HashMap<String, Value>,
+    is_module_main: bool,
 }
 
 impl Frame {
@@ -910,6 +917,8 @@ impl IRInterp {
             globals: closure.globals.clone(),
             module: closure.module,
             file: file.clone(),
+            overlay: HashMap::new(),
+            is_module_main: func.name == "<main>",
         };
         let result = self.exec_loop(&mut fr, func, file);
         self.regs_pool.push(fr.regs);
@@ -1097,7 +1106,13 @@ impl IRInterp {
                 None => { fr.globals.borrow_mut().vars.insert(alias_name.to_string(), v); }
             }
         } else if names.is_empty() {
-            for (k, v) in exports { if !k.starts_with('_') { fr.globals.borrow_mut().vars.insert(k, v); } }
+            // No nível superior do módulo os nomes vão para os globais; dentro
+            // de uma função, ficam no ambiente local da chamada (overlay).
+            if fr.is_module_main {
+                for (k, v) in exports { if !k.starts_with('_') { fr.globals.borrow_mut().vars.insert(k, v); } }
+            } else {
+                for (k, v) in exports { if !k.starts_with('_') { fr.overlay.insert(k, v); } }
+            }
         } else {
             for (name, target) in targets {
                 if name.starts_with('_') {
@@ -1158,17 +1173,24 @@ impl IRInterp {
                 if let Some(c) = fr.captures.get(*idx) { *c.borrow_mut() = v; }
             }
             Instr::LoadGlobal { dst, name, pos } => {
-                let v = fr.globals.borrow().vars.get(name).cloned()
-                    .ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido", name), &file, Some(*pos)))?;
+                let v = match fr.overlay.get(name) {
+                    Some(v) => Some(v.clone()),
+                    None => fr.globals.borrow().vars.get(name).cloned(),
+                };
+                let v = v.ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido", name), &file, Some(*pos)))?;
                 fr.set(*dst, v);
             }
             Instr::StoreGlobal { name, src, pos } => {
                 let v = fr.get(*src);
-                let mut g = fr.globals.borrow_mut();
-                if g.consts.contains(name) {
-                    return Err(NebError::runtime(format!("Não é possível reatribuir a constante '{}'", name), &file, Some(*pos)));
+                if fr.overlay.contains_key(name) {
+                    fr.overlay.insert(name.clone(), v);
+                } else {
+                    let mut g = fr.globals.borrow_mut();
+                    if g.consts.contains(name) {
+                        return Err(NebError::runtime(format!("Não é possível reatribuir a constante '{}'", name), &file, Some(*pos)));
+                    }
+                    g.vars.insert(name.clone(), v);
                 }
-                g.vars.insert(name.clone(), v);
             }
             Instr::DeclGlobal { name, src, constant } => {
                 let v = fr.get(*src);

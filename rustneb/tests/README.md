@@ -23,7 +23,12 @@ Stage 3: `neb run` now defaults to the bytecode VM (reference via
 `neb build` embeds bytecode (payload v2, versioned + checksummed,
 no source). See `../bench.py`.
 
-## Current behavior recorded as spec (80 programs)
+Stage 4: runtime moved to the `nebrt` crate (values, ops, builtins,
+C-ABI table in `nebrt/src/ffi.rs`). `test_list_equality` (deep list
+equality, identity for objects) and `test_import_in_function`
+(whole-module import inside a function stays local) added.
+
+## Current behavior recorded as spec (83 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,
 `test_dict_delete`, `test_dict_reassign_order`, `test_stdlib_files`,

@@ -1,3 +1,6 @@
+[workspace]
+members = [".", "nebrt"]
+
 [package]
 name = "rustneb"
 version = "0.1.0"
@@ -8,4 +11,5 @@ name = "neb"
 path = "src/main.rs"
 
 [dependencies]
+nebrt = { path = "nebrt" }
 cranelift = "0.138.1"
