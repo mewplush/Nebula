@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build (release)
+        run: cargo build --release
+      - name: Testes Rust (todos os engines)
+        run: cargo test
+      - name: Bootstrap nebforge (ponto fixo S2==S3)
+        shell: pwsh
+        run: ./scripts/bootstrap.ps1
