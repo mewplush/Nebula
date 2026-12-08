@@ -648,7 +648,9 @@ impl Server {
         let (line0, col_cp, lines) = self.position_in(&uri, params);
         let line_text = lines.get(line0).cloned().unwrap_or_default();
         let path = uri_to_path(&uri).unwrap_or_else(|| uri.clone());
-        // Análise p/ completar: atual; com erro, tenta esvaziar a linha.
+        // Análise p/ completar: atual; com erro, repara a linha truncando
+        // no cursor + identificador dummy (completa `duracao.` →
+        // `duracao.x`, sem apagar a definição da linha como antes).
         let overlay = self.overlay();
         let mut text = self.documents.get(&uri).cloned().unwrap_or_default();
         let mut analysis = analyze_text(&path, &text, &overlay);
@@ -656,7 +658,8 @@ impl Server {
         if has_err {
             let mut ls: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
             if line0 < ls.len() {
-                ls[line0] = String::new();
+                let prefixo: String = line_text.chars().take(col_cp).collect();
+                ls[line0] = format!("{}x", prefixo);
                 let repaired = ls.join("\n");
                 let a2 = analyze_text(&path, &repaired, &overlay);
                 if !a2.diagnostics.iter().any(|d| d.code == "NEB001") {
@@ -868,8 +871,13 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         }
     }
 
-    // anotações de tipo: `:` ou `->` ou extende na linha até o cursor
-    let type_ctx = prefix.contains(':') && (prefix.trim_start().starts_with("declarar") || prefix.contains("usando (") || prefix.contains('('));
+    // anotações de tipo: cursor dentro da anotação (depois do último ':'
+    // sem fechar parêntese nem entrar no corpo `=>`)
+    let em_anotacao = prefix.rfind(':').map(|i| {
+        let depois = &prefix[i + 1..];
+        !depois.contains(')') && !depois.contains('(') && !depois.contains("=>")
+    }).unwrap_or(false);
+    let type_ctx = em_anotacao && (prefix.trim_start().starts_with("declarar") || prefix.contains("usando (") || prefix.contains('('));
     let arrow_ctx = prefix.trim_end().ends_with("->") || prefix.rfind("->").map(|i| !prefix[i..].contains('\n')).unwrap_or(false) && prefix.contains("->");
     let extende_ctx = find_word(&prefix, "extende").is_some();
     if type_ctx || arrow_ctx || extende_ctx {
@@ -946,27 +954,48 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         }
     }
 
-    // algo.
+    // algo. — cadeia com chamadas: `Instante.agora().d` (parênteses
+    // balanceados contam como parte do segmento anterior ao ponto).
     if let Some(dot) = prefix.rfind('.') {
         let before = &prefix[..dot];
-        // cadeia de identificadores terminando no ponto: pega só o trecho
-        // final ident(.ident)* (espelha MEMBER_RE do pyneb).
         let bchars: Vec<char> = before.chars().collect();
         let mut start = bchars.len();
-        let mut depth_ok = true;
+        let mut depth = 0i32;
         while start > 0 {
             let c = bchars[start - 1];
-            if is_ident(c) || c == '.' || c == ' ' {
+            if c == ')' {
+                depth += 1;
+                start -= 1;
+            } else if c == '(' {
+                if depth == 0 { break; }
+                depth -= 1;
+                start -= 1;
+            } else if depth > 0 {
+                start -= 1;
+            } else if is_ident(c) || c == '.' || c == ' ' {
                 start -= 1;
             } else {
                 break;
             }
         }
-        let _ = depth_ok;
         let tail: String = bchars[start..].iter().collect();
-        let chain: Vec<String> = tail.split('.').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        // Divide nos pontos de profundidade 0 (segmentos podem ser `nome()`).
+        let mut chain: Vec<String> = Vec::new();
+        let mut atual = String::new();
+        let mut d2 = 0i32;
+        for c in tail.chars() {
+            match c {
+                '(' => { d2 += 1; atual.push(c); }
+                ')' => { d2 -= 1; atual.push(c); }
+                '.' if d2 == 0 => { chain.push(atual.trim().to_string()); atual = String::new(); }
+                _ => atual.push(c),
+            }
+        }
+        chain.push(atual.trim().to_string());
+        chain.retain(|p| !p.is_empty());
         let last = chain.last().cloned().unwrap_or_default();
-        let word_ok = !last.is_empty() && last.chars().all(|c| is_ident(c));
+        let nome_last = last.split('(').next().unwrap_or("").trim();
+        let word_ok = !nome_last.is_empty() && nome_last.chars().all(|c| is_ident(c));
         if word_ok && !chain.is_empty() {
             return member_items(&chain, analysis, scope);
         }
@@ -1029,8 +1058,61 @@ fn scope_chain_classes(scope: Option<&crate::model::Scope>) -> Vec<String> {
     out
 }
 
+/// Resolve cadeias com chamadas (`Instante.agora().d`, `obj.metodo().x`):
+/// segue o tipo de retorno de cada chamada até a classe final.
+fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::Scope>, chain: &[String]) -> Option<crate::model::Symbol> {
+    let first = &chain[0];
+    let mut cur: crate::model::Symbol = if first == "esse" {
+        let sc = scope?;
+        let cn = method_class_of(analysis, sc)?;
+        find_class_symbol(analysis, &cn)?
+    } else if let Some(sym) = lookup_in_scope(analysis, scope, first) {
+        if sym.kind == crate::model::SymbolKind::Class {
+            // O clone do escopo não recebe o class_info do post-pass do
+            // walk (só `definitions` recebe) — busca a versão completa.
+            find_class_symbol(analysis, &sym.name).unwrap_or_else(|| sym.clone())
+        } else {
+            let ty = sym.ty.clone().or_else(|| sym.annotation.clone())?;
+            find_class_symbol(analysis, type_class_candidate(&ty))?
+        }
+    } else {
+        find_class_symbol(analysis, first)?
+    };
+    for seg in &chain[1..] {
+        let is_call = seg.contains('(');
+        let name = seg.split('(').next().unwrap_or("").trim();
+        if name.is_empty() { return None; }
+        // método (com herança) na classe corrente
+        let mut found: Option<crate::model::Symbol> = None;
+        let mut c = cur.clone();
+        for _ in 0..64 {
+            let ci = c.class_info.clone()?;
+            if let Some(m) = ci.methods.get(name) { found = Some(m.clone()); break; }
+            let parent = ci.parent.clone()?;
+            c = find_class_symbol(analysis, &parent)?;
+        }
+        let m = found?;
+        if !is_call { return None; }
+        let next_name = match &m.return_type {
+            Some(r) => type_class_candidate(r).to_string(),
+            None => {
+                if name == "construtor" || name == "principal" { cur.name.clone() } else { return None; }
+            }
+        };
+        cur = find_class_symbol(analysis, &next_name)?;
+    }
+    Some(cur)
+}
+
 fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<Value> {
     if chain.is_empty() { return Vec::new(); }
+    // Cadeia com chamada no meio/fim: resolve pelo tipo de retorno.
+    if chain.len() > 1 && chain[1..].iter().any(|s| s.contains('(')) {
+        if let Some(class_sym) = resolve_call_chain(analysis, scope, chain) {
+            return class_member_items(&analysis.modules, analysis, &class_sym, false);
+        }
+        return builtin_member_items(None);
+    }
     let first = &chain[0];
     if first.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) { return Vec::new(); }
     if first == "super" && chain.len() == 1 {
@@ -1776,6 +1858,49 @@ mod tests {
         server.handle(&json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file:///C:/t.nex.neb", "text": "falar(x)\n"}}}), &mut |m| out2.push(m));
         assert!(out2.iter().any(|m| m.contains("publishDiagnostics")), "{:?}", out2);
         assert!(out2.iter().any(|m| m.contains("NEB101")), "{:?}", out2);
+    }
+
+    #[test]
+    fn member_completion_after_call_and_typed_param() {
+        // Regressões: (1) `duracao.` com parâmetro anotado não pode cair no
+        // contexto de tipo; (2) `Instante.agora().d` resolve pela cadeia de
+        // chamadas (retorno inferido de `agora`), oferecendo data_hora().
+        let src = "classe Duracao\n  funcao millis usando (esse) => 0\nfim\nclasse Instante\n  estatico funcao agora usando () => Instante(agora_millis())\n  funcao data_hora usando (esse) => 0\nfim\nclasse Tempo\n  estatico funcao dormir usando (duracao: Duracao) => duracao.\n  estatico funcao teste usando ()\n    declarar x = Instante.agora().d\n  fim\nfim\n";
+        let uri = "file:///C:/teste_cadeia.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} não encontrada", id);
+        };
+        let pos_of = |needle: &str| -> (usize, usize) {
+            let idx = src.find(needle).expect("needle");
+            let upto = &src[..idx];
+            let line = upto.matches('\n').count();
+            let last_nl = upto.rfind('\n').map(|i| i + 1).unwrap_or(0);
+            (line, upto[last_nl..].chars().count() + needle.chars().count())
+        };
+        let labels = |out: &[String], id: u64| -> Vec<String> {
+            let r = find_resp(out, id);
+            r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+        };
+        let (l1, c1) = pos_of("duracao.");
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":l1,"character":c1}}}), &mut out);
+        let got = labels(&out, 2);
+        assert!(got.iter().any(|s| s == "millis"), "completion duracao. sem millis: {:?}", got);
+        let (l2, c2) = pos_of("Instante.agora().d");
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":l2,"character":c2}}}), &mut out);
+        let got = labels(&out, 3);
+        assert!(got.iter().any(|s| s == "data_hora"), "completion Instante.agora().d sem data_hora: {:?}", got);
     }
 
     #[test]

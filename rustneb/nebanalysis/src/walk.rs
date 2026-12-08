@@ -183,12 +183,34 @@ impl Builder {
                 let is_method = self.cur_class.is_some();
                 let kind = if is_method { SymbolKind::Method } else { SymbolKind::Function };
                 let npos = self.name_pos_of(*pos, name);
+                // Inferência simples de retorno (p/ hover/completion de
+                // cadeias): corpo de um `retornar` com chamada de classe
+                // (`=> Instante(...)`) infere a classe retornada.
+                let inferred_return = return_type.clone().or_else(|| {
+                    if body.len() == 1 {
+                        if let Stmt::Return(Some(e), _) = &body[0] {
+                            if let Expr::Call { callee, .. } = e {
+                                if let Expr::Var(cn, _) = &**callee {
+                                    if self.classes.contains_key(cn) {
+                                        return Some(cn.clone());
+                                    }
+                                    if let Some(s) = self.lookup_chain(cn, scope_id) {
+                                        if matches!(s.kind, SymbolKind::Import | SymbolKind::Class) {
+                                            return Some(cn.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    None
+                });
                 let sym = Symbol {
                     name: name.clone(), kind: kind.clone(), ty: None, annotation: None,
                     params: params.clone(),
                     has_defaults: defaults.iter().map(|d| d.is_some()).collect(),
                     param_types: param_types.clone(),
-                    return_type: return_type.clone(),
+                    return_type: inferred_return,
                     owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 };
