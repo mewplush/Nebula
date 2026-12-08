@@ -51,8 +51,17 @@
   ],
   "repository": {
     "comments": {
-      "name": "comment.line.number-sign.nebula",
-      "match": "#.*"
+      "patterns": [
+        {
+          "name": "comment.block.triple-double.nebula",
+          "begin": "\"\"\"",
+          "end": "\"\"\""
+        },
+        {
+          "name": "comment.line.number-sign.nebula",
+          "match": "#.*"
+        }
+      ]
     },
     "fstrings": {
       "patterns": [

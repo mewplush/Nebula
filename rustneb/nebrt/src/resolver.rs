@@ -649,12 +649,21 @@ fn lit_type(e: &Expr) -> Option<&'static str> {
 }
 
 fn compatible_type(ann: &str, lit: &str) -> bool {
-    let base_raw = ann.split('[').next().unwrap_or(ann).trim();
-    let base = if base_raw == "string" { "texto" } else { base_raw };
-    if base == "qualquer" { return true; }
-    if base == lit { return true; }
-    if base == "numero" && (lit == "inteiro" || lit == "real") { return true; }
-    if base == "real" && lit == "inteiro" { return true; }
+    // União (`a ou b`) e opcional (`a?` = `a ou nulo`): aceita se algum ramo aceitar.
+    for part in ann.split(" ou ") {
+        let p = part.trim();
+        let (base_raw, optional) = match p.strip_suffix('?') {
+            Some(b) => (b.trim(), true),
+            None => (p, false),
+        };
+        let base0 = base_raw.split('[').next().unwrap_or(base_raw).trim();
+        let base = if base0 == "string" { "texto" } else { base0 };
+        if base == "qualquer" { return true; }
+        if base == lit { return true; }
+        if base == "numero" && (lit == "inteiro" || lit == "real") { return true; }
+        if base == "real" && lit == "inteiro" { return true; }
+        if optional && lit == "nulo" { return true; }
+    }
     false
 }
 

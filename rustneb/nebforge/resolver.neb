@@ -112,31 +112,43 @@ funcao tipo_literal(no)
 fim
 
 funcao tipo_compativel(ann, lit)
-  declarar base_raw = ann
-  declarar i = 0
-  enquanto i < tamanho(ann) faca
-    se ann[i] == "[" entao
-      base_raw = subtexto(ann, 0, i)
-      quebrar
+  declarar partes = dividir(ann, " ou ")
+  para cada parte_bruta em partes faca
+    declarar parte = limpar(parte_bruta)
+    declarar opcional = falso
+    se tamanho(parte) > 0 e subtexto(parte, tamanho(parte) - 1) == "?" entao
+      opcional = verdadeiro
+      parte = limpar(subtexto(parte, 0, tamanho(parte) - 1))
     fim
-    i += 1
-  fim
-  base_raw = limpar(base_raw)
-  declarar base = base_raw
-  se base == "string" entao
-    base = "texto"
-  fim
-  se base == "qualquer" entao
-    retornar verdadeiro
-  fim
-  se base == lit entao
-    retornar verdadeiro
-  fim
-  se base == "numero" e (lit == "inteiro" ou lit == "real") entao
-    retornar verdadeiro
-  fim
-  se base == "real" e lit == "inteiro" entao
-    retornar verdadeiro
+    declarar base_raw = parte
+    declarar i = 0
+    enquanto i < tamanho(parte) faca
+      se parte[i] == "[" entao
+        base_raw = subtexto(parte, 0, i)
+        quebrar
+      fim
+      i += 1
+    fim
+    base_raw = limpar(base_raw)
+    declarar base = base_raw
+    se base == "string" entao
+      base = "texto"
+    fim
+    se base == "qualquer" entao
+      retornar verdadeiro
+    fim
+    se base == lit entao
+      retornar verdadeiro
+    fim
+    se base == "numero" e (lit == "inteiro" ou lit == "real") entao
+      retornar verdadeiro
+    fim
+    se base == "real" e lit == "inteiro" entao
+      retornar verdadeiro
+    fim
+    se opcional e lit == "nulo" entao
+      retornar verdadeiro
+    fim
   fim
   retornar falso
 fim

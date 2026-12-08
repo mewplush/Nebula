@@ -8,6 +8,7 @@ classe Parser
     esse.toks = toks
     esse.i = 0
     esse.nextid = 0
+    esse.decls_extras = []
   fim
 
   função posicao_atual()
@@ -111,8 +112,14 @@ classe Parser
         prof -= 1
         partes.colocar("]")
         esse.avancar()
+      senão se t.kind == TipoToken.KW e t.valor == "ou" entao
+        partes.colocar(" ou ")
+        esse.avancar()
       senão se t.kind == TipoToken.IDENT ou t.kind == TipoToken.KW entao
         partes.colocar(t.valor)
+        esse.avancar()
+      senão se t.kind == TipoToken.QUESTION entao
+        partes.colocar("?")
         esse.avancar()
       senão se t.kind == TipoToken.DOT entao
         partes.colocar(".")
@@ -166,6 +173,10 @@ classe Parser
       se st != nulo entao
         stmts.colocar(st)
       fim
+      para cada _e_extras em esse.decls_extras faca
+        stmts.colocar(_e_extras)
+      fim
+      esse.decls_extras = []
       esse.eat_newlines()
     fim
     retornar stmts
@@ -298,30 +309,47 @@ classe Parser
     declarar p = esse.peek()
     esse.avancar()
     declarar eh_const = esse.eat_kw("constante")
-    declarar tk_nome = esse.avancar()
-    se tk_nome.kind != TipoToken.IDENT e tk_nome.kind != TipoToken.KW entao
-      esse.falhar("Esperava-se nome da variável após 'declarar'")
+    declarar primeiro = nulo
+    declarar extras = []
+    enquanto verdadeiro faca
+      declarar tk_nome = esse.avancar()
+      se tk_nome.kind != TipoToken.IDENT e tk_nome.kind != TipoToken.KW entao
+        esse.falhar("Esperava-se nome da variável após 'declarar'")
+      fim
+      declarar nome = tk_nome.valor
+      declarar tipo = nulo
+      se esse.peek().kind == TipoToken.COLON entao
+        tipo = esse.parse_type_annotation()
+      fim
+      declarar valor = nulo
+      se esse.peek().kind == TipoToken.EQ ou esse.peek().kind == TipoToken.ARROW ou esse.at_kw("como") entao
+        esse.avancar()
+        valor = esse.expr()
+      senão
+        declarar pp = esse.posicao_atual()
+        valor = esse.novo_no("nulo", pp[0], pp[1])
+      fim
+      declarar no = esse.novo_no("decl", p.linha, p.coluna)
+      no.nome = nome
+      no.tipo = tipo
+      no.valor = valor
+      no.eh_const = eh_const
+      se primeiro == nulo entao
+        primeiro = no
+      senão
+        extras.colocar(no)
+      fim
+      se esse.peek().kind == TipoToken.COMMA entao
+        esse.avancar()
+      senão
+        quebrar
+      fim
     fim
-    declarar nome = tk_nome.valor
-    declarar tipo = nulo
-    se esse.peek().kind == TipoToken.COLON entao
-      tipo = esse.parse_type_annotation()
+    para cada _e_extras em extras faca
+      esse.decls_extras.colocar(_e_extras)
     fim
-    se esse.peek().kind == TipoToken.EQ ou esse.peek().kind == TipoToken.ARROW entao
-      esse.avancar()
-    senão se esse.at_kw("como") entao
-      esse.avancar()
-    senão
-      esse.falhar("Esperava-se '=', '=>' ou 'como' na declaração")
-    fim
-    declarar valor = esse.expr()
-    declarar no = esse.novo_no("decl", p.linha, p.coluna)
-    no.nome = nome
-    no.tipo = tipo
-    no.valor = valor
-    no.eh_const = eh_const
     esse.eat_newlines()
-    retornar no
+    retornar primeiro
   fim
 
   função stmts_until(terminadores)
@@ -336,6 +364,10 @@ classe Parser
       se st != nulo entao
         out.colocar(st)
       fim
+      para cada _e_extras em esse.decls_extras faca
+        out.colocar(_e_extras)
+      fim
+      esse.decls_extras = []
       esse.eat_newlines()
     fim
     retornar out
@@ -748,6 +780,10 @@ classe Parser
         metodos.colocar(esse.func_def())
       senão se esse.at_kw("declarar") entao
         metodos.colocar(esse.decl())
+        para cada _e_extras em esse.decls_extras faca
+          metodos.colocar(_e_extras)
+        fim
+        esse.decls_extras = []
       senão
         esse.falhar("Esperava-se 'função', 'construtor' ou 'fim' dentro da classe")
       fim

@@ -8,14 +8,21 @@ pub struct Parser {
     file: String,
     recovering: bool,
     recovery_errors: Vec<NebError>,
+    /// Declaradores extras de um `declarar a, b` (desdobrados em vários
+    /// `Stmt::Decl`), drenados pelos loops que coletam statements.
+    pending: Vec<Stmt>,
 }
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
         let file = "<input>".to_string();
-        Self { toks, i: 0, file, recovering: false, recovery_errors: Vec::new() }
+        Self { toks, i: 0, file, recovering: false, recovery_errors: Vec::new(), pending: Vec::new() }
     }
-    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string(), recovering: false, recovery_errors: Vec::new() } }
+    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string(), recovering: false, recovery_errors: Vec::new(), pending: Vec::new() } }
+
+    fn drain_pending(&mut self, out: &mut Vec<Stmt>) {
+        out.extend(std::mem::take(&mut self.pending));
+    }
 
     fn peek(&self) -> &TokKind { &self.toks.get(self.i).map(|t| &t.kind).unwrap_or(&TokKind::Eof) }
     fn peek_pos(&self) -> Pos { self.toks.get(self.i).map(|t| t.pos_start).unwrap_or(Pos::new(0,0)) }
@@ -36,6 +43,7 @@ impl Parser {
         self.eat_newlines();
         while !matches!(self.peek(), TokKind::Eof) {
             stmts.push(self.statement()?);
+            self.drain_pending(&mut stmts);
             self.eat_newlines();
         }
         Ok(stmts)
@@ -53,8 +61,9 @@ impl Parser {
         while !matches!(self.peek(), TokKind::Eof) {
             let antes = self.i;
             match self.statement() {
-                Ok(st) => stmts.push(st),
+                Ok(st) => { stmts.push(st); self.drain_pending(&mut stmts); }
                 Err(e) => {
+                    self.pending.clear();
                     let start = match e.pos { Some(p) => p, None => self.peek_pos() };
                     self.synchronize();
                     let end = self.peek_pos();
@@ -175,15 +184,25 @@ impl Parser {
         // optional 'constante'
         let mut constant = false;
         if self.at_kw("constante") { self.advance(); constant = true; }
-        let name = match self.advance().kind { TokKind::Ident(s) => s, TokKind::Kw(s) => s, _ => return Err(self.err("Esperava-se nome da variável após 'declarar'")) };
-        // optional type annotation : Type (guardada no AST, ignorada na execução)
-        let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
-        // aceita '=' / '=>' / 'como'
-        if matches!(self.peek(), TokKind::Eq | TokKind::Arrow) { self.advance(); }
-        else if self.at_kw("como") { self.advance(); }
-        else { return Err(self.err("Esperava-se '=', '=>' ou 'como' na declaração")); }
-        let value = self.expr()?;
-        Ok(Stmt::Decl { name, ty, value, pos: p, constant })
+        // Lista de declaradores separados por vírgula, cada um com tipo e
+        // inicializador opcionais: `declarar x, y: inteiro = 2, z`. Sem
+        // inicializador, o valor é nulo. Desdobra em vários Stmt::Decl
+        // (extras vão para `pending`, drenados pelo loop chamador).
+        let mut first: Option<Stmt> = None;
+        loop {
+            let name = match self.advance().kind { TokKind::Ident(s) => s, TokKind::Kw(s) => s, _ => return Err(self.err("Esperava-se nome da variável após 'declarar'")) };
+            // optional type annotation : Type (guardada no AST, ignorada na execução)
+            let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
+            // aceita '=' / '=>' / 'como'; sem inicializador, vale nulo
+            let value = if matches!(self.peek(), TokKind::Eq | TokKind::Arrow) { self.advance(); self.expr()? }
+                else if self.at_kw("como") { self.advance(); self.expr()? }
+                else { Expr::Nulo(self.peek_pos()) };
+            let st = Stmt::Decl { name, ty, value, pos: p, constant };
+            if first.is_none() { first = Some(st); } else { self.pending.push(st); }
+            if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
+            break;
+        }
+        Ok(first.unwrap())
     }
 
     /// Lê uma anotação `: Tipo` e devolve o tipo como texto (ex.: "lista[inteiro]").
@@ -202,8 +221,10 @@ impl Parser {
             match self.peek().clone() {
                 TokKind::LBracket => { depth += 1; out.push('['); self.advance(); }
                 TokKind::RBracket => { if depth == 0 { break; } depth -= 1; out.push(']'); self.advance(); }
+                TokKind::Kw(s) if s == "ou" => { out.push_str(" ou "); self.advance(); }
                 TokKind::Ident(s) | TokKind::Kw(s) => { out.push_str(&s); self.advance(); }
                 TokKind::Dot => { out.push('.'); self.advance(); }
+                TokKind::Question => { out.push('?'); self.advance(); }
                 TokKind::Comma if depth > 0 => { out.push(','); self.advance(); }
                 TokKind::Star => { out.push('*'); self.advance(); }
                 _ => break,
@@ -320,8 +341,9 @@ impl Parser {
             if self.recovering {
                 let antes = self.i;
                 match self.statement() {
-                    Ok(st) => body.push(st),
+                    Ok(st) => { body.push(st); self.drain_pending(&mut body); }
                     Err(e) => {
+                        self.pending.clear();
                         let start = match e.pos { Some(p) => p, None => self.peek_pos() };
                         self.synchronize_block();
                         let end = self.peek_pos();
@@ -334,6 +356,7 @@ impl Parser {
                 }
             } else {
                 body.push(self.statement()?);
+                self.drain_pending(&mut body);
             }
             self.eat_newlines();
         }
@@ -501,6 +524,7 @@ impl Parser {
             else if self.at_kw("declarar") {
                 // field declaration inside class - skip for now (store as decl)
                 methods.push(self.decl()?);
+                self.drain_pending(&mut methods);
             }
             else { return Err(self.err("Esperava-se 'função', 'construtor' ou 'fim' dentro da classe")); }
             self.eat_newlines();

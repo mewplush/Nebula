@@ -32,6 +32,7 @@ enum TipoToken
   COMMA
   COLON
   DOT
+  QUESTION
   NEWLINE
   EOF
   PLUSEQ
@@ -297,6 +298,9 @@ classe Lexer
       senão se ch == 46 entao
         esse.avancar()
         esse.empurrar(TipoToken.DOT, nulo, l0, c0)
+      senão se ch == 63 entao
+        esse.avancar()
+        esse.empurrar(TipoToken.QUESTION, nulo, l0, c0)
       senão se ch == 61 entao
         esse.avancar()
         se esse.atual() == 61 entao
@@ -333,8 +337,28 @@ classe Lexer
           esse.empurrar(TipoToken.GT, nulo, l0, c0)
         fim
       senão se ch == 34 entao
-        declarar par = esse.ler_string(l0, c0)
-        esse.empurrar(par[0], par[1], l0, c0)
+        se esse.espiar(1) == 34 e esse.espiar(2) == 34 entao
+          esse.avancar()
+          esse.avancar()
+          esse.avancar()
+          declarar fechou = falso
+          enquanto esse.atual() != -1 faca
+            se esse.atual() == 34 e esse.espiar(1) == 34 e esse.espiar(2) == 34 entao
+              esse.avancar()
+              esse.avancar()
+              esse.avancar()
+              fechou = verdadeiro
+              quebrar
+            fim
+            esse.avancar()
+          fim
+          se nao fechou entao
+            falhar_sintaxe("Comentário de bloco não fechado (esperava-se '\"\"\"')", l0, c0)
+          fim
+        senão
+          declarar par = esse.ler_string(l0, c0)
+          esse.empurrar(par[0], par[1], l0, c0)
+        fim
       senão se ch >= 48 e ch <= 57 entao
         declarar texto = []
         declarar eh_float = falso

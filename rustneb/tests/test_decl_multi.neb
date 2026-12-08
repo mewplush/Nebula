@@ -1,0 +1,17 @@
+declarar x, y
+falar(x)
+falar(y)
+declarar a = 1, b = 2
+falar(a + b)
+declarar c: inteiro = 5, d: texto = "oi"
+falar(c)
+falar(d)
+classe pessoa
+  declarar nome, idade
+  funcao principal()
+    esse.nome = "ana"
+  fim
+fim
+declarar p = pessoa()
+falar(p.nome)
+falar(p.idade)

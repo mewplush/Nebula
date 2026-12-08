@@ -1,0 +1,7 @@
+""" isto é um comentário
+de várias linhas """
+declarar x = 1
+"""outro comentário"""
+falar(x)
+declarar s = ""
+falar(s + "!")

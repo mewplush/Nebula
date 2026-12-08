@@ -13,7 +13,7 @@ pub enum TokKind {
     Arrow,
     RArrow,
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
-    Comma, Colon, Dot, Newline, Eof,
+    Comma, Colon, Dot, Question, Newline, Eof,
     PlusEq, MinusEq,
 }
 
@@ -65,6 +65,7 @@ impl<'a> Lexer<'a> {
     fn pos(&self) -> Pos { Pos::new(self.line, self.col) }
     fn peek(&self) -> Option<char> { self.src.get(self.i).copied() }
     fn peek2(&self) -> Option<char> { self.src.get(self.i + 1).copied() }
+    fn peek_at(&self, n: usize) -> Option<char> { self.src.get(self.i + n).copied() }
     fn advance(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.i += 1;
@@ -99,6 +100,7 @@ impl<'a> Lexer<'a> {
                 ',' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Comma, p, self.pos())); }
                 ':' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Colon, p, self.pos())); }
                 '.' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Dot, p, self.pos())); }
+                '?' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Question, p, self.pos())); }
                 '=' => {
                     let p = self.pos(); self.advance();
                     match self.peek() {
@@ -114,7 +116,14 @@ impl<'a> Lexer<'a> {
                 }
                 '<' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::LtEq, p, self.pos())); } else { out.push(Token::new(TokKind::Lt, p, self.pos())); } }
                 '>' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::GtEq, p, self.pos())); } else { out.push(Token::new(TokKind::Gt, p, self.pos())); } }
-                '"' => out.push(self.string()?),
+                '"' => {
+                    // """...""" é comentário de bloco (não emite token)
+                    if self.peek2() == Some('"') && self.peek_at(2) == Some('"') {
+                        self.block_comment()?;
+                    } else {
+                        out.push(self.string()?);
+                    }
+                }
                 _ if c.is_ascii_digit() => out.push(self.number()?),
                 _ if is_ident_start(c) => out.push(self.ident()?),
                 _ => { let p = self.pos(); return Err(NebError::syntax(format!("Caractere inesperado '{}'", c), self.file, Some(p))); }
@@ -122,6 +131,21 @@ impl<'a> Lexer<'a> {
         }
         out.push(Token::new(TokKind::Eof, self.pos(), self.pos()));
         Ok(out)
+    }
+
+    /// Consome um comentário de bloco `"""..."""` (sem escapes; fecha no
+    /// primeiro `"""`). Erro se não fechar até o fim da entrada.
+    fn block_comment(&mut self) -> Result<(), NebError> {
+        let p = self.pos();
+        self.advance(); self.advance(); self.advance(); // aspas de abertura
+        while let Some(c) = self.peek() {
+            if c == '"' && self.peek2() == Some('"') && self.peek_at(2) == Some('"') {
+                self.advance(); self.advance(); self.advance();
+                return Ok(());
+            }
+            self.advance();
+        }
+        Err(NebError::syntax("Comentário de bloco não fechado (esperava-se '\"\"\"')", self.file, Some(p)))
     }
 
     fn number(&mut self) -> Result<Token, NebError> {
