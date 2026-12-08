@@ -1,0 +1,114 @@
+# neblib 0.1.0 — matematica: funções numéricas (Tier 1, desde 0.1.0)
+# Classe utilitária (métodos estáticos, sem `esse`): Matematica.fatorial(5).
+# Núcleo trig/log/exp é nativo (nebrt); o resto é Nebula puro.
+
+declarar constante PI = 3.141592653589793
+declarar constante E = 2.718281828459045
+
+classe Matematica
+  # Delegam aos nativos numéricos existentes.
+  estatico funcao piso usando (x) => piso(x)
+  estatico funcao teto usando (x) => teto(x)
+  estatico funcao arredondar usando (x) => arredondar(x)
+  estatico funcao absoluto usando (x) => absoluto(x)
+  estatico funcao raiz_quadrada usando (x) => raiz_quadrada(x)
+  estatico funcao seno usando (x) => seno(x)
+  estatico funcao cosseno usando (x) => cosseno(x)
+  estatico funcao tangente usando (x) => tangente(x)
+  estatico funcao arco_seno usando (x) => arco_seno(x)
+  estatico funcao arco_cosseno usando (x) => arco_cosseno(x)
+  estatico funcao arco_tangente usando (x) => arco_tangente(x)
+  estatico funcao logaritmo usando (x) => logaritmo(x)
+  estatico funcao log10 usando (x) => log10(x)
+  estatico funcao exponencial usando (x) => exponencial(x)
+
+  # base ^ expoente.
+  estatico funcao potencia usando (base, expoente) => base ^ expoente
+
+  estatico funcao quadrado usando (x) => x * x
+  estatico funcao cubo usando (x) => x * x * x
+
+  # n! para inteiro n >= 0 (estouro de i64 vira erro de runtime).
+  estatico funcao fatorial usando (n)
+    conferir n >= 0 detalhes "fatorial() espera inteiro não negativo"
+    declarar r = 1
+    declarar i = 2
+    enquanto i <= n faca
+      r = r * i
+      i = i + 1
+    fim
+    retornar r
+  fim
+
+  # Maior divisor comum (sempre >= 0); mdc(0, 0) = 0.
+  estatico funcao mdc usando (a, b)
+    declarar x = absoluto(a)
+    declarar y = absoluto(b)
+    enquanto y != 0 faca
+      declarar resto = x % y
+      x = y
+      y = resto
+    fim
+    retornar x
+  fim
+
+  # Menor múltiplo comum (>= 0); mmc com zero = 0.
+  estatico funcao mmc usando (a, b)
+    se a == 0 ou b == 0 então
+      retornar 0
+    fim
+    retornar inteiro(absoluto(a * b) / Matematica.mdc(a, b))
+  fim
+
+  # n-ésimo termo de Fibonacci (fibonacci(0) = 0, fibonacci(1) = 1).
+  estatico funcao fibonacci usando (n)
+    conferir n >= 0 detalhes "fibonacci() espera inteiro não negativo"
+    declarar a = 0
+    declarar b = 1
+    declarar i = 0
+    enquanto i < n faca
+      declarar proximo = a + b
+      a = b
+      b = proximo
+      i = i + 1
+    fim
+    retornar a
+  fim
+
+  # π·r².
+  estatico funcao area_circulo usando (r) => PI * r * r
+
+  # Aritmética com estouro capturado: retornam nulo quando a operação
+  # levantaria erro (estouro de inteiro, divisão por zero, tipos errados).
+  estatico funcao somar_seguro usando (a, b)
+    tentar
+      retornar a + b
+    capturar erro
+      retornar nulo
+    fim
+  fim
+
+  estatico funcao subtrair_seguro usando (a, b)
+    tentar
+      retornar a - b
+    capturar erro
+      retornar nulo
+    fim
+  fim
+
+  estatico funcao multiplicar_seguro usando (a, b)
+    tentar
+      retornar a * b
+    capturar erro
+      retornar nulo
+    fim
+  fim
+
+  estatico funcao dividir_seguro usando (a, b)
+    tentar
+      retornar a / b
+    capturar erro
+      retornar nulo
+    fim
+  fim
+fim

@@ -39,12 +39,17 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
   Golden `tests/test_stdlib_texto.*` nos três motores.
 - Distribuição: `build.rs` copia `stdlib/*.neb` ao lado do executável;
   instalador inclui `stdlib\`; harness de testes usa `NEB_STDLIB`.
+- `matematica` (10.1): classe `Matematica` + constantes `PI`/`E` em
+  `stdlib/matematica.neb`; trig/log/exp nativos novos em `nebrt`
+  (`seno`, `cosseno`, `tangente`, `arco_*`, `logaritmo`, `log10`,
+  `exponencial` — listas do LSP/resolver/nebforge atualizadas junto).
+  Golden `tests/test_stdlib_matematica.*`.
 
 ## Próximo trabalho
 
-1. 10.1 continua: `matematica`, depois `colecoes` (com a versão completa do
-   esboço `docs/valores.neb`: `Mesa`/opcionais como classes — Q4 decide-se
-   lá), `erros`, `bytes`. Uma por vez, com golden nos três motores.
+1. 10.1 continua: `colecoes` (com a versão completa do esboço
+   `docs/valores.neb`: `Mesa`/opcionais como classes — Q4 decide-se lá),
+   depois `erros`, `bytes`. Uma por vez, com golden nos três motores.
 2. Infraestrutura adiada (não bloqueia Nebula): registro único de specs
    (`NativeSpec`) do desenho nativo — vira pré-requisito dos módulos
    nativos do Tier 2/3. Q1–Q8 seguem como registro; as decisões tomadas

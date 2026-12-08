@@ -146,6 +146,9 @@ Não há tipo opcional na linguagem: ausência é `nulo`. Convenções:
   nos três motores e no nebforge. Método com `esse` continua de instância;
   chamá-lo pela classe é erro em tempo de execução (mensagem clara no
   interpretador; nos demais motores, `esse` fica `nulo` e o erro aparece ao
-  usar o `esse`). Não há palavra-chave `estatico` (ainda). Os globais
-  antigos (`ler_arquivo` etc.) seguem como núcleo/compatibilidade; a API
-  pública nova das bibliotecas é a classe.
+  usar o `esse`). A palavra-chave `estático`/`estatico` existe como
+  açúcar validado no parser (`estático` com `esse` ou fora de classe é
+  erro de sintaxe); prefira-a nos métodos utilitários. O `neb fmt` a
+  descarta (a AST não guarda a marca — a convenção carrega a semântica).
+  Os globais antigos (`ler_arquivo` etc.) seguem como
+  núcleo/compatibilidade; a API pública nova das bibliotecas é a classe.

@@ -39,7 +39,7 @@ fn keyword(s: &str) -> bool {
         | "tentar" | "capturar" | "caso" | "super" | "comparar" | "outro" | "privada" | "se"
         | "então" | "entao" | "senão" | "senao" | "fim" | "enquanto" | "faça" | "faca" | "para"
         | "cada" | "em" | "mudando" | "até" | "ate" | "igual" | "mas" | "conferir" | "levantar"
-        | "detalhes" | "caminhando" | "enum"
+        | "detalhes" | "caminhando" | "enum" | "estático" | "estatico"
     )
 }
 

@@ -39,7 +39,7 @@ enum TipoToken
   MINUSEQ
 fim
 
-declarar PALAVRAS = ["declarar", "constante", "assim", "também", "como", "ou", "e", "função", "funcao", "construtor", "retornar", "classe", "extende", "usando", "verdadeiro", "falso", "nulo", "não", "nao", "continuar", "parar", "quebrar", "importar", "de", "tentar", "capturar", "caso", "super", "comparar", "outro", "privada", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca", "para", "cada", "em", "mudando", "até", "ate", "igual", "mas", "conferir", "levantar", "detalhes", "caminhando", "enum"]
+declarar PALAVRAS = ["declarar", "constante", "assim", "também", "como", "ou", "e", "função", "funcao", "construtor", "retornar", "classe", "extende", "usando", "verdadeiro", "falso", "nulo", "não", "nao", "continuar", "parar", "quebrar", "importar", "de", "tentar", "capturar", "caso", "super", "comparar", "outro", "privada", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca", "para", "cada", "em", "mudando", "até", "ate", "igual", "mas", "conferir", "levantar", "detalhes", "caminhando", "enum", "estático", "estatico"]
 
 classe Token
   construtor(kind, valor, linha, coluna)

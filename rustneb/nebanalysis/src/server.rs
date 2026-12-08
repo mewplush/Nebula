@@ -363,7 +363,7 @@ const SNIPPETS: &[(&str, &str, &str)] = &[
 
 const KEYWORDS: &[&str] = &[
     "declarar", "constante", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca",
-    "para", "cada", "em", "função", "funcao", "construtor", "retornar", "classe", "extende", "enum",
+    "para", "cada", "em", "função", "funcao", "estático", "estatico", "construtor", "retornar", "classe", "extende", "enum",
     "verdadeiro", "falso", "nulo", "não", "nao", "e", "ou", "importar", "de", "como", "usando",
     "tentar", "capturar", "caso", "comparar", "outro", "para", "caminhando", "até", "ate", "mudando",
     "conferir", "levantar", "detalhes", "continuar", "parar", "quebrar", "super", "esse", "igual", "mas",
@@ -378,6 +378,7 @@ const BUILTIN_NAMES_LSP: &[&str] = &[
     "termina_com", "encontrar", "subtexto", "codigo_char", "ord", "caractere", "chr",
     "maiusculo", "minusculo", "formatar",
     "numero", "real", "piso", "teto", "arredondar", "absoluto", "raiz_quadrada", "raiz",
+    "seno", "cosseno", "tangente", "arco_seno", "arco_cosseno", "arco_tangente", "logaritmo", "log10", "exponencial",
     "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
     "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
     "chaves", "valores", "apagar",

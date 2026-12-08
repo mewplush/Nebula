@@ -5,45 +5,45 @@
 
 classe Texto
   # Separa `s` por `sep` (sep vazio quebra em caracteres). Erro se tipos errados.
-  função dividir usando (s, sep) => dividir(s, sep)
+  estático função dividir usando (s, sep) => dividir(s, sep)
 
   # Junta os itens (convertidos para texto) com `sep` entre eles.
-  função juntar usando (partes, sep = "") => juntar(partes, sep)
+  estático função juntar usando (partes, sep = "") => juntar(partes, sep)
 
   # Remove espaços das pontas.
-  função limpar usando (s) => limpar(s)
+  estático função limpar usando (s) => limpar(s)
 
-  funcao substituir usando (s, antes, por) => substituir(s, antes, por)
+  estático função substituir usando (s, antes, por) => substituir(s, antes, por)
 
-  função comeca_com usando (s, prefixo) => começa_com(s, prefixo)
+  estático função comeca_com usando (s, prefixo) => começa_com(s, prefixo)
 
-  função termina_com usando (s, sufixo) => termina_com(s, sufixo)
+  estático função termina_com usando (s, sufixo) => termina_com(s, sufixo)
 
   # Índice (em caracteres) da 1ª ocorrência de `sub`, ou -1 se não achar.
-  função encontrar usando (s, sub) => encontrar(s, sub)
+  estático função encontrar usando (s, sub) => encontrar(s, sub)
 
   # Trecho [ini, final) em caracteres (índices negativos contam do fim).
-  função subtexto usando (s, ini, final = nulo)
+  estático função subtexto usando (s, ini, final = nulo)
     se final == nulo então
       retornar subtexto(s, ini)
     fim
     retornar subtexto(s, ini, final)
   fim
 
-  função maiusculo usando (s) => maiusculo(s)
-  função minusculo usando (s) => minusculo(s)
+  estático função maiusculo usando (s) => maiusculo(s)
+  estático função minusculo usando (s) => minusculo(s)
 
   # Código (inteiro) do primeiro caractere de `s`.
-  função codigo_char usando (s) => codigo_char(s)
+  estático função codigo_char usando (s) => codigo_char(s)
 
   # Caractere de 1 letra a partir do código inteiro.
-  função caractere usando (cod) => caractere(cod)
+  estático função caractere usando (cod) => caractere(cod)
 
   # `s` repetido `n` vezes (n <= 0 produz "").
-  função repetir usando (s, n) => s.repetir(n)
+  estático função repetir usando (s, n) => s.repetir(n)
 
   # `s` completado à direita com `caractere` até `largura` caracteres.
-  função preencher usando (s, largura, caractere = " ")
+  estático função preencher usando (s, largura, caractere = " ")
     declarar ch = subtexto(caractere, 0, 1)
     declarar r = s
     enquanto tamanho(r) < largura faca
@@ -53,7 +53,7 @@ classe Texto
   fim
 
   # `s` completado à esquerda com `caractere` até `largura` caracteres.
-  função preencher_esquerda usando (s, largura, caractere = " ")
+  estático função preencher_esquerda usando (s, largura, caractere = " ")
     declarar ch = subtexto(caractere, 0, 1)
     declarar r = s
     enquanto tamanho(r) < largura faca
@@ -63,7 +63,7 @@ classe Texto
   fim
 
   # Quantas vezes `sub` ocorre em `s` (sub vazio conta 0).
-  função contar usando (s, sub)
+  estático função contar usando (s, sub)
     se sub == "" então
       retornar 0
     fim

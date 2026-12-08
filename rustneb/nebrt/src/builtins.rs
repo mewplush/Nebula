@@ -245,6 +245,15 @@ pub fn install_stdlib_into(g: &Env) {
             _ => Err("absoluto() espera um número".to_string()),
         }));
         def("raiz_quadrada", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.sqrt()))));
+        def("seno", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.sin()))));
+        def("cosseno", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.cos()))));
+        def("tangente", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.tan()))));
+        def("arco_seno", Rc::new(|args| { let x = a_float(&args, 0)?; if x < -1.0 || x > 1.0 { return Err("arco_seno() espera valor entre -1 e 1".to_string()); } Ok(Value::Float(x.asin())) }));
+        def("arco_cosseno", Rc::new(|args| { let x = a_float(&args, 0)?; if x < -1.0 || x > 1.0 { return Err("arco_cosseno() espera valor entre -1 e 1".to_string()); } Ok(Value::Float(x.acos())) }));
+        def("arco_tangente", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.atan()))));
+        def("logaritmo", Rc::new(|args| { let x = a_float(&args, 0)?; if x <= 0.0 { return Err("logaritmo() espera valor positivo".to_string()); } Ok(Value::Float(x.ln())) }));
+        def("log10", Rc::new(|args| { let x = a_float(&args, 0)?; if x <= 0.0 { return Err("log10() espera valor positivo".to_string()); } Ok(Value::Float(x.log10())) }));
+        def("exponencial", Rc::new(|args| Ok(Value::Float(a_float(&args, 0)?.exp()))));
         def("bit_e", Rc::new(|args| Ok(Value::Int(a_int(&args, 0)? & a_int(&args, 1)?))));
         def("bit_ou", Rc::new(|args| Ok(Value::Int(a_int(&args, 0)? | a_int(&args, 1)?))));
         def("bit_ou_exclusivo", Rc::new(|args| Ok(Value::Int(a_int(&args, 0)? ^ a_int(&args, 1)?))));

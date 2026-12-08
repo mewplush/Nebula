@@ -63,6 +63,7 @@ const BUILTINS: &[&str] = &[
     "termina_com", "encontrar", "subtexto", "codigo_char", "ord", "caractere", "chr",
     "maiusculo", "minusculo", "formatar",
     "numero", "real", "piso", "teto", "arredondar", "absoluto", "raiz_quadrada", "raiz",
+    "seno", "cosseno", "tangente", "arco_seno", "arco_cosseno", "arco_tangente", "logaritmo", "log10", "exponencial",
     "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
     "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
     "chaves", "valores", "apagar",

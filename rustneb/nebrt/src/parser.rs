@@ -94,7 +94,7 @@ impl Parser {
                     depth -= 1;
                     self.advance();
                 }
-                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
+                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "estático", "estatico", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
                     depth += 1;
                     self.advance();
                 }
@@ -109,7 +109,8 @@ impl Parser {
             TokKind::Kw(k) if k == "declarar" => self.decl(),
             TokKind::Kw(k) if k == "se" => self.if_stmt(),
             TokKind::Kw(k) if k == "enquanto" => self.while_stmt(),
-            TokKind::Kw(k) if k == "função" || k == "funcao" => self.func_def(false),
+            TokKind::Kw(k) if k == "estático" || k == "estatico" => self.static_func_def(false),
+            TokKind::Kw(k) if k == "função" || k == "funcao" => self.func_def(false, false),
             TokKind::Kw(k) if k == "construtor" => self.constructor_def(),
             TokKind::Kw(k) if k == "retornar" => { let p=self.peek_pos(); self.advance(); let e = if self.is_stmt_end() { None } else { Some(self.expr()?) }; Ok(Stmt::Return(e,p)) }
             TokKind::Kw(k) if k == "classe" => self.class_def(),
@@ -379,7 +380,7 @@ impl Parser {
                     depth -= 1;
                     self.advance();
                 }
-                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
+                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "estático", "estatico", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
                     depth += 1;
                     self.advance();
                 }
@@ -401,7 +402,17 @@ impl Parser {
         }
     }
 
-    fn func_def(&mut self, _is_method: bool) -> Result<Stmt, NebError> {
+    /// `estático função ...`: açúcar sintático sobre a convenção (método
+    /// sem `esse` é estático). Valida contexto e ausência de `esse`.
+    fn static_func_def(&mut self, is_method_context: bool) -> Result<Stmt, NebError> {
+        self.advance(); // estático/estatico
+        if !(self.at_kw("função") || self.at_kw("funcao")) {
+            return Err(self.err("Esperava-se 'função' após 'estático'"));
+        }
+        self.func_def(is_method_context, true)
+    }
+
+    fn func_def(&mut self, is_method: bool, is_static: bool) -> Result<Stmt, NebError> {
         let p=self.peek_pos(); self.advance(); // função
         let name = match self.peek().clone() {
             TokKind::Ident(s) => { self.advance(); s }
@@ -410,6 +421,14 @@ impl Parser {
         // optional 'usando'
         if self.at_kw("usando") { self.advance(); }
         let (params, defaults, param_types, return_type) = self.param_list()?;
+        if is_static {
+            if !is_method {
+                return Err(NebError::syntax("'estático' só pode ser usado em métodos dentro de classe", &self.file, Some(p)));
+            }
+            if params.first().map(|s| s.as_str()) == Some("esse") {
+                return Err(NebError::syntax("'estático' não pode declarar 'esse' como primeiro parâmetro", &self.file, Some(p)));
+            }
+        }
         // body: '=>' expr OR newline ... fim
         if matches!(self.peek(), TokKind::Arrow) {
             self.advance();
@@ -520,7 +539,8 @@ impl Parser {
             self.eat_newlines();
             if self.at_kw("fim") { break; }
             if self.at_kw("construtor") { methods.push(self.constructor_def()?); }
-            else if self.at_kw("função") || self.at_kw("funcao") { methods.push(self.func_def(true)?); }
+            else if self.at_kw("estático") || self.at_kw("estatico") { methods.push(self.static_func_def(true)?); }
+            else if self.at_kw("função") || self.at_kw("funcao") { methods.push(self.func_def(true, false)?); }
             else if self.at_kw("declarar") {
                 // field declaration inside class - skip for now (store as decl)
                 methods.push(self.decl()?);

@@ -448,7 +448,7 @@
     "keywords-generated": {
       "patterns": [
         {
-          "match": "(?<![\\wÀ-ÿ])(assim|ate|até|cada|caminhando|capturar|caso|comparar|conferir|continuar|detalhes|em|enquanto|entao|então|faca|faça|fim|levantar|mudando|outro|para|parar|quebrar|retornar|se|senao|senão|também|tentar)(?![\\wÀ-ÿ])",
+          "match": "(?<![\\wÀ-ÿ])(assim|ate|até|cada|caminhando|capturar|caso|comparar|conferir|continuar|detalhes|em|enquanto|entao|então|estatico|estático|faca|faça|fim|levantar|mudando|outro|para|parar|quebrar|retornar|se|senao|senão|também|tentar)(?![\\wÀ-ÿ])",
           "name": "keyword.control.nebula"
         },
         {

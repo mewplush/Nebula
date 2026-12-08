@@ -195,6 +195,8 @@ classe Parser
         retornar esse.while_stmt()
       senão se k == "função" ou k == "funcao" entao
         retornar esse.func_def()
+      senão se k == "estático" ou k == "estatico" entao
+        retornar esse.func_def_estatico(falso)
       senão se k == "construtor" entao
         retornar esse.method_ctor()
       senão se k == "retornar" entao
@@ -715,6 +717,21 @@ classe Parser
     retornar no
   fim
 
+  função func_def_estatico(dentro_classe)
+    esse.avancar()
+    se nao (esse.at_kw("função") ou esse.at_kw("funcao")) entao
+      esse.falhar("Esperava-se 'função' após 'estático'")
+    fim
+    se nao dentro_classe entao
+      esse.falhar("'estático' só pode ser usado em métodos dentro de classe")
+    fim
+    declarar no = esse.func_def()
+    se tamanho(no.params) > 0 e no.params[0] == "esse" entao
+      esse.falhar("'estático' não pode declarar 'esse' como primeiro parâmetro")
+    fim
+    retornar no
+  fim
+
   função method_ctor()
     declarar p = esse.peek()
     esse.avancar()
@@ -776,6 +793,8 @@ classe Parser
       fim
       se esse.at_kw("construtor") entao
         metodos.colocar(esse.method_ctor())
+      senão se esse.at_kw("estático") ou esse.at_kw("estatico") entao
+        metodos.colocar(esse.func_def_estatico(verdadeiro))
       senão se esse.at_kw("função") ou esse.at_kw("funcao") entao
         metodos.colocar(esse.func_def())
       senão se esse.at_kw("declarar") entao
