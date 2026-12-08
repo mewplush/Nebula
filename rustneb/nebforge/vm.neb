@@ -1,0 +1,1509 @@
+# VM em Nebula (Stage 8.5): porta fiel do interpretador de IR de
+# rustneb/src/ir.rs (exec_func/step). Valores hospedeiros são manipulados
+# com as operações nativas do runtime S0 (que reproduzem binop_values,
+# member_get_value, chamadas de natives e de métodos de classes hospedeiras).
+# Closures/classe/módulo da VM são dicts-com-etiqueta ("__vm_tipo__").
+
+importar analisar de parser
+importar compilar_ast de lowering
+importar chave_pos de resolver
+
+funcao eh_inteiro_val(v)
+  retornar v == inteiro(v)
+fim
+
+funcao e_verdadeiro(v)
+  se v == nulo entao
+    retornar falso
+  fim
+  se tipo(v) == "booleano" entao
+    retornar v
+  fim
+  se tipo(v) == "número" entao
+    retornar v != 0
+  fim
+  se tipo(v) == "string" entao
+    retornar tamanho(v) != 0
+  fim
+  retornar verdadeiro
+fim
+
+funcao pos_txt(l, c)
+  retornar texto(l) + ":" + texto(c) + ":"
+fim
+
+funcao prefixo_arquivo(arquivo, l, c)
+  se arquivo == "" entao
+    retornar ""
+  fim
+  retornar "arquivo|" + arquivo + "|"
+fim
+
+funcao falha_rt_aq(arquivo, msg, l, c)
+  levantar "Erro em Tempo de Execução", prefixo_arquivo(arquivo, l, c) + pos_txt(l, c) + msg
+fim
+
+funcao falha_rt(msg, l, c)
+  levantar "Erro em Tempo de Execução", pos_txt(l, c) + msg
+fim
+
+funcao falha_nome(msg, l, c)
+  levantar "Erro de Nome", pos_txt(l, c) + msg
+fim
+
+funcao falha_custom(nome, det, l, c)
+  levantar nome, pos_txt(l, c) + det
+fim
+
+funcao posicao_instr(ins)
+  se contem(chaves(ins), "pos") entao
+    retornar [ins.pos.l, ins.pos.c]
+  fim
+  se contem(chaves(ins), "l") entao
+    retornar [ins.l, ins.c]
+  fim
+  retornar [0, 0]
+fim
+
+funcao arquivo_de(msg, padrao)
+  se começa_com(msg, "arquivo|") entao
+    declarar resto_aq = subtexto(msg, 8, tamanho(msg))
+    declarar corte_aq = encontrar(resto_aq, "|")
+    se corte_aq >= 0 entao
+      retornar subtexto(resto_aq, 0, corte_aq)
+    fim
+  fim
+  retornar padrao
+fim
+
+funcao valor_vm_string(v)
+  se eh_dict_vm(v) entao
+    declarar tv = v.__vm_tipo__
+    se tv == "closure" entao
+      retornar "<função " + v.name + ">"
+    fim
+    se tv == "classe" entao
+      retornar "<classe " + v.name + ">"
+    fim
+    se tv == "inst" entao
+      retornar "<instância de " + v.klass.name + ">"
+    fim
+    se tv == "super" entao
+      retornar "<super de " + v.klass_pai.name + ">"
+    fim
+    se tv == "modulo" entao
+      retornar "<modulo " + v.name + ">"
+    fim
+  fim
+  se tipo(v) == "lista" entao
+    declarar partes_lv = []
+    para cada item_lv em v faca
+      se tipo(item_lv) == "string" entao
+        partes_lv.colocar("\"" + item_lv + "\"")
+      senao
+        partes_lv.colocar(valor_vm_string(item_lv))
+      fim
+    fim
+    retornar "[" + partes_lv.juntar(", ") + "]"
+  fim
+  se tipo(v) == "dicionário" entao
+    declarar partes_dv = []
+    para cada chave_dv em chaves(v) faca
+      partes_dv.colocar(texto(chave_dv) + ": " + valor_vm_string(v[chave_dv]))
+    fim
+    retornar "{" + partes_dv.juntar(", ") + "}"
+  fim
+  retornar texto(v)
+fim
+
+funcao chave_valida(k)
+  declarar tk = tipo(k)
+  se tk == "lista" ou tk == "dicionário" ou tk == "função" entao
+    retornar falso
+  fim
+  se eh_dict_vm(k) entao
+    retornar falso
+  fim
+  retornar verdadeiro
+fim
+
+funcao tipo_vm_valor(v)
+  se eh_dict_vm(v) entao
+    declarar tv2 = v.__vm_tipo__
+    se tv2 == "closure" entao
+      retornar "função"
+    fim
+    se tv2 == "classe" entao
+      retornar "classe"
+    fim
+    se tv2 == "inst" entao
+      retornar v.klass.name
+    fim
+    se tv2 == "super" entao
+      retornar "super"
+    fim
+    se tv2 == "modulo" entao
+      retornar "módulo"
+    fim
+  fim
+  retornar tipo(v)
+fim
+
+funcao membro_lista_contem(alvo, v)
+  para cada item_mc em alvo faca
+    se item_mc == v entao
+      retornar verdadeiro
+    fim
+  fim
+  retornar falso
+fim
+
+funcao membro_lista(alvo, name, l, c)
+  se name == "tamanho" entao
+    retornar alvo.tamanho
+  fim
+  se name == "colocar" entao
+    retornar alvo.colocar
+  fim
+  se name == "adicionar" entao
+    retornar alvo.adicionar
+  fim
+  se name == "empurrar" entao
+    retornar alvo.empurrar
+  fim
+  se name == "ordenar" entao
+    retornar alvo.ordenar
+  fim
+  se name == "inverter" entao
+    retornar alvo.inverter
+  fim
+  se name == "fatiar" entao
+    retornar alvo.fatiar
+  fim
+  se name == "estourar" entao
+    retornar alvo.estourar
+  fim
+  se name == "pop" entao
+    retornar alvo.pop
+  fim
+  se name == "inserir" entao
+    retornar alvo.inserir
+  fim
+  se name == "remover" entao
+    retornar alvo.remover
+  fim
+  se name == "procurar" entao
+    retornar alvo.procurar
+  fim
+  se name == "contem" entao
+    retornar alvo.contem
+  fim
+  se name == "juntar" entao
+    retornar alvo.juntar
+  fim
+  falha_rt("Lista não tem membro '" + name + "'", l, c)
+fim
+
+funcao membro_string(alvo, name, l, c)
+  se name == "tamanho" entao
+    retornar alvo.tamanho
+  fim
+  se name == "maiusculo" entao
+    retornar alvo.maiusculo
+  fim
+  se name == "minusculo" entao
+    retornar alvo.minusculo
+  fim
+  se name == "limpar" entao
+    retornar alvo.limpar
+  fim
+  se name == "dividir" entao
+    retornar alvo.dividir
+  fim
+  se name == "picotar" entao
+    retornar alvo.picotar
+  fim
+  se name == "substituir" entao
+    retornar alvo.substituir
+  fim
+  se name == "começa_com" entao
+    retornar alvo.começa_com
+  fim
+  se name == "comeca_com" entao
+    retornar alvo.comeca_com
+  fim
+  se name == "termina_com" entao
+    retornar alvo.termina_com
+  fim
+  se name == "encontrar" entao
+    retornar alvo.encontrar
+  fim
+  se name == "subtexto" entao
+    retornar alvo.subtexto
+  fim
+  se name == "fatiar" entao
+    retornar alvo.fatiar
+  fim
+  se name == "repetir" entao
+    retornar alvo.repetir
+  fim
+  falha_rt("String não tem membro '" + name + "'", l, c)
+fim
+
+funcao repetir_str(s, n)
+  declarar out = ""
+  declarar i = 0
+  enquanto i < n faca
+    out = out + s
+    i += 1
+  fim
+  retornar out
+fim
+
+funcao membro_dict(alvo, name, l, c)
+  se contem(chaves(alvo), name) entao
+    retornar alvo[name]
+  fim
+  se name == "tamanho" entao
+    retornar alvo.tamanho
+  fim
+  se name == "chaves" entao
+    retornar alvo.chaves
+  fim
+  se name == "valores" entao
+    retornar alvo.valores
+  fim
+  se name == "tem" entao
+    retornar alvo.tem
+  fim
+  se name == "apagar" entao
+    retornar alvo.apagar
+  fim
+  se name == "remover" entao
+    retornar alvo.remover
+  fim
+  se name == "limpar" entao
+    retornar () => limpar_dict(alvo)
+  fim
+  falha_rt("Chave '" + name + "' não encontrada", l, c)
+fim
+
+funcao limpar_dict(alvo)
+  para cada k_limp em chaves(alvo) faca
+    apagar(alvo, k_limp)
+  fim
+  retornar nulo
+fim
+
+funcao eh_dict_vm(v)
+  retornar tipo(v) == "dicionário" e contem(chaves(v), "__vm_tipo__")
+fim
+
+funcao celula(v)
+  retornar [v]
+fim
+
+funcao op_com_posicao(lv, rv, op, l, c)
+  tentar
+    se op == "+" entao
+      se tipo(lv) == "string" ou tipo(rv) == "string" entao
+        retornar valor_vm_string(lv) + valor_vm_string(rv)
+      fim
+      retornar lv + rv
+    fim
+    retornar lv - rv
+  capturar erro_ov
+    declarar eparts_ov = dividir(erro_ov.mensagem, "\n")
+    declarar det_ov = erro_ov.mensagem
+    se tamanho(eparts_ov) != 0 entao
+      det_ov = eparts_ov[0]
+    fim
+    levantar erro_ov.tipo, texto(l) + ":" + texto(c) + ":" + det_ov
+  fim
+fim
+
+funcao resto_truncado(l, r)
+  declarar a = l
+  se a < 0 entao
+    a = -a
+  fim
+  declarar b = r
+  se b < 0 entao
+    b = -b
+  fim
+  declarar m = a % b
+  se l < 0 entao
+    retornar -m
+  fim
+  retornar m
+fim
+
+funcao invocar_host(f, args)
+  declarar n = tamanho(args)
+  se n == 0 entao
+    retornar f()
+  fim
+  se n == 1 entao
+    retornar f(args[0])
+  fim
+  se n == 2 entao
+    retornar f(args[0], args[1])
+  fim
+  se n == 3 entao
+    retornar f(args[0], args[1], args[2])
+  fim
+  se n == 4 entao
+    retornar f(args[0], args[1], args[2], args[3])
+  fim
+  se n == 5 entao
+    retornar f(args[0], args[1], args[2], args[3], args[4])
+  fim
+  se n == 6 entao
+    retornar f(args[0], args[1], args[2], args[3], args[4], args[5])
+  fim
+  se n == 7 entao
+    retornar f(args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+  fim
+  se n == 8 entao
+    retornar f(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+  fim
+  declarar msg = "Tentativa de chamar um valor que não é função"
+  levantar "Erro em Tempo de Execução", "0:0:" + msg
+fim
+
+funcao celula_get(cel)
+  retornar cel[0]
+fim
+
+funcao celula_set(cel, v)
+  cel[0] = v
+fim
+
+funcao tipo_literal_vm(v)
+  declarar t = tipo(v)
+  se t == "número" entao
+    se eh_inteiro_val(v) entao
+      retornar "inteiro"
+    fim
+    retornar "real"
+  fim
+  se t == "booleano" e v entao
+    retornar "verdadeiro"
+  fim
+  se t == "booleano" entao
+    retornar "falso"
+  fim
+  se t == "nulo" entao
+    retornar "nulo"
+  fim
+  se t == "string" entao
+    retornar "texto"
+  fim
+  se t == "lista" entao
+    retornar "lista"
+  fim
+  se t == "dicionário" entao
+    retornar "dicionário"
+  fim
+  retornar t
+fim
+
+funcao erro_para_valor(tipo_err, mensagem, l, c)
+  declarar sep = -1
+  declarar i = 0
+  enquanto i < tamanho(mensagem) faca
+    se mensagem[i] == ":" e sep == -1 entao
+      sep = i
+      quebrar
+    fim
+    i += 1
+  fim
+  declarar det = mensagem
+  declarar ll = nulo
+  declarar cc = nulo
+  se sep > 0 entao
+    declarar resto = subtexto(mensagem, sep + 1, tamanho(mensagem))
+    declarar sep2 = -1
+    declarar j = 0
+    enquanto j < tamanho(resto) faca
+      se resto[j] == ":" entao
+        sep2 = j
+        quebrar
+      fim
+      j += 1
+    fim
+    se sep2 > 0 entao
+      declarar ls = subtexto(mensagem, 0, sep)
+      declarar cs = subtexto(resto, 0, sep2)
+      declarar dig_l = verdadeiro
+      declarar dig_c = verdadeiro
+      declarar ii3 = 0
+      enquanto ii3 < tamanho(ls) faca
+        declarar ch_l = ls[ii3]
+        se ch_l < "0" ou ch_l > "9" entao
+          dig_l = falso
+        fim
+        ii3 += 1
+      fim
+      declarar jj3 = 0
+      enquanto jj3 < tamanho(cs) faca
+        declarar ch_c = cs[jj3]
+        se ch_c < "0" ou ch_c > "9" entao
+          dig_c = falso
+        fim
+        jj3 += 1
+      fim
+      se dig_l e dig_c e tamanho(ls) != 0 e tamanho(cs) != 0 entao
+        ll = inteiro(ls)
+        cc = inteiro(cs)
+        det = subtexto(resto, sep2 + 1, tamanho(resto))
+      fim
+    fim
+  fim
+  se ll != nulo entao
+    declarar resto2 = subtexto(mensagem, sep + 1, tamanho(mensagem))
+    declarar sep3 = -1
+    declarar j3 = 0
+    enquanto j3 < tamanho(resto2) faca
+      se resto2[j3] == ":" entao
+        sep3 = j3
+        quebrar
+      fim
+      j3 += 1
+    fim
+    det = subtexto(resto2, sep3 + 1, tamanho(resto2))
+  fim
+  retornar {mensagem: det, tipo: tipo_err, arquivo: "", linha: ll, coluna: cc}
+fim
+
+funcao quebra_mensagem(mensagem)
+  declarar sep = -1
+  declarar i = 0
+  enquanto i < tamanho(mensagem) faca
+    se mensagem[i] == ":" e sep == -1 entao
+      sep = i
+      quebrar
+    fim
+    i += 1
+  fim
+  se sep <= 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar resto = subtexto(mensagem, sep + 1, tamanho(mensagem))
+  declarar sep2 = -1
+  declarar j = 0
+  enquanto j < tamanho(resto) faca
+    se resto[j] == ":" entao
+      sep2 = j
+      quebrar
+    fim
+    j += 1
+  fim
+  se sep2 <= 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar ls = subtexto(mensagem, 0, sep)
+  declarar cs = subtexto(resto, 0, sep2)
+  declarar dig_l = verdadeiro
+  declarar dig_c = verdadeiro
+  declarar ii3 = 0
+  enquanto ii3 < tamanho(ls) faca
+    declarar ch_l = ls[ii3]
+    se ch_l < "0" ou ch_l > "9" entao
+      dig_l = falso
+    fim
+    ii3 += 1
+  fim
+  declarar jj3 = 0
+  enquanto jj3 < tamanho(cs) faca
+    declarar ch_c = cs[jj3]
+    se ch_c < "0" ou ch_c > "9" entao
+      dig_c = falso
+    fim
+    jj3 += 1
+  fim
+  se nao dig_l ou nao dig_c ou tamanho(ls) == 0 ou tamanho(cs) == 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar ll = inteiro(ls)
+  declarar cc = inteiro(cs)
+  retornar [ll, cc, subtexto(resto, sep2 + 1, tamanho(resto))]
+fim
+
+classe VM
+  construtor(modulos)
+    esse.modulos = modulos
+    esse.vm_modules = {}
+    esse.importing = []
+    esse.depth = 0
+    esse.builtins_globais = novos_globais()
+  fim
+
+  função erro_rt(msg, l, c)
+    falha_rt(msg, l, c)
+  fim
+
+  função exec_func(closure, args, l, c)
+    declarar func = esse.modulos[closure.func]
+    declarar arquivo = func.file
+    se arquivo == "" entao
+      arquivo = ""
+    fim
+    declarar provided = tamanho(args)
+    declarar req = func.param_count
+    enquanto req > 0 faca
+      declarar dpad = closure.default_closures[req - 1]
+      se dpad != nulo entao
+        req -= 1
+      senao
+        quebrar
+      fim
+    fim
+    se provided > func.param_count ou provided < req entao
+      declarar esperado = ""
+      se req == func.param_count entao
+        esperado = texto(func.param_count)
+      senao
+        esperado = "entre " + texto(req) + " e " + texto(func.param_count)
+      fim
+      falha_rt("Função '" + func.name + "' esperava " + esperado + " argumento(s), recebeu " + texto(provided), l, c)
+    fim
+    se esse.depth >= 2000 entao
+      falha_rt("Limite de recursão excedido", l, c)
+    fim
+    esse.depth += 1
+    tentar
+      declarar r = esse.exec_frame(func, closure, args, arquivo, l, c)
+      esse.depth -= 1
+      retornar r
+    capturar erro_rec
+      esse.depth -= 1
+      levantar erro_rec.tipo, erro_rec.mensagem
+    fim
+  fim
+
+  função exec_frame(func, closure, args, arquivo, l, c)
+    declarar slots = []
+    declarar si = 0
+    enquanto si < func.num_slots faca
+      slots.colocar(celula(nulo))
+      si += 1
+    fim
+    declarar offset = 0
+    se func.has_esse entao
+      offset = 1
+      se closure.bound != nulo e tamanho(slots) != 0 entao
+        celula_set(slots[0], closure.bound)
+      fim
+    fim
+    declarar ai = 0
+    enquanto ai < func.param_count faca
+      declarar slot = offset + ai
+      enquanto tamanho(slots) <= slot faca
+        slots.colocar(celula(nulo))
+      fim
+      declarar v = nulo
+      se ai < tamanho(args) entao
+        v = args[ai]
+      senao se closure.default_closures[ai] != nulo entao
+        v = esse.exec_func(closure.default_closures[ai], [], l, c)
+      fim
+      se ai < tamanho(func.param_is_int) e func.param_is_int[ai] e nao eh_inteiro_val(v) entao
+        falha_rt("argumento " + texto(ai + 1) + " de '" + func.name + "' esperado inteiro", l, c)
+      fim
+      celula_set(slots[slot], v)
+      ai += 1
+    fim
+    declarar regs = []
+    declarar nregs = func.num_regs
+    se nregs < 1 entao
+      nregs = 1
+    fim
+    declarar ri = 0
+    enquanto ri < nregs faca
+      regs.colocar(nulo)
+      ri += 1
+    fim
+    declarar fr = {regs: regs, slots: slots, captures: closure.captures, globals: closure.globals, module: closure.module, file: arquivo, overlay: {}, is_module_main: func.name == "<main>", shared_slots: func.shared_slots}
+    retornar esse.exec_loop(fr, func)
+  fim
+
+  função fr_get(fr, r)
+    se r < tamanho(fr.regs) entao
+      retornar fr.regs[r]
+    fim
+    retornar nulo
+  fim
+
+  função fr_set(fr, r, v)
+    enquanto tamanho(fr.regs) <= r faca
+      fr.regs.colocar(nulo)
+    fim
+    fr.regs[r] = v
+  fim
+
+  função fr_slot_cell(fr, slot)
+    se slot < tamanho(fr.slots) entao
+      retornar fr.slots[slot]
+    fim
+    retornar celula(nulo)
+  fim
+
+  função exec_loop(fr, func)
+    declarar handlers = []
+    declarar cur_block = 0
+    declarar pc = 0
+    enquanto verdadeiro faca
+      declarar bl = func.blocks[cur_block]
+      se pc < tamanho(bl.instrs) entao
+        declarar ins = bl.instrs[pc]
+        pc += 1
+        tentar
+          esse.step(fr, ins, handlers)
+        capturar erro_step
+          declarar msg_norm = erro_step.mensagem
+          declarar ja_tem_arquivo = começa_com(msg_norm, "arquivo|")
+          declarar q0 = quebra_mensagem(msg_norm)
+          se nao ja_tem_arquivo entao
+            declarar det_sem_pos = msg_norm
+            se q0[0] != nulo entao
+              det_sem_pos = q0[2]
+            senao
+              declarar partes_sem_pos = dividir(msg_norm, "\n")
+              se tamanho(partes_sem_pos) != 0 entao
+                det_sem_pos = partes_sem_pos[0]
+              fim
+            fim
+            declarar ins_atual = bl.instrs[pc - 1]
+            declarar pos_ins = posicao_instr(ins_atual)
+            declarar ll_norm = pos_ins[0]
+            declarar cc_norm = pos_ins[1]
+            se q0[0] != nulo entao
+              ll_norm = q0[0]
+              cc_norm = q0[1]
+            fim
+            msg_norm = prefixo_arquivo(fr.file, ll_norm, cc_norm) + pos_txt(ll_norm, cc_norm) + det_sem_pos
+          fim
+          se tamanho(handlers) != 0 entao
+            declarar alvo = handlers.estourar()
+            declarar msg_para_valor = msg_norm
+            se começa_com(msg_para_valor, "arquivo|") entao
+              declarar resto_aq4 = subtexto(msg_para_valor, 8, tamanho(msg_para_valor))
+              declarar corte4 = encontrar(resto_aq4, "|")
+              se corte4 >= 0 entao
+                msg_para_valor = subtexto(resto_aq4, corte4 + 1, tamanho(resto_aq4))
+              fim
+            fim
+            declarar qv = quebra_mensagem(msg_para_valor)
+            declarar ev = {mensagem: qv[2], tipo: erro_step.tipo, arquivo: arquivo_de(msg_norm, fr.file), linha: qv[0], coluna: qv[1]}
+            esse.fr_set(fr, alvo[1], ev)
+            cur_block = alvo[0]
+            pc = 0
+          senao
+            levantar erro_step.tipo, msg_norm
+          fim
+        fim
+      senao
+        declarar term = bl.term
+        se term.t == "Jump" entao
+          cur_block = term.b
+          pc = 0
+        senao se term.t == "Branch" entao
+          se e_verdadeiro(esse.fr_get(fr, term.cond)) entao
+            cur_block = term.then_b
+          senao
+            cur_block = term.else_b
+          fim
+          pc = 0
+        senao se term.t == "Return" entao
+          retornar esse.fr_get(fr, term.r)
+        senao
+          retornar nulo
+        fim
+      fim
+    fim
+  fim
+
+  função capture_cells(fr, srcs)
+    declarar out = []
+    para cada s em srcs faca
+      se s[0] == "L" entao
+        out.colocar(esse.fr_slot_cell(fr, s[1]))
+      senao se s[1] < tamanho(fr.captures) entao
+        out.colocar(fr.captures[s[1]])
+      senao
+        out.colocar(celula(nulo))
+      fim
+    fim
+    retornar out
+  fim
+
+  função build_defaults(fr, defs)
+    declarar out = []
+    para cada d em defs faca
+      se d == nulo entao
+        out.colocar(nulo)
+      senao
+        out.colocar({__vm_tipo__: "closure", name: "<padrao>", module: fr.module, func: d[0], captures: esse.capture_cells(fr, d[1]), default_closures: [], bound: nulo, globals: fr.globals})
+      fim
+    fim
+    retornar out
+  fim
+
+  função achar_metodo(classe_arg, name)
+    declarar cur = classe_arg
+    enquanto cur != nulo faca
+      se contem(chaves(cur.ir_methods), name) entao
+        retornar [name, cur.ir_methods[name]]
+      fim
+      cur = cur.parent
+    fim
+    retornar nulo
+  fim
+
+  função closure_metodo(name, m, bound)
+    retornar {__vm_tipo__: "closure", name: name, module: m.module, func: m.func, captures: m.captures, default_closures: m.default_closures, bound: bound, globals: m.globals}
+  fim
+
+  função instanciar(classe_arg, args, l, c)
+    declarar inst = {__vm_tipo__: "inst", klass: classe_arg, fields: {}}
+    declarar cadeia = []
+    declarar cur = classe_arg
+    enquanto cur != nulo faca
+      cadeia.colocar(cur)
+      cur = cur.parent
+    fim
+    declarar ci = tamanho(cadeia) - 1
+    enquanto ci >= 0 faca
+      declarar cc = cadeia[ci]
+      se contem(chaves(cc.ir_methods), "__defaults__") entao
+        declarar md = cc.ir_methods["__defaults__"]
+        esse.exec_func(esse.closure_metodo("__defaults__", md, inst), [], l, c)
+      fim
+      ci -= 1
+    fim
+    declarar achado = esse.achar_metodo(classe_arg, "construtor")
+    se achado == nulo entao
+      achado = esse.achar_metodo(classe_arg, "principal")
+    fim
+    se achado != nulo entao
+      esse.exec_func(esse.closure_metodo(achado[0], achado[1], inst), args, l, c)
+    senao se tamanho(args) != 0 entao
+      falha_rt("A classe '" + classe_arg.name + "' não aceita argumentos no construtor", l, c)
+    fim
+    retornar inst
+  fim
+
+  função chamar_valor(cal, args, l, c)
+    se eh_dict_vm(cal) e cal.__vm_tipo__ == "closure" entao
+      retornar esse.exec_func(cal, args, l, c)
+    fim
+    se eh_dict_vm(cal) e cal.__vm_tipo__ == "classe" entao
+      retornar esse.instanciar(cal, args, l, c)
+    fim
+    tentar
+      se cal == imprimir_vm_4 entao
+        declarar n_cal = tamanho(args)
+        se n_cal == 0 entao
+          retornar imprimir_vm_0()
+        fim
+        se n_cal == 1 entao
+          retornar imprimir_vm_1(args[0])
+        fim
+        se n_cal == 2 entao
+          retornar imprimir_vm_2(args[0], args[1])
+        fim
+        se n_cal == 3 entao
+          retornar imprimir_vm_3(args[0], args[1], args[2])
+        fim
+        retornar imprimir_vm_4(args[0], args[1], args[2], args[3])
+      fim
+      retornar invocar_host(cal, args)
+    capturar erro_host
+      declarar emsg = erro_host.mensagem
+      declarar eparts = dividir(emsg, "\n")
+      declarar det = emsg
+      se tamanho(eparts) != 0 entao
+        det = eparts[0]
+      fim
+      levantar erro_host.tipo, texto(l) + ":" + texto(c) + ":" + det
+    fim
+  fim
+
+  função membro_get(alvo, name, l, c)
+    se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "super" entao
+      declarar achado = esse.achar_metodo(alvo.klass_pai, name)
+      se achado != nulo entao
+        retornar esse.closure_metodo(achado[0], achado[1], alvo.inst)
+      fim
+      falha_rt("Método '" + name + "' não encontrado na superclasse", l, c)
+    fim
+    se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "inst" entao
+      se contem(chaves(alvo.fields), name) entao
+        retornar alvo.fields[name]
+      fim
+      declarar achado2 = esse.achar_metodo(alvo.klass, name)
+      se achado2 != nulo entao
+        retornar esse.closure_metodo(achado2[0], achado2[1], alvo)
+      fim
+      retornar esse.membro_host(alvo, name, l, c)
+    fim
+    retornar esse.membro_host(alvo, name, l, c)
+  fim
+
+  função membro_host(alvo, name, l, c)
+    se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "modulo" entao
+      se começa_com(name, "_") entao
+        falha_rt("'" + name + "' é privado no módulo '" + alvo.name + "'", l, c)
+      fim
+      se contem(chaves(alvo.exports), name) entao
+        retornar alvo.exports[name]
+      fim
+      falha_rt("'" + name + "' não existe no módulo '" + alvo.name + "'", l, c)
+    fim
+    declarar ta = tipo(alvo)
+    se ta == "lista" entao
+      retornar membro_lista(alvo, name, l, c)
+    fim
+    se ta == "string" entao
+      retornar membro_string(alvo, name, l, c)
+    fim
+    se ta == "dicionário" entao
+      retornar membro_dict(alvo, name, l, c)
+    fim
+    falha_rt("Valor não possui membro '" + name + "'", l, c)
+  fim
+
+  função executar_import(fr, ins)
+    declarar l = ins.l
+    declarar c = ins.c
+    se nao contem(chaves(esse.vm_modules), ins.module) entao
+      falha_rt("Módulo '" + ins.module + "' não encontrado", l, c)
+    fim
+    declarar func_main = esse.vm_modules[ins.module]
+    se contem(esse.importing, ins.module) entao
+      falha_rt("Importação circular do módulo '" + ins.module + "'", l, c)
+    fim
+    declarar glob_mod = novos_globais()
+    declarar clos = {__vm_tipo__: "closure", name: "<main>", module: 0, func: func_main, captures: [], default_closures: [], bound: nulo, globals: glob_mod}
+    esse.importing.colocar(ins.module)
+    tentar
+      esse.exec_func(clos, [], l, c)
+    capturar erro_imp
+      esse.importing.estourar()
+      levantar erro_imp.tipo, erro_imp.mensagem
+    fim
+    esse.importing.estourar()
+    esse.aplicar_exports(fr, glob_mod.vars, ins.names, ins.module, ins.alias, ins.targets, l, c)
+  fim
+
+  função aplicar_exports(fr, exports, names, module, alias, targets, l, c)
+    se alias != nulo entao
+      declarar exp = {}
+      para cada k em chaves(exports) faca
+        se nao começa_com(k, "_") entao
+          exp[k] = exports[k]
+        fim
+      fim
+      declarar vmod = {__vm_tipo__: "modulo", name: module, exports: exp}
+      se tamanho(targets) != 0 entao
+        declarar t0 = targets[0]
+        se t0[1][0] == "L" entao
+          se t0[1][1] < tamanho(fr.slots) entao
+            celula_set(fr.slots[t0[1][1]], vmod)
+          fim
+        senao
+          fr.globals.vars[t0[0]] = vmod
+        fim
+      senao
+        fr.globals.vars[alias] = vmod
+      fim
+      retornar
+    fim
+    se tamanho(names) == 0 entao
+      para cada k2 em chaves(exports) faca
+        se nao começa_com(k2, "_") entao
+          se fr.is_module_main entao
+            fr.globals.vars[k2] = exports[k2]
+          senao
+            fr.overlay[k2] = exports[k2]
+          fim
+        fim
+      fim
+      retornar
+    fim
+    para cada alvo2 em targets faca
+      declarar nome_alvo = alvo2[0]
+      se começa_com(nome_alvo, "_") entao
+        falha_rt("'" + nome_alvo + "' é privado no módulo '" + module + "'", l, c)
+      fim
+      se nao contem(chaves(exports), nome_alvo) entao
+        falha_rt("'" + nome_alvo + "' não existe no módulo '" + module + "'", l, c)
+      fim
+      declarar vv = exports[nome_alvo]
+      se alvo2[1][0] == "L" entao
+        se alvo2[1][1] < tamanho(fr.slots) entao
+          celula_set(fr.slots[alvo2[1][1]], vv)
+        fim
+      senao
+        fr.globals.vars[nome_alvo] = vv
+      fim
+    fim
+  fim
+
+  função step(fr, ins, handlers)
+    declarar t = ins.t
+    se t == "ConstInt" entao
+      esse.fr_set(fr, ins.dst, ins.val)
+    senao se t == "ConstFloat" entao
+      esse.fr_set(fr, ins.dst, ins.val)
+    senao se t == "ConstStr" entao
+      esse.fr_set(fr, ins.dst, ins.val)
+    senao se t == "ConstBool" entao
+      esse.fr_set(fr, ins.dst, ins.val)
+    senao se t == "ConstNull" entao
+      esse.fr_set(fr, ins.dst, nulo)
+    senao se t == "Copy" entao
+      esse.fr_set(fr, ins.dst, esse.fr_get(fr, ins.src))
+    senao se t == "LoadLocal" entao
+      declarar vl = nulo
+      se ins.slot < tamanho(fr.slots) entao
+        vl = celula_get(fr.slots[ins.slot])
+      fim
+      esse.fr_set(fr, ins.dst, vl)
+    senao se t == "StoreLocal" entao
+      se ins.slot < tamanho(fr.slots) entao
+        celula_set(fr.slots[ins.slot], esse.fr_get(fr, ins.src))
+      fim
+    senao se t == "DeclLocal" entao
+      se ins.slot < tamanho(fr.slots) entao
+        se contem(fr.shared_slots, ins.slot) entao
+          fr.slots[ins.slot] = celula(esse.fr_get(fr, ins.src))
+        senao
+          celula_set(fr.slots[ins.slot], esse.fr_get(fr, ins.src))
+        fim
+      fim
+    senao se t == "LoadCapture" entao
+      declarar vc = nulo
+      se ins.idx < tamanho(fr.captures) entao
+        vc = celula_get(fr.captures[ins.idx])
+      fim
+      esse.fr_set(fr, ins.dst, vc)
+    senao se t == "StoreCapture" entao
+      se ins.idx < tamanho(fr.captures) entao
+        celula_set(fr.captures[ins.idx], esse.fr_get(fr, ins.src))
+      fim
+    senao se t == "LoadGlobal" entao
+      declarar achou = falso
+      declarar vg = nulo
+      se contem(chaves(fr.overlay), ins.name) entao
+        achou = verdadeiro
+        vg = fr.overlay[ins.name]
+      senao se contem(chaves(fr.globals.vars), ins.name) entao
+        achou = verdadeiro
+        vg = fr.globals.vars[ins.name]
+      fim
+      se nao achou entao
+        falha_nome("Nome '" + ins.name + "' não está definido", ins.l, ins.c)
+      fim
+      esse.fr_set(fr, ins.dst, vg)
+    senao se t == "StoreGlobal" entao
+      declarar vsg = esse.fr_get(fr, ins.src)
+      se contem(chaves(fr.overlay), ins.name) entao
+        fr.overlay[ins.name] = vsg
+      senao
+        se contem(fr.globals.consts, ins.name) entao
+          falha_rt("Não é possível reatribuir a constante '" + ins.name + "'", ins.l, ins.c)
+        fim
+        fr.globals.vars[ins.name] = vsg
+      fim
+    senao se t == "DeclGlobal" entao
+      declarar vdg = esse.fr_get(fr, ins.src)
+      fr.globals.vars[ins.name] = vdg
+      se ins.eh_const entao
+        se nao contem(fr.globals.consts, ins.name) entao
+          fr.globals.consts.colocar(ins.name)
+        fim
+      senao
+        remover(fr.globals.consts, ins.name)
+      fim
+    senao se t == "LoadSuper" entao
+      esse.step_super(fr, ins)
+    senao se t == "Binary" entao
+      esse.step_binary(fr, ins)
+    senao se t == "Unary" entao
+      declarar vu = esse.fr_get(fr, ins.src)
+      se ins.op == "neg" entao
+        se tipo(vu) == "número" entao
+          esse.fr_set(fr, ins.dst, -vu)
+        senao
+          falha_rt("Negação numérica inválida", ins.l, ins.c)
+        fim
+      senao
+        se e_verdadeiro(vu) entao
+          esse.fr_set(fr, ins.dst, falso)
+        senao
+          esse.fr_set(fr, ins.dst, verdadeiro)
+        fim
+      fim
+    senao se t == "IndexGet" entao
+      esse.step_index_get(fr, ins)
+    senao se t == "MemberGet" entao
+      declarar vm1 = esse.fr_get(fr, ins.target)
+      esse.fr_set(fr, ins.dst, esse.membro_get(vm1, ins.name, ins.l, ins.c))
+    senao se t == "MemberSet" entao
+      esse.step_member_set(fr, ins)
+    senao se t == "IndexSet" entao
+      esse.step_index_set(fr, ins)
+    senao se t == "MakeList" entao
+      declarar vals = []
+      para cada ritem em ins.items faca
+        vals.colocar(esse.fr_get(fr, ritem))
+      fim
+      esse.fr_set(fr, ins.dst, vals)
+    senao se t == "MakeDict" entao
+      declarar dd = {}
+      para cada parr em ins.pairs faca
+        declarar kk = esse.fr_get(fr, parr[0])
+        declarar vv2 = esse.fr_get(fr, parr[1])
+        se nao chave_valida(kk) entao
+          falha_rt("Tipo '" + tipo_vm_valor(kk) + "' não pode ser chave de dicionário", ins.l, ins.c)
+        fim
+        dd[kk] = vv2
+      fim
+      esse.fr_set(fr, ins.dst, dd)
+    senao se t == "MakeFunc" entao
+      declarar clos2 = {__vm_tipo__: "closure", name: ins.name, module: fr.module, func: ins.func, captures: esse.capture_cells(fr, ins.capture_srcs), default_closures: esse.build_defaults(fr, ins.defaults), bound: nulo, globals: fr.globals}
+      esse.fr_set(fr, ins.dst, clos2)
+    senao se t == "Call" entao
+      declarar cal2 = esse.fr_get(fr, ins.callee)
+      declarar argv = []
+      para cada rarg em ins.args faca
+        argv.colocar(esse.fr_get(fr, rarg))
+      fim
+      esse.fr_set(fr, ins.dst, esse.chamar_valor(cal2, argv, ins.l, ins.c))
+    senao se t == "MapCall" entao
+      esse.step_mapcall(fr, ins)
+    senao se t == "MakeClass" entao
+      esse.step_make_class(fr, ins)
+    senao se t == "Import" entao
+      esse.executar_import(fr, ins)
+    senao se t == "PushHandler" entao
+      handlers.colocar([ins.catch_block, ins.err_reg])
+    senao se t == "PopHandler" entao
+      handlers.estourar()
+    senao se t == "PopHandlers" entao
+      declarar nn = ins.count
+      se nn > tamanho(handlers) entao
+        nn = tamanho(handlers)
+      fim
+      declarar hp = 0
+      enquanto hp < nn faca
+        handlers.estourar()
+        hp += 1
+      fim
+    senao se t == "RaiseErr" entao
+      declarar nr_txt = texto(esse.fr_get(fr, ins.name_reg))
+      declarar dr_txt = texto(esse.fr_get(fr, ins.details_reg))
+      falha_custom(nr_txt, dr_txt, ins.l, ins.c)
+    senao se t == "FlowErr" entao
+      falha_rt(ins.details, ins.l, ins.c)
+    senao se t == "IterInit" entao
+      esse.step_iter_init(fr, ins)
+    senao se t == "IterAdvance" entao
+      esse.step_iter_adv(fr, ins)
+    fim
+  fim
+
+  função step_super(fr, ins)
+    declarar esse_val = nulo
+    se ins.src.t == "Local0" entao
+      esse_val = celula_get(esse.fr_slot_cell(fr, 0))
+    senao se ins.src.t == "Capture" entao
+      se ins.src.idx < tamanho(fr.captures) entao
+        esse_val = celula_get(fr.captures[ins.src.idx])
+      fim
+    fim
+    se eh_dict_vm(esse_val) e esse_val.__vm_tipo__ == "inst" entao
+      declarar pai_classe = esse_val.klass.parent
+      se pai_classe == nulo entao
+        falha_rt("'super' usado fora de classe com herança", ins.l, ins.c)
+      fim
+      esse.fr_set(fr, ins.dst, {__vm_tipo__: "super", inst: esse_val, klass_pai: pai_classe})
+    senao
+      falha_rt("'super' só pode ser usado em método de instância", ins.l, ins.c)
+    fim
+  fim
+
+  função step_binary(fr, ins)
+    declarar lv = esse.fr_get(fr, ins.l)
+    declarar rv = esse.fr_get(fr, ins.r)
+    declarar op = ins.op
+    declarar res = nulo
+    se op == "+" entao
+      res = op_com_posicao(lv, rv, "+", ins.pos.l, ins.pos.c)
+    senao se op == "-" entao
+      res = op_com_posicao(lv, rv, "-", ins.pos.l, ins.pos.c)
+    senao se op == "*" entao
+      se tipo(lv) == "string" entao
+        declarar rr_str = lv
+        declarar vezes = inteiro(rv)
+        se vezes < 0 entao
+          vezes = 0
+        fim
+        declarar acc = ""
+        declarar qz = 0
+        enquanto qz < vezes faca
+          acc = acc + rr_str
+          qz += 1
+        fim
+        res = acc
+      senao
+        res = lv * rv
+      fim
+    senao se op == "/" entao
+      se rv == 0 entao
+        falha_rt("Divisão por zero", ins.pos.l, ins.pos.c)
+      fim
+      res = (lv * 1.0) / (rv * 1.0)
+    senao se op == "%" entao
+      se rv == 0 entao
+        falha_rt("Divisão por zero", ins.pos.l, ins.pos.c)
+      fim
+      res = resto_truncado(lv, rv)
+    senao se op == "^" entao
+      res = lv ^ rv
+    senao se op == "==" entao
+      res = lv == rv
+    senao se op == "!=" entao
+      res = lv != rv
+    senao se op == "<" entao
+      res = lv < rv
+    senao se op == ">" entao
+      res = lv > rv
+    senao se op == "<=" entao
+      res = lv <= rv
+    senao se op == ">=" entao
+      res = lv >= rv
+    senao se op == "em" entao
+      se tipo(rv) == "lista" entao
+        res = membro_lista_contem(rv, lv)
+      senao se tipo(rv) == "dicionário" entao
+        res = contem(chaves(rv), lv)
+      senao se tipo(rv) == "string" entao
+        se tipo(lv) == "string" entao
+          res = encontrar(rv, lv) >= 0
+        senao
+          res = falso
+        fim
+      senao
+        falha_rt("Operador 'em' espera lista, dicionário ou string", ins.pos.l, ins.pos.c)
+      fim
+    senao
+      res = nulo
+    fim
+    esse.fr_set(fr, ins.dst, res)
+  fim
+
+  função step_index_get(fr, ins)
+    declarar alvo = esse.fr_get(fr, ins.target)
+    declarar idx = esse.fr_get(fr, ins.index)
+    se eh_dict_vm(alvo) e (alvo.__vm_tipo__ == "closure" ou alvo.__vm_tipo__ == "classe" ou alvo.__vm_tipo__ == "inst" ou alvo.__vm_tipo__ == "super" ou alvo.__vm_tipo__ == "modulo") entao
+      falha_rt("Índice inválido", ins.l, ins.c)
+    fim
+    declarar t_alvo = tipo(alvo)
+    se t_alvo == "lista" entao
+      declarar ix = inteiro(idx)
+      se ix < 0 entao
+        ix = tamanho(alvo) + ix
+      fim
+      se ix < 0 ou ix >= tamanho(alvo) entao
+        falha_rt("Índice fora do intervalo", ins.l, ins.c)
+      fim
+      esse.fr_set(fr, ins.dst, alvo[ix])
+      retornar
+    fim
+    se t_alvo == "string" entao
+      declarar ix2 = inteiro(idx)
+      se ix2 < 0 entao
+        ix2 = tamanho(alvo) + ix2
+      fim
+      se ix2 < 0 ou ix2 >= tamanho(alvo) entao
+        falha_rt("Índice fora do intervalo", ins.l, ins.c)
+      fim
+      esse.fr_set(fr, ins.dst, alvo[ix2])
+      retornar
+    fim
+    se t_alvo == "dicionário" entao
+      se nao chave_valida(idx) entao
+        falha_rt("Tipo '" + tipo_vm_valor(idx) + "' não pode ser chave de dicionário", ins.l, ins.c)
+      fim
+      se contem(chaves(alvo), idx) entao
+        esse.fr_set(fr, ins.dst, alvo[idx])
+      senao
+        falha_rt("Chave '" + texto(idx) + "' não encontrada", ins.l, ins.c)
+      fim
+      retornar
+    fim
+    falha_rt("Índice inválido", ins.l, ins.c)
+  fim
+
+  função step_member_set(fr, ins)
+    declarar alvo = esse.fr_get(fr, ins.target)
+    declarar vv3 = esse.fr_get(fr, ins.src)
+    se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "inst" entao
+      alvo.fields[ins.name] = vv3
+      retornar
+    fim
+    se tipo(alvo) == "dicionário" entao
+      alvo[ins.name] = vv3
+      retornar
+    fim
+    falha_rt("Atribuição de membro só é suportada em instâncias", ins.l, ins.c)
+  fim
+
+  função step_index_set(fr, ins)
+    declarar alvo = esse.fr_get(fr, ins.target)
+    declarar idx = esse.fr_get(fr, ins.index)
+    declarar vv4 = esse.fr_get(fr, ins.src)
+    se tipo(alvo) == "lista" entao
+      declarar ix3 = inteiro(idx)
+      se ix3 < 0 entao
+        ix3 = tamanho(alvo) + ix3
+      fim
+      se ix3 < 0 ou ix3 >= tamanho(alvo) entao
+        falha_rt("Índice fora do intervalo", ins.l, ins.c)
+      fim
+      alvo[ix3] = vv4
+      retornar
+    fim
+    se tipo(alvo) == "dicionário" entao
+      se nao chave_valida(idx) entao
+        falha_rt("Tipo '" + tipo_vm_valor(idx) + "' não pode ser chave de dicionário", ins.l, ins.c)
+      fim
+      alvo[idx] = vv4
+      retornar
+    fim
+    falha_rt("Atribuição por índice inválida", ins.l, ins.c)
+  fim
+
+  função step_mapcall(fr, ins)
+    declarar alvo = esse.fr_get(fr, ins.target)
+    declarar fv = esse.fr_get(fr, ins.func_arg)
+    se tipo(alvo) == "lista" entao
+      declarar itens = []
+      para cada itm em alvo faca
+        itens.colocar(itm)
+      fim
+      declarar saiu = []
+      para cada itm2 em itens faca
+        declarar rcall = esse.chamar_valor(fv, [itm2], ins.l, ins.c)
+        se ins.filter entao
+          se e_verdadeiro(rcall) entao
+            saiu.colocar(itm2)
+          fim
+        senao
+          saiu.colocar(rcall)
+        fim
+      fim
+      esse.fr_set(fr, ins.dst, saiu)
+      retornar
+    fim
+    declarar calmc = esse.membro_get(alvo, ins.name, ins.l, ins.c)
+    esse.fr_set(fr, ins.dst, esse.chamar_valor(calmc, [fv], ins.l, ins.c))
+  fim
+
+  função step_make_class(fr, ins)
+    declarar pai_cls = nulo
+    se ins.parent_name != nulo e ins.parent_reg != nulo entao
+      declarar pv = esse.fr_get(fr, ins.parent_reg)
+      se eh_dict_vm(pv) e pv.__vm_tipo__ == "classe" entao
+        pai_cls = pv
+      senao
+        falha_nome("Superclasse '" + ins.parent_name + "' não encontrada", ins.l, ins.c)
+      fim
+    fim
+    declarar metodos_ir = {}
+    para cada mcls em ins.methods faca
+      metodos_ir[mcls.name] = {module: fr.module, func: mcls.func, captures: esse.capture_cells(fr, mcls.capture_srcs), default_closures: esse.build_defaults(fr, mcls.defaults), globals: fr.globals}
+    fim
+    se ins.defaults != nulo entao
+      metodos_ir["__defaults__"] = {module: fr.module, func: ins.defaults[0], captures: esse.capture_cells(fr, ins.defaults[1]), default_closures: [], globals: fr.globals}
+    fim
+    declarar cls = {__vm_tipo__: "classe", name: ins.name, parent: pai_cls, ir_methods: metodos_ir}
+    esse.fr_set(fr, ins.dst, cls)
+  fim
+
+  função step_iter_init(fr, ins)
+    declarar vv5 = esse.fr_get(fr, ins.src)
+    declarar itens = []
+    se tipo(vv5) == "lista" entao
+      para cada it5 em vv5 faca
+        itens.colocar(it5)
+      fim
+    senao se tipo(vv5) == "string" entao
+      para cada ch5 em vv5 faca
+        itens.colocar(ch5)
+      fim
+    senao se tipo(vv5) == "dicionário" entao
+      para cada kk5 em chaves(vv5) faca
+        itens.colocar(kk5)
+      fim
+    senao
+      declarar msg_it = "Valor não é iterável no 'para cada'"
+      levantar "Erro em Tempo de Execução", "0:0:" + msg_it
+    fim
+    celula_set(esse.fr_slot_cell(fr, ins.items_slot), itens)
+    celula_set(esse.fr_slot_cell(fr, ins.idx_slot), 0)
+  fim
+
+  função step_iter_adv(fr, ins)
+    declarar idxv = celula_get(esse.fr_slot_cell(fr, ins.idx_slot))
+    declarar idxn = 0
+    se idxv != nulo entao
+      idxn = inteiro(idxv)
+    fim
+    declarar itens2 = celula_get(esse.fr_slot_cell(fr, ins.items_slot))
+    declarar achou_item = falso
+    declarar item_val = nulo
+    se idxn >= 0 e tipo(itens2) == "lista" e idxn < tamanho(itens2) entao
+      achou_item = verdadeiro
+      item_val = itens2[idxn]
+    fim
+    se achou_item entao
+      enquanto tamanho(fr.slots) <= ins.item_slot faca
+        fr.slots.colocar(celula(nulo))
+      fim
+      fr.slots[ins.item_slot] = celula(item_val)
+      celula_set(esse.fr_slot_cell(fr, ins.idx_slot), idxn + 1)
+      esse.fr_set(fr, ins.dst, verdadeiro)
+    senao
+      esse.fr_set(fr, ins.dst, falso)
+    fim
+  fim
+fim
+
+funcao novos_globais()
+  declarar g = {vars: {}, consts: []}
+  importar_globais_builtin(g)
+  retornar g
+fim
+
+funcao falar_vm_1(a)
+  falar(valor_vm_string(a))
+  retornar nulo
+fim
+
+funcao falar_vm_2(a, b)
+  falar(valor_vm_string(a) + " " + valor_vm_string(b))
+  retornar nulo
+fim
+
+funcao falar_vm_3(a, b, c)
+  falar(valor_vm_string(a) + " " + valor_vm_string(b) + " " + valor_vm_string(c))
+  retornar nulo
+fim
+
+funcao falar_vm_4(a, b, c, d)
+  falar(valor_vm_string(a) + " " + valor_vm_string(b) + " " + valor_vm_string(c) + " " + valor_vm_string(d))
+  retornar nulo
+fim
+
+funcao falar_vm_0()
+  falar("")
+  retornar nulo
+fim
+
+funcao tipo_vm_1(a)
+  retornar tipo_vm_valor(a)
+fim
+
+funcao texto_vm_1(a)
+  retornar valor_vm_string(a)
+fim
+
+funcao imprimir_vm_0() => falar_vm_0()
+funcao imprimir_vm_1(a) => falar_vm_1(a)
+funcao imprimir_vm_2(a, b) => falar_vm_2(a, b)
+funcao imprimir_vm_3(a, b, c) => falar_vm_3(a, b, c)
+funcao imprimir_vm_4(a, b, c, d) => falar_vm_4(a, b, c, d)
+
+funcao importar_globais_builtin(g)
+  g.vars["falar"] = imprimir_vm_4
+  g.vars["tipo"] = tipo_vm_1
+  g.vars["tamanho"] = tamanho
+  g.vars["len"] = len
+  g.vars["inteiro"] = inteiro
+  g.vars["texto"] = texto_vm_1
+  g.vars["str"] = texto_vm_1
+  g.vars["mostrar"] = imprimir_vm_4
+  g.vars["entrada"] = entrada
+  g.vars["faixa"] = faixa
+  g.vars["ler_arquivo"] = ler_arquivo
+  g.vars["escrever_arquivo"] = escrever_arquivo
+  g.vars["arquivo_existe"] = arquivo_existe
+  g.vars["ler_bytes"] = ler_bytes
+  g.vars["escrever_bytes"] = escrever_bytes
+  g.vars["escrever_erro"] = escrever_erro
+  g.vars["listar_diretorio"] = listar_diretorio
+  g.vars["argumentos"] = argumentos
+  g.vars["variavel_ambiente"] = variavel_ambiente
+  g.vars["diretorio_atual"] = diretorio_atual
+  g.vars["sair"] = sair
+  g.vars["dividir"] = dividir
+  g.vars["juntar"] = juntar
+  g.vars["limpar"] = limpar
+  g.vars["substituir"] = substituir
+  g.vars["começa_com"] = começa_com
+  g.vars["termina_com"] = termina_com
+  g.vars["encontrar"] = encontrar
+  g.vars["subtexto"] = subtexto
+  g.vars["codigo_char"] = codigo_char
+  g.vars["caractere"] = caractere
+  g.vars["maiusculo"] = maiusculo
+  g.vars["minusculo"] = minusculo
+  g.vars["formatar"] = formatar
+  g.vars["numero"] = numero
+  g.vars["real"] = real
+  g.vars["piso"] = piso
+  g.vars["teto"] = teto
+  g.vars["arredondar"] = arredondar
+  g.vars["absoluto"] = absoluto
+  g.vars["raiz_quadrada"] = raiz_quadrada
+  g.vars["bit_e"] = bit_e
+  g.vars["bit_ou"] = bit_ou
+  g.vars["bit_ou_exclusivo"] = bit_ou_exclusivo
+  g.vars["deslocar_esquerda"] = deslocar_esquerda
+  g.vars["deslocar_direita"] = deslocar_direita
+  g.vars["ordenar"] = ordenar
+  g.vars["fatiar"] = fatiar
+  g.vars["estourar"] = estourar
+  g.vars["inserir"] = inserir
+  g.vars["remover"] = remover
+  g.vars["inverter"] = inverter
+  g.vars["contem"] = contem
+  g.vars["chaves"] = chaves
+  g.vars["valores"] = valores
+  g.vars["apagar"] = apagar
+  g.vars["ambiente"] = ambiente
+  g.vars["comeca_com"] = comeca_com
+  g.vars["ord"] = ord
+  g.vars["chr"] = chr
+  g.vars["raiz"] = raiz
+  g.vars["pop"] = pop
+  g.vars["picotar"] = picotar
+fim
+
+funcao executar_programa(modulos, mapa_mods, arquivo_principal)
+  declarar vm = VM(modulos)
+  vm.vm_modules = mapa_mods
+  declarar clos_main = {__vm_tipo__: "closure", name: "<main>", module: 0, func: 0, captures: [], default_closures: [], bound: nulo, globals: vm.builtins_globais}
+  vm.exec_func(clos_main, [], 0, 0)
+  se contem(chaves(vm.builtins_globais.vars), "principal") entao
+    declarar princ = vm.builtins_globais.vars["principal"]
+    se eh_dict_vm(princ) e princ.__vm_tipo__ == "closure" entao
+      vm.exec_func(princ, [], 0, 0)
+    fim
+  fim
+  retornar vm
+fim

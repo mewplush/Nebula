@@ -1,0 +1,856 @@
+# Loader do nebforge (Stage 8.5): decodificador do bytecode NEBVM1
+# (espelho de rustneb/src/bytecode.rs::decode_program) + descoberta de
+# módulos (espelho de locate_module / compile_module_list).
+
+importar decodificar de lexer
+importar texto_para_cps de parser
+importar codificar de lexer
+
+funcao nome_binop(code)
+  se code == 0 entao
+    retornar "+"
+  fim
+  se code == 1 entao
+    retornar "-"
+  fim
+  se code == 2 entao
+    retornar "*"
+  fim
+  se code == 3 entao
+    retornar "/"
+  fim
+  se code == 4 entao
+    retornar "%"
+  fim
+  se code == 5 entao
+    retornar "^"
+  fim
+  se code == 6 entao
+    retornar "=="
+  fim
+  se code == 7 entao
+    retornar "!="
+  fim
+  se code == 8 entao
+    retornar "<"
+  fim
+  se code == 9 entao
+    retornar ">"
+  fim
+  se code == 10 entao
+    retornar "<="
+  fim
+  se code == 11 entao
+    retornar ">="
+  fim
+  se code == 12 entao
+    retornar "e"
+  fim
+  se code == 13 entao
+    retornar "ou"
+  fim
+  retornar "em"
+fim
+
+funcao bits_para_float(b0, b1, b2, b3, b4, b5, b6, b7)
+  declarar sinal = 1.0
+  se b7 >= 128 entao
+    sinal = -1.0
+  fim
+  declarar campo = (b7 % 128) * 16 + piso(b6 / 16)
+  declarar resto_b6 = b6 % 16
+  declarar bits_f = []
+  declarar bi = 0
+  enquanto bi < 52 faca
+    bits_f.colocar(0)
+    bi += 1
+  fim
+  bits_f[48] = bit_e(resto_b6, 1)
+  bits_f[49] = bit_e(deslocar_direita(resto_b6, 1), 1)
+  bits_f[50] = bit_e(deslocar_direita(resto_b6, 2), 1)
+  bits_f[51] = bit_e(deslocar_direita(resto_b6, 3), 1)
+  declarar bytei = 0
+  enquanto bytei < 6 faca
+    declarar bv = 0
+    se bytei == 0 entao
+      bv = b0
+    senao se bytei == 1 entao
+      bv = b1
+    senao se bytei == 2 entao
+      bv = b2
+    senao se bytei == 3 entao
+      bv = b3
+    senao se bytei == 4 entao
+      bv = b4
+    senao
+      bv = b5
+    fim
+    declarar k = 0
+    enquanto k < 8 faca
+      bits_f[bytei * 8 + k] = bit_e(bv, 1)
+      bv = deslocar_direita(bv, 1)
+      k += 1
+    fim
+    bytei += 1
+  fim
+  se campo == 0 entao
+    declarar mant = 0.0
+    declarar pot2 = 1.0
+    declarar jj = 0
+    enquanto jj < 52 faca
+      pot2 = pot2 / 2.0
+      mant += bits_f[51 - jj] * pot2
+      jj += 1
+    fim
+    declarar sub = mant
+    declarar esc = 0
+    enquanto esc < 1022 faca
+      sub = sub / 2.0
+      esc += 1
+    fim
+    retornar sinal * sub
+  fim
+  se campo == 2047 entao
+    declarar qualquer = 2.0
+    retornar sinal * qualquer * qualquer
+  fim
+  declarar expo = campo - 1023
+  declarar mant2 = 1.0
+  declarar pot3 = 1.0
+  declarar jj2 = 0
+  enquanto jj2 < 52 faca
+    pot3 = pot3 / 2.0
+    mant2 += bits_f[51 - jj2] * pot3
+    jj2 += 1
+  fim
+  declarar valor = mant2
+  se expo >= 0 entao
+    declarar ee = 0
+    enquanto ee < expo faca
+      valor = valor * 2.0
+      ee += 1
+    fim
+  senao
+    declarar ee2 = 0
+    enquanto ee2 < -expo faca
+      valor = valor / 2.0
+      ee2 += 1
+    fim
+  fim
+  retornar sinal * valor
+fim
+
+classe Leitor
+  construtor(buf)
+    esse.buf = buf
+    esse.pos = 0
+  fim
+
+  função falhar(msg)
+    levantar "Erro em Tempo de Execução", "0:0:bytecode corrompido: " + msg
+  fim
+
+  função take(n)
+    se esse.pos + n > tamanho(esse.buf) entao
+      esse.falhar("fim inesperado")
+    fim
+    declarar out = []
+    declarar i = 0
+    enquanto i < n faca
+      out.colocar(esse.buf[esse.pos + i])
+      i += 1
+    fim
+    esse.pos += n
+    retornar out
+  fim
+
+  função u8()
+    declarar b = esse.take(1)
+    retornar b[0]
+  fim
+
+  função u32()
+    declarar b = esse.take(4)
+    retornar b[0] + b[1] * 256 + b[2] * 65536 + b[3] * 16777216
+  fim
+
+  função i64()
+    declarar b = esse.take(8)
+    declarar lo = b[0] + b[1] * 256 + b[2] * 65536 + b[3] * 16777216
+    declarar hi = b[4] + b[5] * 256 + b[6] * 65536 + b[7] * 16777216
+    declarar sinal = 1
+    se hi >= 2147483648 entao
+      sinal = -1
+      hi = 4294967295 - hi
+      lo = 4294967295 - lo
+      declarar soma = lo + 1
+      lo = soma % 4294967296
+      se soma >= 4294967296 entao
+        hi = hi + 1
+      fim
+    fim
+    retornar sinal * (hi * 4294967296 + lo)
+  fim
+
+  função f64()
+    declarar b = esse.take(8)
+    retornar bits_para_float(b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7])
+  fim
+
+  função texto()
+    declarar n = esse.u32()
+    declarar bs = esse.take(n)
+    declarar cps = decodificar(bs)
+    declarar s = ""
+    para cada cp em cps faca
+      s = s + caractere(cp)
+    fim
+    retornar s
+  fim
+
+  função ler_pos()
+    declarar l = esse.u32()
+    declarar c = esse.u32()
+    retornar {l: l, c: c}
+  fim
+
+  função captures()
+    declarar n = esse.u32()
+    declarar out = []
+    declarar i = 0
+    enquanto i < n faca
+      declarar tag = esse.u8()
+      se tag == 0 entao
+        out.colocar(["L", esse.u32()])
+      senao se tag == 1 entao
+        out.colocar(["C", esse.u32()])
+      senao
+        esse.falhar("captura " + texto(tag))
+      fim
+      i += 1
+    fim
+    retornar out
+  fim
+
+  função defaults()
+    declarar n = esse.u32()
+    declarar out = []
+    declarar i = 0
+    enquanto i < n faca
+      declarar tag = esse.u8()
+      se tag == 1 entao
+        declarar fid = esse.u32()
+        declarar srcs = esse.captures()
+        out.colocar([fid, srcs])
+      senao se tag == 0 entao
+        out.colocar(nulo)
+      senao
+        esse.falhar("padrão " + texto(tag))
+      fim
+      i += 1
+    fim
+    retornar out
+  fim
+
+  função instr()
+    declarar code = esse.u8()
+    se code == 0 entao
+      retornar {t: "ConstInt", dst: esse.u32(), val: esse.i64()}
+    fim
+    se code == 1 entao
+      retornar {t: "ConstFloat", dst: esse.u32(), val: esse.f64()}
+    fim
+    se code == 2 entao
+      retornar {t: "ConstStr", dst: esse.u32(), val: esse.texto()}
+    fim
+    se code == 3 entao
+      declarar dst3 = esse.u32()
+      declarar vb3 = esse.u8() != 0
+      retornar {t: "ConstBool", dst: dst3, val: vb3}
+    fim
+    se code == 4 entao
+      retornar {t: "ConstNull", dst: esse.u32()}
+    fim
+    se code == 5 entao
+      retornar {t: "Copy", dst: esse.u32(), src: esse.u32()}
+    fim
+    se code == 6 entao
+      retornar {t: "LoadLocal", dst: esse.u32(), slot: esse.u32()}
+    fim
+    se code == 7 entao
+      retornar {t: "StoreLocal", slot: esse.u32(), src: esse.u32()}
+    fim
+    se code == 8 entao
+      retornar {t: "DeclLocal", slot: esse.u32(), src: esse.u32()}
+    fim
+    se code == 9 entao
+      retornar {t: "LoadCapture", dst: esse.u32(), idx: esse.u32()}
+    fim
+    se code == 10 entao
+      retornar {t: "StoreCapture", idx: esse.u32(), src: esse.u32()}
+    fim
+    se code == 11 entao
+      declarar dst11 = esse.u32()
+      declarar nome11 = esse.texto()
+      declarar p11 = esse.ler_pos()
+      retornar {t: "LoadGlobal", dst: dst11, name: nome11, l: p11.l, c: p11.c}
+    fim
+    se code == 12 entao
+      declarar nome12 = esse.texto()
+      declarar src12 = esse.u32()
+      declarar p12 = esse.ler_pos()
+      retornar {t: "StoreGlobal", name: nome12, src: src12, l: p12.l, c: p12.c}
+    fim
+    se code == 13 entao
+      declarar nome13 = esse.texto()
+      declarar src13 = esse.u32()
+      declarar kb13 = esse.u8() != 0
+      retornar {t: "DeclGlobal", name: nome13, src: src13, eh_const: kb13}
+    fim
+    se code == 14 entao
+      declarar dst14 = esse.u32()
+      declarar p14 = esse.ler_pos()
+      declarar tag14 = esse.u8()
+      declarar src14 = {t: "None"}
+      se tag14 == 0 entao
+        src14 = {t: "Local0"}
+      senao se tag14 == 1 entao
+        src14 = {t: "Capture", idx: esse.u32()}
+      senao se tag14 != 2 entao
+        esse.falhar("esse " + texto(tag14))
+      fim
+      retornar {t: "LoadSuper", dst: dst14, src: src14, l: p14.l, c: p14.c}
+    fim
+    se code == 15 entao
+      declarar dst15 = esse.u32()
+      declarar op15 = nome_binop(esse.u8())
+      declarar ll15 = esse.u32()
+      declarar rr15 = esse.u32()
+      declarar p15 = esse.ler_pos()
+      retornar {t: "Binary", dst: dst15, op: op15, l: ll15, r: rr15, pos: p15}
+    fim
+    se code == 16 entao
+      declarar dst16 = esse.u32()
+      declarar tag16 = esse.u8()
+      declarar op16 = "nao"
+      se tag16 == 0 entao
+        op16 = "neg"
+      fim
+      declarar src16 = esse.u32()
+      declarar p16 = esse.ler_pos()
+      retornar {t: "Unary", dst: dst16, op: op16, src: src16, l: p16.l, c: p16.c}
+    fim
+    se code == 17 entao
+      declarar dst17 = esse.u32()
+      declarar tg17 = esse.u32()
+      declarar ix17 = esse.u32()
+      declarar p17 = esse.ler_pos()
+      retornar {t: "IndexGet", dst: dst17, target: tg17, index: ix17, l: p17.l, c: p17.c}
+    fim
+    se code == 18 entao
+      declarar dst18 = esse.u32()
+      declarar tg18 = esse.u32()
+      declarar nm18 = esse.texto()
+      declarar p18 = esse.ler_pos()
+      retornar {t: "MemberGet", dst: dst18, target: tg18, name: nm18, l: p18.l, c: p18.c}
+    fim
+    se code == 19 entao
+      declarar tg19 = esse.u32()
+      declarar nm19 = esse.texto()
+      declarar sc19 = esse.u32()
+      declarar p19 = esse.ler_pos()
+      retornar {t: "MemberSet", target: tg19, name: nm19, src: sc19, l: p19.l, c: p19.c}
+    fim
+    se code == 20 entao
+      declarar tg20 = esse.u32()
+      declarar ix20 = esse.u32()
+      declarar sc20 = esse.u32()
+      declarar p20 = esse.ler_pos()
+      retornar {t: "IndexSet", target: tg20, index: ix20, src: sc20, l: p20.l, c: p20.c}
+    fim
+    se code == 21 entao
+      declarar dst21 = esse.u32()
+      declarar n21 = esse.u32()
+      declarar items21 = []
+      declarar i21 = 0
+      enquanto i21 < n21 faca
+        items21.colocar(esse.u32())
+        i21 += 1
+      fim
+      retornar {t: "MakeList", dst: dst21, items: items21}
+    fim
+    se code == 22 entao
+      declarar dst22 = esse.u32()
+      declarar p22 = esse.ler_pos()
+      declarar n22 = esse.u32()
+      declarar pairs22 = []
+      declarar i22 = 0
+      enquanto i22 < n22 faca
+        declarar kk22 = esse.u32()
+        declarar vv22 = esse.u32()
+        pairs22.colocar([kk22, vv22])
+        i22 += 1
+      fim
+      retornar {t: "MakeDict", dst: dst22, pairs: pairs22, l: p22.l, c: p22.c}
+    fim
+    se code == 23 entao
+      declarar dst23 = esse.u32()
+      declarar fn23 = esse.u32()
+      declarar cap23 = esse.captures()
+      declarar def23 = esse.defaults()
+      declarar nm23 = esse.texto()
+      retornar {t: "MakeFunc", dst: dst23, func: fn23, capture_srcs: cap23, defaults: def23, name: nm23}
+    fim
+    se code == 24 entao
+      declarar dst24 = esse.u32()
+      declarar cl24 = esse.u32()
+      declarar p24 = esse.ler_pos()
+      declarar n24 = esse.u32()
+      declarar args24 = []
+      declarar i24 = 0
+      enquanto i24 < n24 faca
+        args24.colocar(esse.u32())
+        i24 += 1
+      fim
+      retornar {t: "Call", dst: dst24, callee: cl24, args: args24, l: p24.l, c: p24.c}
+    fim
+    se code == 25 entao
+      declarar dst25 = esse.u32()
+      declarar tg25 = esse.u32()
+      declarar nm25 = esse.texto()
+      declarar fa25 = esse.u32()
+      declarar fl25 = esse.u8() != 0
+      declarar p25 = esse.ler_pos()
+      retornar {t: "MapCall", dst: dst25, target: tg25, name: nm25, func_arg: fa25, filter: fl25, l: p25.l, c: p25.c}
+    fim
+    se code == 26 entao
+      retornar esse.instr_class()
+    fim
+    se code == 27 entao
+      retornar esse.instr_import()
+    fim
+    se code == 28 entao
+      retornar {t: "PushHandler", catch_block: esse.u32(), err_reg: esse.u32()}
+    fim
+    se code == 29 entao
+      retornar {t: "PopHandler"}
+    fim
+    se code == 30 entao
+      retornar {t: "PopHandlers", count: esse.u32()}
+    fim
+    se code == 31 entao
+      declarar nr31 = esse.u32()
+      declarar dr31 = esse.u32()
+      declarar p31 = esse.ler_pos()
+      retornar {t: "RaiseErr", name_reg: nr31, details_reg: dr31, l: p31.l, c: p31.c}
+    fim
+    se code == 32 entao
+      declarar det32 = esse.texto()
+      declarar tag32 = esse.u8()
+      declarar has32 = tag32 == 1
+      declarar p32 = {l: 0, c: 0}
+      se has32 entao
+        p32 = esse.ler_pos()
+      senao se tag32 != 0 entao
+        esse.falhar("flowerr " + texto(tag32))
+      fim
+      retornar {t: "FlowErr", details: det32, has_pos: has32, l: p32.l, c: p32.c}
+    fim
+    se code == 33 entao
+      retornar {t: "IterInit", items_slot: esse.u32(), idx_slot: esse.u32(), src: esse.u32()}
+    fim
+    se code == 34 entao
+      retornar {t: "IterAdvance", dst: esse.u32(), item_slot: esse.u32(), items_slot: esse.u32(), idx_slot: esse.u32()}
+    fim
+    esse.falhar("opcode " + texto(code))
+  fim
+
+  função instr_class()
+    declarar dst = esse.u32()
+    declarar nome = esse.texto()
+    declarar pp = esse.ler_pos()
+    declarar nome_pai = nulo
+    declarar tag_pai = esse.u8()
+    se tag_pai == 1 entao
+      nome_pai = esse.texto()
+    fim
+    declarar reg_pai = nulo
+    declarar tag_reg = esse.u8()
+    se tag_reg == 1 entao
+      reg_pai = esse.u32()
+    fim
+    declarar nmeth = esse.u32()
+    declarar metodos = []
+    declarar im = 0
+    enquanto im < nmeth faca
+      declarar mn = esse.texto()
+      declarar mf = esse.u32()
+      declarar mc = esse.captures()
+      declarar md = esse.defaults()
+      metodos.colocar({name: mn, func: mf, capture_srcs: mc, defaults: md})
+      im += 1
+    fim
+    declarar defaults_cls = nulo
+    declarar tag_def = esse.u8()
+    se tag_def == 1 entao
+      declarar dfid = esse.u32()
+      declarar dsrcs = esse.captures()
+      defaults_cls = [dfid, dsrcs]
+    fim
+    retornar {t: "MakeClass", dst: dst, name: nome, parent_name: nome_pai, parent_reg: reg_pai, methods: metodos, defaults: defaults_cls, l: pp.l, c: pp.c}
+  fim
+
+  função instr_import()
+    declarar pp = esse.ler_pos()
+    declarar modulo = esse.texto()
+    declarar alias = nulo
+    declarar tag_al = esse.u8()
+    se tag_al == 1 entao
+      alias = esse.texto()
+    fim
+    declarar nnames = esse.u32()
+    declarar names = []
+    declarar in2 = 0
+    enquanto in2 < nnames faca
+      names.colocar(esse.texto())
+      in2 += 1
+    fim
+    declarar ntargets = esse.u32()
+    declarar targets = []
+    declarar it2 = 0
+    enquanto it2 < ntargets faca
+      declarar tn = esse.texto()
+      declarar tag_td = esse.u8()
+      declarar tres = ["G"]
+      se tag_td == 0 entao
+        tres = ["L", esse.u32()]
+      senao se tag_td != 1 entao
+        esse.falhar("alvo de importação " + texto(tag_td))
+      fim
+      targets.colocar([tn, tres])
+      it2 += 1
+    fim
+    retornar {t: "Import", names: names, module: modulo, alias: alias, targets: targets, l: pp.l, c: pp.c}
+  fim
+
+  função termo()
+    declarar code = esse.u8()
+    se code == 0 entao
+      retornar {t: "Jump", b: esse.u32()}
+    fim
+    se code == 1 entao
+      declarar cond = esse.u32()
+      declarar tb = esse.u32()
+      declarar eb = esse.u32()
+      retornar {t: "Branch", cond: cond, then_b: tb, else_b: eb}
+    fim
+    se code == 2 entao
+      retornar {t: "Return", r: esse.u32()}
+    fim
+    se code == 3 entao
+      retornar {t: "Unreachable"}
+    fim
+    esse.falhar("termo " + texto(code))
+  fim
+fim
+
+funcao decodificar_programa(buf)
+  declarar r = Leitor(buf)
+  declarar cab = r.take(6)
+  declarar cab_s = ""
+  para cada bb2 em cab faca
+    cab_s = cab_s + caractere(bb2)
+  fim
+  se cab_s != "NEBVM1" entao
+    levantar "Erro em Tempo de Execução", "0:0:bytecode corrompido: cabeçalho"
+  fim
+  declarar nmod = r.u32()
+  declarar funcs = []
+  declarar module_mains = {}
+  declarar mi = 0
+  enquanto mi < nmod faca
+    declarar nome_mod = r.texto()
+    declarar arquivo_mod = r.texto()
+    declarar nfunc = r.u32()
+    declarar base = tamanho(funcs)
+    declarar fi = 0
+    enquanto fi < nfunc faca
+      declarar fnome = r.texto()
+      declarar fesse = r.u8() != 0
+      declarar fparams = r.u32()
+      declarar npii = r.u32()
+      declarar fparam_is_int = []
+      declarar ip = 0
+      enquanto ip < npii faca
+        fparam_is_int.colocar(r.u8() != 0)
+        ip += 1
+      fim
+      declarar nss = r.u32()
+      declarar fshared = []
+      declarar iss = 0
+      enquanto iss < nss faca
+        fshared.colocar(r.u32())
+        iss += 1
+      fim
+      declarar fslots = r.u32()
+      declarar fregs = r.u32()
+      declarar ncap = r.u32()
+      declarar fcaptures = []
+      declarar icap = 0
+      enquanto icap < ncap faca
+        fcaptures.colocar(r.texto())
+        icap += 1
+      fim
+      declarar nbl = r.u32()
+      declarar fblocks = []
+      declarar ib = 0
+      enquanto ib < nbl faca
+        declarar nin = r.u32()
+        declarar binstr = []
+        declarar ii = 0
+        enquanto ii < nin faca
+          binstr.colocar(r.instr())
+          ii += 1
+        fim
+        declarar bterm = r.termo()
+        fblocks.colocar({instrs: binstr, term: bterm})
+        ib += 1
+      fim
+      funcs.colocar({name: fnome, file: arquivo_mod, param_count: fparams, param_is_int: fparam_is_int, shared_slots: fshared, has_esse: fesse, num_slots: fslots, num_regs: fregs, captures: fcaptures, blocks: fblocks})
+      fi += 1
+    fim
+    module_mains[nome_mod] = base
+    mi += 1
+  fim
+  retornar [funcs, module_mains]
+fim
+
+funcao eh_puro(no)
+  declarar t = no.t
+  se t == "int" ou t == "float" ou t == "str" ou t == "bool" ou t == "nulo" ou t == "lambda" entao
+    retornar verdadeiro
+  fim
+  se t == "var" entao
+    retornar verdadeiro
+  fim
+  se t == "un" entao
+    retornar eh_puro(no.expr)
+  fim
+  se t == "bin" entao
+    retornar eh_puro(no.esq) e eh_puro(no.dir)
+  fim
+  se t == "list" entao
+    para cada it_em em no.itens faca
+      se nao eh_puro(it_em) entao
+        retornar falso
+      fim
+    fim
+    retornar verdadeiro
+  fim
+  se t == "dict" entao
+    para cada par_em em no.pares faca
+      se nao eh_puro(par_em[0]) ou nao eh_puro(par_em[1]) entao
+        retornar falso
+      fim
+    fim
+    retornar verdadeiro
+  fim
+  retornar falso
+fim
+
+funcao coletar_imports(stmts, out)
+  para cada st_em em stmts faca
+    coletar_import_stmt(st_em, out)
+  fim
+fim
+
+funcao coletar_import_stmt(st, out)
+  declarar t = st.t
+  se t == "import" entao
+    out.colocar(st.modulo)
+    retornar
+  fim
+  se t == "expr" entao
+    coletar_import_expr(st.expr, out)
+  senao se t == "decl" entao
+    coletar_import_expr(st.valor, out)
+  senao se t == "assign" entao
+    coletar_import_expr(st.valor, out)
+  senao se t == "memberassign" entao
+    coletar_import_expr(st.alvo, out)
+    coletar_import_expr(st.valor, out)
+  senao se t == "indexassign" entao
+    coletar_import_expr(st.alvo, out)
+    coletar_import_expr(st.indice, out)
+    coletar_import_expr(st.valor, out)
+  senao se t == "if" entao
+    coletar_import_expr(st.cond, out)
+    coletar_imports(st.bloco_entao, out)
+    coletar_imports(st.bloco_senao, out)
+  senao se t == "while" entao
+    coletar_import_expr(st.cond, out)
+    coletar_imports(st.corpo, out)
+  senao se t == "func" entao
+    coletar_imports(st.corpo, out)
+  senao se t == "return" entao
+    se st.valor != nulo entao
+      coletar_import_expr(st.valor, out)
+    fim
+  senao se t == "block" entao
+    coletar_imports(st.corpo, out)
+  senao se t == "class" entao
+    para cada m_em em st.metodos faca
+      coletar_import_stmt(m_em, out)
+    fim
+  senao se t == "for" entao
+    coletar_import_expr(st.iter, out)
+    coletar_imports(st.corpo, out)
+  senao se t == "forrange" entao
+    coletar_import_expr(st.inicio, out)
+    coletar_import_expr(st.fim, out)
+    se st.passo != nulo entao
+      coletar_import_expr(st.passo, out)
+    fim
+    coletar_imports(st.corpo, out)
+  senao se t == "conferir" entao
+    coletar_import_expr(st.cond, out)
+    se st.msg != nulo entao
+      coletar_import_expr(st.msg, out)
+    fim
+    se st.nome != nulo entao
+      coletar_import_expr(st.nome, out)
+    fim
+  senao se t == "raise" entao
+    coletar_import_expr(st.nome, out)
+    coletar_import_expr(st.dets, out)
+  senao se t == "try" entao
+    coletar_imports(st.corpo, out)
+    coletar_imports(st.bloco_capturar, out)
+  senao se t == "switch" entao
+    coletar_import_expr(st.expr, out)
+    para cada par_caso_em em st.casos faca
+      coletar_import_expr(par_caso_em[0], out)
+      coletar_imports(par_caso_em[1], out)
+    fim
+    se st.padrao != nulo entao
+      coletar_imports(st.padrao, out)
+    fim
+  fim
+fim
+
+funcao coletar_import_expr(no, out)
+  declarar t = no.t
+  se t == "lambda" entao
+    coletar_import_stmt(no.corpo, out)
+  senao se t == "bin" entao
+    coletar_import_expr(no.esq, out)
+    coletar_import_expr(no.dir, out)
+  senao se t == "un" entao
+    coletar_import_expr(no.expr, out)
+  senao se t == "assign" entao
+    coletar_import_expr(no.valor, out)
+  senao se t == "call" entao
+    coletar_import_expr(no.f, out)
+    para cada carg_em em no.args faca
+      coletar_import_expr(carg_em, out)
+    fim
+  senao se t == "list" entao
+    para cada item_em em no.itens faca
+      coletar_import_expr(item_em, out)
+    fim
+  senao se t == "dict" entao
+    para cada par_em2 em no.pares faca
+      coletar_import_expr(par_em2[0], out)
+      coletar_import_expr(par_em2[1], out)
+    fim
+  senao se t == "index" entao
+    coletar_import_expr(no.alvo, out)
+    coletar_import_expr(no.indice, out)
+  senao se t == "member" entao
+    coletar_import_expr(no.alvo, out)
+  senao se t == "ifexpr" entao
+    coletar_import_expr(no.cond, out)
+    coletar_import_expr(no.bloco_entao, out)
+    coletar_import_expr(no.bloco_senao, out)
+  fim
+fim
+
+funcao dir_de(caminho)
+  declarar idx = -1
+  declarar i = tamanho(caminho) - 1
+  enquanto i >= 0 faca
+    declarar ch_d = caminho[i]
+    se ch_d == "/" ou ch_d == "\\" entao
+      idx = i
+      quebrar
+    fim
+    i -= 1
+  fim
+  se idx < 0 entao
+    retornar "."
+  fim
+  se idx == 0 entao
+    retornar subtexto(caminho, 0, 1)
+  fim
+  retornar subtexto(caminho, 0, idx)
+fim
+
+funcao juntar_caminho(base, nome)
+  retornar juntar_caminho_sep(base, nome, "/")
+fim
+
+funcao juntar_caminho_sep(base, nome, sep)
+  se base == "." entao
+    retornar nome
+  fim
+  se termina_com(base, "/") ou termina_com(base, "\\") entao
+    retornar base + nome
+  fim
+  retornar base + sep + nome
+fim
+
+funcao localizar_modulo(arquivo_atual, modulo)
+  declarar dirs = [dir_de(arquivo_atual), "."]
+  declarar stdlib_env = ""
+  tentar
+    stdlib_env = variavel_ambiente("NEB_STDLIB")
+  capturar erro_env
+    stdlib_env = ""
+  fim
+  se stdlib_env != nulo e stdlib_env != "" entao
+    declarar partes_env = dividir(stdlib_env, ";")
+    para cada pe_em em partes_env faca
+      dirs.colocar(pe_em)
+    fim
+  fim
+  declarar sep_pad = "/"
+  se encontrar(arquivo_atual, "\\") >= 0 entao
+    sep_pad = "\\"
+  fim
+  declarar exe_dirs = []
+  para cada base_em em dirs faca
+    para cada ext_em em ["neb", "modneb"] faca
+      declarar cand = juntar_caminho_sep(base_em, modulo + "." + ext_em, sep_pad)
+      se arquivo_existe(cand) entao
+        retornar cand
+      fim
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao filtrar_definicoes(stmts)
+  declarar out = []
+  para cada st_f em stmts faca
+    declarar manter = falso
+    se st_f.t == "func" ou st_f.t == "class" ou st_f.t == "enum" ou st_f.t == "import" entao
+      manter = verdadeiro
+    senao se st_f.t == "decl" entao
+      manter = eh_puro(st_f.valor)
+    fim
+    se manter entao
+      out.colocar(st_f)
+    fim
+  fim
+  retornar out
+fim
