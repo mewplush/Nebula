@@ -47,9 +47,10 @@
 
 ## Questões abertas
 
-- NEB402 (método sem `esse` como 1º parâmetro é erro no pyneb; no
-  rustneb é aceito): portar como aviso ou manter ausente? Decisão em
-  9.3, registrada aqui.
+- NEB402 **decidido (2026-12-08)**: aposentado. O runtime injeta `esse`
+  via bind em todo método, então não exigi-lo como 1º parâmetro era erro
+  falso (NEB402 + NEB101) num programa válido. Linter registra o `esse`
+  implícito no escopo do método.
 - Tipos `tupla`/`mesa`/uniões do pyneb não existem no rustneb:
   adaptar NEB301–306 (ver `LSP_DIFFERENCES.md` quando implementado).
 

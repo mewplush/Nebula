@@ -40,7 +40,6 @@ pub const RULES: &[(&str, &str, &str)] = &[
     ("NEB305", "erro", "retorno incompatível com o tipo declarado"),
     ("NEB306", "aviso", "função com tipo de retorno pode terminar sem retornar"),
     ("NEB401", "erro", "uso inválido de super"),
-    ("NEB402", "erro", "método sem \"esse\" como primeiro parâmetro"),
     ("NEB403", "erro", "superclasse inválida"),
     ("NEB404", "aviso", "atributo ou método inexistente na classe"),
     ("NEB501", "erro", "\"retornar\" fora de uma função"),
@@ -73,6 +72,19 @@ const PRIMITIVES: &[&str] = &[
     "número", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário",
 ];
 const SPECIAL: &[&str] = &["qualquer", "função", "classe"];
+
+/// `número?` é açúcar para `número ou nulo`.
+fn expand_optional(ann: &str) -> String {
+    let t = ann.trim();
+    match t.strip_suffix('?') {
+        Some(b) => format!("{} ou nulo", b.trim()),
+        None => t.to_string(),
+    }
+}
+
+fn split_union(ann: &str) -> Vec<String> {
+    ann.split(" ou ").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+}
 
 fn normalize_type_name(name: &str) -> &str {
     match name {
@@ -444,6 +456,15 @@ impl Linter {
     }
 
     fn check_type_name(&mut self, ann: &str, pos: &Pos, scope: usize) {
+        // União (`número ou nulo`) e opcional (`número?`): valida cada ramo.
+        let expanded = expand_optional(ann);
+        if expanded.contains(" ou ") {
+            for part in split_union(&expanded) {
+                self.check_type_name(&part, pos, scope);
+            }
+            return;
+        }
+        let ann = expanded.as_str();
         // parse simples: nome[args] (aninhado conta profundidade)
         let base = ann.split('[').next().unwrap_or(ann).trim();
         let base = base.split(' ').next().unwrap_or(base);
@@ -500,6 +521,16 @@ impl Linter {
 
     fn compatible(&self, actual: &Option<String>, expected: &Option<String>, scope: usize) -> bool {
         let (Some(a), Some(e)) = (actual, expected) else { return true };
+        // União/opcional dos dois lados: vale se algum ramo for compatível.
+        let a_exp = expand_optional(a);
+        let e_exp = expand_optional(e);
+        if a_exp.contains(" ou ") {
+            return split_union(&a_exp).iter().any(|b| self.compatible(&Some(b.clone()), &Some(e_exp.clone()), scope));
+        }
+        if e_exp.contains(" ou ") {
+            return split_union(&e_exp).iter().any(|b| self.compatible(&Some(a_exp.clone()), &Some(b.clone()), scope));
+        }
+        let (a, e) = (&a_exp, &e_exp);
         let an = normalize_type_name(a.split('[').next().unwrap_or(a).trim());
         let en = normalize_type_name(e.split('[').next().unwrap_or(e).trim());
         if en == "qualquer" || an == "qualquer" { return true; }
@@ -663,10 +694,14 @@ impl Linter {
         }
         let (_, s) = self.lookup(varname, scope)?;
         let t = s.ty.clone().or_else(|| s.inferred.clone())?;
-        let base = t.split('[').next()?.trim();
-        if is_primitive(base) || is_special(base) { return None; }
-        if self.classes.contains_key(base) { return Some(base.to_string()); }
-        self.class_of_type(base, scope)
+        // `Pessoa?` / `Pessoa ou nulo`: o primeiro ramo que é classe vale.
+        for cand in split_union(&expand_optional(&t)) {
+            let base = cand.split('[').next().unwrap_or(&cand).trim().trim_end_matches('?');
+            if base.is_empty() || is_primitive(base) || is_special(base) { continue; }
+            if self.classes.contains_key(base) { return Some(base.to_string()); }
+            if let Some(c) = self.class_of_type(base, scope) { return Some(c); }
+        }
+        None
     }
 
     fn infer_call(&mut self, callee: &Expr, scope: usize) -> Option<String> {
@@ -810,9 +845,26 @@ impl Linter {
                 self.visit_assign_name(name, pos, scope, true, None, None);
             }
             Stmt::MemberAssign { target, name, value, .. } => {
-                self.visit_expr(target, scope);
+                // `esse.x = v` declara o atributo x (o runtime cria o campo
+                // na atribuição): registra na classe e não lê o membro —
+                // senão NEB404 falso de "x nunca declarado".
+                let mut handled = false;
+                if let Expr::Var(vname, _) = target {
+                    if vname == "esse" {
+                        if let Some(ms) = self.method_scope(scope) {
+                            if let Some(cn) = self.scopes[ms].class_name.clone() {
+                                if let Some(ci) = self.classes.get_mut(&cn) {
+                                    ci.attrs.insert(name.clone());
+                                }
+                                handled = true;
+                            }
+                        }
+                    }
+                }
+                if !handled {
+                    self.visit_expr(target, scope);
+                }
                 self.visit_expr(value, scope);
-                let _ = name;
             }
             Stmt::IndexAssign { target, index, value, .. } => {
                 self.visit_expr(target, scope);
@@ -886,11 +938,21 @@ impl Linter {
                 self.visit_list(body, scope);
                 self.scopes[scope].loop_depth -= 1;
             }
-            Stmt::ForRange { start, end, step, body, .. } => {
+            Stmt::ForRange { var, start, end, step, body, pos, .. } => {
                 self.visit_expr(start, scope);
                 self.visit_expr(end, scope);
                 if let Some(s) = step { self.visit_expr(s, scope); }
                 self.hoist_assignments(body, scope);
+                // `caminhando i até 10` declara i implicitamente (inteiro),
+                // igual ao LoopVar do `para cada` — sem isto, NEB101 falso.
+                let sym = Sym {
+                    name: var.clone(), kind: SymKind::LoopVar, ty: None, inferred: Some("inteiro".to_string()),
+                    line: pos.line, col: pos.col, constant: false,
+                    params: Vec::new(), return_type: None, is_method: false,
+                    class_name: None, used: true, imported: false,
+                    import_line: None, module: None, hoisted: false,
+                };
+                self.scopes[scope].symbols.insert(var.clone(), sym);
                 self.scopes[scope].loop_depth += 1;
                 self.visit_list(body, scope);
                 self.scopes[scope].loop_depth -= 1;
@@ -1040,23 +1102,9 @@ impl Linter {
         for d in defaults.iter().flatten() { self.visit_expr(d, scope); }
 
         if in_class {
-            if params.first().map(|p| p.as_str()) != Some("esse") {
-                let npos = self.name_pos(&pos, &name);
-                let (_, ec) = self.word_range(&npos, &name);
-                let mut fixes = Vec::new();
-                if let Some(line_text) = self.lines.get(pos.line - 1) {
-                    if let Some(paren) = line_text.find('(') {
-                        let rest = line_text[paren + 1..].trim_start();
-                        let text = if rest.starts_with(')') { "esse".to_string() } else { "esse, ".to_string() };
-                        fixes.push(TextEdit {
-                            line: pos.line, col: paren + 2, end_line: pos.line, end_col: paren + 2,
-                            new_text: text,
-                        });
-                    }
-                }
-                self.report("NEB402", &npos, ec,
-                    format!("o método '{}' precisa declarar 'esse' como primeiro parâmetro", name), fixes);
-            }
+            // `esse` é implícito em método (o runtime sempre o injeta via
+            // bind): declará-lo como 1º parâmetro é opcional — NEB402
+            // aposentado (achava erro num programa que roda).
             if let Some(cn) = self.scopes[scope].class_name.clone() {
                 if self.classes.get(&cn).map(|ci| ci.methods.contains_key(&name)).unwrap_or(false) {
                     let existing_line = self.classes[&cn].methods[&name].line;
@@ -1096,6 +1144,19 @@ impl Linter {
                 psym.used = true;
             }
             self.scopes[fscope].symbols.insert(p.clone(), psym);
+        }
+        // Método sem `esse` explícito: o runtime injeta `esse` via bind,
+        // então ele está declarado implicitamente (sem NEB101 falso).
+        if is_method && params.first().map(|p| p.as_str()) != Some("esse") {
+            let psym = Sym {
+                name: "esse".to_string(), kind: SymKind::Parameter, ty: None,
+                inferred: sym.class_name.clone(),
+                line: pos.line, col: pos.col, constant: false,
+                params: Vec::new(), return_type: None, is_method: false,
+                class_name: None, used: true, imported: false,
+                import_line: None, module: None, hoisted: false,
+            };
+            self.scopes[fscope].symbols.insert("esse".to_string(), psym);
         }
         if let Some(rt) = return_type { self.check_type_name(rt, pos, defining_scope); }
         self.visit_list(body, fscope);

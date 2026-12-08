@@ -98,6 +98,55 @@ impl Builder {
         self.references.entry(name.to_string()).or_default().push(RefSite { line: pos.line, col: pos.col, name: name.to_string() });
     }
 
+    /// Procura um símbolo na cadeia de escopos (interno → módulo).
+    fn lookup_chain(&self, name: &str, scope_id: usize) -> Option<Symbol> {
+        let mut cur = Some(scope_id);
+        while let Some(id) = cur {
+            let sc = self.scopes.get(id)?;
+            if let Some(s) = sc.symbols.iter().find(|s| s.name == name) {
+                return Some(s.clone());
+            }
+            cur = sc.parent;
+        }
+        None
+    }
+
+    /// Tipo inferido de uma inicialização: literal, chamada de classe
+    /// (local ou importada — `x = Pessoa(...)` / `x = banco.Pessoa(...)`)
+    /// ou retorno anotado de função conhecida.
+    fn infer_value_type(&self, value: &Expr, scope_id: usize) -> Option<String> {
+        if let Some(t) = crate::types::type_name_of_literal(value) {
+            return Some(t);
+        }
+        if let Expr::Call { callee, .. } = value {
+            match &**callee {
+                Expr::Var(cname, _) => {
+                    if self.classes.contains_key(cname) {
+                        return Some(cname.clone());
+                    }
+                    if let Some(s) = self.lookup_chain(cname, scope_id) {
+                        match s.kind {
+                            SymbolKind::Import | SymbolKind::Class => return Some(cname.clone()),
+                            SymbolKind::Function | SymbolKind::Method => return s.return_type.clone(),
+                            _ => {}
+                        }
+                    }
+                }
+                Expr::Member { target, name, .. } => {
+                    if let Expr::Var(mname, _) = &**target {
+                        if let Some(s) = self.lookup_chain(mname, scope_id) {
+                            if s.ty.as_deref().map(|t| t.starts_with("modulo ")).unwrap_or(false) {
+                                return Some(name.clone());
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn outline(&mut self, name: &str, kind: SymbolKind, pos: Pos, depth: usize) {
         self.outline.push(OutlineEntry { name: name.to_string(), kind, line: pos.line, col: pos.col, depth });
     }
@@ -111,17 +160,7 @@ impl Builder {
             Stmt::Decl { name, ty, value, pos, constant } => {
                 self.expr(value, scope_id);
                 let kind = if *constant { SymbolKind::Constant } else { SymbolKind::Variable };
-                let inferred = crate::types::type_name_of_literal(value).or_else(|| {
-                    // `declarar p = Classe(...)` infere a classe (p/ completar membros).
-                    if let Expr::Call { callee, .. } = value {
-                        if let Expr::Var(cname, _) = &**callee {
-                            if self.classes.contains_key(cname) {
-                                return Some(cname.clone());
-                            }
-                        }
-                    }
-                    None
-                });
+                let inferred = self.infer_value_type(value, scope_id);
                 let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: kind.clone(),
@@ -170,6 +209,18 @@ impl Builder {
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: param_cols[i], scope_id: fscope,
                     });
+                }
+                // `esse` implícito: método sem o parâmetro explícito ainda
+                // assim o tem no runtime (bind injeta `esse`).
+                if is_method && params.first().map(|s| s.as_str()) != Some("esse") {
+                    if let Some(cn) = self.cur_class.clone() {
+                        self.scopes[fscope].symbols.push(Symbol {
+                            name: "esse".to_string(), kind: SymbolKind::Parameter, ty: Some(cn), annotation: None,
+                            params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                            return_type: None, owner_class: None, class_info: None,
+                            line: pos.line, col: pos.col, scope_id: fscope,
+                        });
+                    }
                 }
                 self.stmts(body, fscope, depth + 1);
                 let end_line = body.last().map(|s| stmt_end_line(s)).unwrap_or(pos.line);
@@ -223,7 +274,24 @@ impl Builder {
                 }
             }
             Stmt::Expr(e) => self.expr(e, scope_id),
-            Stmt::Assign { name, value, pos } => { self.expr(value, scope_id); self.add_ref(name, *pos); }
+            Stmt::Assign { name, value, pos } => {
+                self.expr(value, scope_id);
+                self.add_ref(name, *pos);
+                // Atribuição sem `declarar` também cria a variável no escopo
+                // atual (mesma regra do runtime); sem símbolo, hover e
+                // completion não enxergam `ana = Pessoa(...)`.
+                if self.lookup_chain(name, scope_id).is_none() {
+                    let ty = self.infer_value_type(value, scope_id);
+                    let npos = self.name_pos_of(*pos, name);
+                    self.add_symbol(scope_id, Symbol {
+                        name: name.clone(), kind: SymbolKind::Variable,
+                        ty, annotation: None,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        return_type: None, owner_class: self.cur_class.clone(), class_info: None,
+                        line: npos.line, col: npos.col, scope_id,
+                    });
+                }
+            }
             Stmt::MemberAssign { target, name, value, .. } => {
                 self.expr(target, scope_id);
                 self.expr(value, scope_id);
@@ -247,14 +315,31 @@ impl Builder {
             Stmt::Return(Some(e), _) => self.expr(e, scope_id),
             Stmt::Return(None, _) => {}
             Stmt::Block(stmts) => self.stmts(stmts, scope_id, depth),
-            Stmt::ForEach { iter, body, pos, .. } => {
+            Stmt::ForEach { var, iter, body, pos, .. } => {
                 self.expr(iter, scope_id);
+                // Variável do laço é declarada implicitamente: símbolo para
+                // hover/completion dentro do corpo.
+                let npos = self.name_pos_of(*pos, var);
+                self.add_symbol(scope_id, Symbol {
+                    name: var.clone(), kind: SymbolKind::Variable,
+                    ty: None, annotation: None,
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    return_type: None, owner_class: self.cur_class.clone(), class_info: None,
+                    line: npos.line, col: npos.col, scope_id,
+                });
                 self.stmts(body, scope_id, depth);
-                let _ = pos;
             }
-            Stmt::ForRange { start, end, step, body, .. } => {
+            Stmt::ForRange { var, start, end, step, body, pos, .. } => {
                 self.expr(start, scope_id); self.expr(end, scope_id);
                 if let Some(s) = step { self.expr(s, scope_id); }
+                let npos = self.name_pos_of(*pos, var);
+                self.add_symbol(scope_id, Symbol {
+                    name: var.clone(), kind: SymbolKind::Variable,
+                    ty: Some("inteiro".to_string()), annotation: None,
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    return_type: None, owner_class: self.cur_class.clone(), class_info: None,
+                    line: npos.line, col: npos.col, scope_id,
+                });
                 self.stmts(body, scope_id, depth);
             }
             Stmt::Conferir { cond, msg, name, .. } => {

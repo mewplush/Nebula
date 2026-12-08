@@ -508,12 +508,37 @@ impl Server {
         let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
         let (line0, col_cp, lines) = self.position_in(&uri, params);
         let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
-        let word = {
+        let (word, wstart) = {
             let line_text = lines.get(line0).cloned().unwrap_or_default();
-            word_before(&line_text, col_cp).0
+            word_before(&line_text, col_cp)
         };
         if word.is_empty() { return Value::Null; }
         let raw_lines: Vec<&str> = text.split('\n').collect();
+        // Membro de instância (`ana.depositar`, `ana.saldo`): resolve pela
+        // cadeia antes do ponto, seguindo o tipo da variável — inclusive
+        // classes importadas, que não estão em `definitions` locais.
+        {
+            let line_text = lines.get(line0).cloned().unwrap_or_default();
+            let chars: Vec<char> = line_text.chars().collect();
+            let mut p = wstart.min(chars.len());
+            while p > 0 && chars[p - 1] == ' ' { p -= 1; }
+            if p > 0 && chars[p - 1] == '.' {
+                let mut s = p - 1;
+                while s > 0 && (is_ident(chars[s - 1]) || chars[s - 1] == '.') { s -= 1; }
+                let chain: String = chars[s..p - 1].iter().collect();
+                let base = chain.split('.').find(|x| !x.is_empty()).unwrap_or("");
+                if !base.is_empty() {
+                    if let Some(md) = member_markdown(&analysis, line0, col_cp, base, &word) {
+                        let start = lsp_pos(&raw_lines, line0 + 1, wstart + 1);
+                        let end = (start.0, start.1 + len_utf16_of(&word));
+                        return json!({
+                            "contents": {"kind": "markdown", "value": md},
+                            "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+                        });
+                    }
+                }
+            }
+        }
         // símbolo definido local ou em módulo
         let mut found: Option<(crate::model::Symbol, Option<String>)> = None;
         for sym in &analysis.definitions {
@@ -525,6 +550,20 @@ impl Server {
                     let _ = modname;
                     found = Some((sym.clone(), Some(idx.path.clone())));
                     break;
+                }
+            }
+        }
+        // `importar Pessoa de bank`: hover sobre o nome deve mostrar a
+        // classe do módulo, não o símbolo seco do import.
+        if let Some((sym, _)) = &found {
+            if sym.kind == crate::model::SymbolKind::Import {
+                for idx in analysis.modules.values() {
+                    if let Some(ms) = idx.symbols.get(&word) {
+                        if matches!(ms.kind, crate::model::SymbolKind::Class | crate::model::SymbolKind::Enum | crate::model::SymbolKind::Function | crate::model::SymbolKind::Method) {
+                            found = Some((ms.clone(), Some(idx.path.clone())));
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -1061,8 +1100,8 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
                 return Vec::new();
             }
             let ty = sym.ty.clone().or_else(|| sym.annotation.clone());
-            match ty.as_deref() {
-                Some("lista") | Some("lista[inteiro]") => builtin_member_items(Some("list")),
+            match ty.as_deref().map(type_class_candidate) {
+                Some("lista") => builtin_member_items(Some("list")),
                 Some("texto") | Some("string") => builtin_member_items(Some("string")),
                 Some("dicionário") => builtin_member_items(Some("dict")),
                 Some(t) => {
@@ -1407,6 +1446,51 @@ impl Server {
 
 }
 
+/// Primeiro ramo de um tipo (união/opcional) sem parâmetros: candidata a classe.
+fn type_class_candidate(t: &str) -> &str {
+    let first = t.split(" ou ").next().unwrap_or(t).trim();
+    let first = first.strip_suffix('?').unwrap_or(first).trim();
+    first.split('[').next().unwrap_or(first).trim()
+}
+
+fn find_class_symbol(analysis: &crate::Analysis, name: &str) -> Option<crate::model::Symbol> {
+    if let Some(s) = analysis.definitions.iter().find(|s| s.name == name && s.kind == crate::model::SymbolKind::Class) {
+        return Some(s.clone());
+    }
+    for idx in analysis.modules.values() {
+        if let Some(s) = idx.symbols.get(name) {
+            if s.kind == crate::model::SymbolKind::Class { return Some(s.clone()); }
+        }
+    }
+    None
+}
+
+/// Markdown do hover de `base.membro` (método ou atributo da classe da
+/// variável, seguindo herança; classes locais ou importadas).
+fn member_markdown(analysis: &crate::Analysis, line0: usize, col_cp: usize, base: &str, member: &str) -> Option<String> {
+    let scope = analysis.scope_at(line0 + 1, col_cp + 1);
+    let class_name: String = if base == "esse" {
+        method_class_of(analysis, scope?)?
+    } else {
+        let sym = lookup_in_scope(analysis, scope, base)?;
+        let ty = sym.ty.clone().or_else(|| sym.annotation.clone())?;
+        type_class_candidate(&ty).to_string()
+    };
+    let mut cur = find_class_symbol(analysis, &class_name)?;
+    for _ in 0..64 {
+        let ci = cur.class_info.clone()?;
+        if let Some(m) = ci.methods.get(member) {
+            return Some(describe_symbol(m));
+        }
+        if ci.attributes.iter().any(|a| a == member) {
+            return Some(format!("```nebula\natributo {} de {}\n```", member, cur.name));
+        }
+        let parent = ci.parent.clone()?;
+        cur = find_class_symbol(analysis, &parent)?;
+    }
+    None
+}
+
 fn method_class_of(analysis: &crate::Analysis, scope: &crate::model::Scope) -> Option<String> {
     // o escopo de função de método guarda owner nos símbolos? walk.rs
     // registra class_name só no escopo da classe; o método tem owner_class.
@@ -1685,6 +1769,83 @@ mod tests {
         server.handle(&json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file:///C:/t.nex.neb", "text": "falar(x)\n"}}}), &mut |m| out2.push(m));
         assert!(out2.iter().any(|m| m.contains("publishDiagnostics")), "{:?}", out2);
         assert!(out2.iter().any(|m| m.contains("NEB101")), "{:?}", out2);
+    }
+
+    #[test]
+    fn imported_class_instance_hover_e_completion() {
+        // Regressão: instâncias de classe importada criadas por atribuição
+        // simples (`ana = Pessoa(...)`) não tinham símbolo (hover/completion
+        // vazios) e `declarar x = Pessoa(...)` não inferia o tipo.
+        let dir = std::env::temp_dir().join(format!("neb_lsp_imp_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bank = "classe Pessoa\n  declarar nome = \"\"\n  declarar saldo = 0\n  funcao criarConta usando (esse)\n    retornar verdadeiro\n  fim\n  funcao depositar usando (esse, v)\n    esse.saldo = esse.saldo + v\n  fim\nfim\n";
+        let main = "importar Pessoa de bank\nfuncao principal usando ()\n  ana = Pessoa(\"Ana\", 19)\n  ana.depositar(1000)\n  declarar balanco = ana.saldo\n  retornar 0\nfim\n";
+        std::fs::write(dir.join("bank.neb"), bank).unwrap();
+        std::fs::write(dir.join("main.neb"), main).unwrap();
+        let uri_of = |f: &std::path::Path| format!("file:///{}", f.display().to_string().replace('\\', "/"));
+        let bank_uri = uri_of(&dir.join("bank.neb"));
+        let main_uri = uri_of(&dir.join("main.neb"));
+        let pos_of = |text: &str, needle: &str, off: usize| -> (usize, usize) {
+            let idx = text.find(needle).expect("needle");
+            let upto: String = text[..idx].chars().collect();
+            let line = upto.matches('\n').count();
+            let last_nl = upto.rfind('\n').map(|i| i + 1).unwrap_or(0);
+            let col = upto[last_nl..].chars().count() + off;
+            (line, col)
+        };
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| {
+            server.handle(v, &mut |m| out.push(m));
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":bank_uri,"languageId":"nebula","version":1,"text":bank}}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":main_uri,"languageId":"nebula","version":1,"text":main}}}), &mut out);
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} não encontrada em {:?}", id, out);
+        };
+        let hover_on = |server: &mut Server, out: &mut Vec<String>, id: u64, text: &str, needle: &str, off: usize| -> String {
+            let (line, ch) = pos_of(text, needle, off);
+            handle(server, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":main_uri},"position":{"line":line,"character":ch}}}), out);
+            let r = find_resp(out, id);
+            r["result"]["contents"]["value"].as_str().unwrap_or("").to_string()
+        };
+        // variável criada por atribuição: hover mostra o tipo importado
+        let h = hover_on(&mut server, &mut out, 2, main, "ana = Pessoa", 1);
+        assert!(h.contains("Pessoa"), "hover ana: {}", h);
+        // membro (método) de instância importada
+        let h = hover_on(&mut server, &mut out, 3, main, "ana.depositar", 6);
+        assert!(h.contains("depositar"), "hover depositar: {}", h);
+        // membro (atributo) de instância importada
+        let h = hover_on(&mut server, &mut out, 4, main, "ana.saldo", 6);
+        assert!(h.contains("saldo"), "hover saldo: {}", h);
+        // nome importado: hover mostra a classe, não o símbolo de import
+        let h = hover_on(&mut server, &mut out, 5, main, "importar Pessoa", 11);
+        assert!(h.contains("classe Pessoa"), "hover Pessoa: {}", h);
+
+        // completion: locais incluem `ana`; `ana.` lista métodos da classe importada
+        let (ll, lc) = pos_of(main, "retornar", 2);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":6,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":ll,"character":lc}}}), &mut out);
+        let r = find_resp(&out, 6);
+        let labels: Vec<&str> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+        assert!(labels.contains(&"ana"), "completion locais sem ana: {:?}", labels);
+
+        let main2 = main.replace("  retornar 0\n", "  ana.\n  retornar 0\n");
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":2},"contentChanges":[{"text":main2}]}}), &mut out);
+        let (dl, dc) = pos_of(&main2, "ana.\n", 4);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":7,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":dl,"character":dc}}}), &mut out);
+        let r = find_resp(&out, 7);
+        let labels: Vec<&str> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap()).collect();
+        assert!(labels.contains(&"depositar") && labels.contains(&"criarConta"), "completion ana. sem métodos: {:?}", labels);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

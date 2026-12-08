@@ -63,7 +63,7 @@ Auditoria em 2026-12-08. Fonte: `pyneb/src/nebula/lsp.py` (450 linhas),
 | NEB305 retorno incompatível | erro | parcial (literais, via resolver) | médio | idem NEB302 |
 | NEB306 retorno pode não retornar | aviso | ausente | baixo | fluxo simples |
 | NEB401 uso inválido de super | erro | parcial (runtime) | baixo | contexto de método/herança |
-| NEB402 método sem `esse` 1º param | erro | ausente | baixo | pyneb exige; rustneb não — decidir |
+| NEB402 método sem `esse` 1º param | erro | aposentado (2026-12-08) | — | runtime injeta `esse` via bind; exigir declaração era erro falso |
 | NEB403 superclasse inválida | erro | parcial (runtime) | baixo | nome existe? é classe? |
 | NEB404 atributo/método inexistente | aviso | ausente | médio | classes conhecidas |
 | NEB501 retornar fora de função | erro | ausente | baixo | contexto |
@@ -72,10 +72,11 @@ Auditoria em 2026-12-08. Fonte: `pyneb/src/nebula/lsp.py` (450 linhas),
 Observações:
 - NEB103 e NEB208 **não existem** no pyneb (números pulados).
 - Tipos do pyneb incluem `tupla`, `mesa` (set) e uniões `ou` — o
-  rustneb **não** tem tuplas/sets nem uniões na gramática de tipos
-  (`inteiro`, `real`, `texto`, `booleano`, `nulo`, `lista[...]`,
-  `dicionário[...]` + nomes de classes). NEB301–306 serão adaptados;
-  diferenças em `LSP_DIFFERENCES.md`.
+  rustneb **não** tem tuplas/sets; uniões `ou` e o açúcar `tipo?`
+  (= `tipo ou nulo`) foram adicionados em 2026-12-08 à gramática de
+  tipos (`inteiro`, `real`, `texto`, `booleano`, `nulo`, `lista[...]`,
+  `dicionário[...]` + nomes de classes). Diferenças em
+  `LSP_DIFFERENCES.md`.
 - O resolver do rustneb já cobre NEB201/202 (+ sugestões estilo
   NEB101) — reaproveitar.
 

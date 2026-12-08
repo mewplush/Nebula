@@ -157,9 +157,10 @@ pub fn analyze_text(file: &str, source: &str, overlay: &Overlay) -> Analysis {
     }
 
     let mut builder = walk::Builder::new(file, source);
-    let scopes = builder.build(&stmts);
+    let mut scopes = builder.build(&stmts);
     let outline = builder.outline.clone();
-    let definitions = builder.definitions.clone();
+    let mut definitions = builder.definitions.clone();
+    fix_imported_call_types(&mut definitions, &mut scopes, &modules);
     let references = builder.references.clone();
 
     let mut a = Analysis {
@@ -175,6 +176,47 @@ pub fn analyze_text(file: &str, source: &str, overlay: &Overlay) -> Analysis {
     };
     a.apply_config();
     a
+}
+
+/// A inferência de `x = Nome(...)` no walk não sabe se `Nome` importado é
+/// classe ou função (o Builder não enxerga os módulos). Com os índices em
+/// mãos: se for função/método de módulo, o "tipo" vira o retorno anotado
+/// dela (ou nenhum); se for classe, fica como está.
+fn fix_imported_call_types(
+    definitions: &mut [Symbol],
+    scopes: &mut [Scope],
+    modules: &HashMap<String, ModuleIndex>,
+) {
+    use std::collections::HashMap as StdHashMap;
+    let mut corrections: StdHashMap<(String, usize, usize), Option<String>> = StdHashMap::new();
+    for sym in definitions.iter() {
+        if sym.annotation.is_some() { continue; }
+        if !matches!(sym.kind, SymbolKind::Variable | SymbolKind::Constant) { continue; }
+        let Some(t) = &sym.ty else { continue };
+        let mut found: Option<&Symbol> = None;
+        for idx in modules.values() {
+            if let Some(ms) = idx.symbols.get(t) { found = Some(ms); break; }
+        }
+        if let Some(ms) = found {
+            match ms.kind {
+                SymbolKind::Class | SymbolKind::Enum => {}
+                SymbolKind::Function | SymbolKind::Method => {
+                    corrections.insert((sym.name.clone(), sym.line, sym.col), ms.return_type.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    if corrections.is_empty() { return; }
+    let apply = |sym: &mut Symbol| {
+        if let Some(new_ty) = corrections.get(&(sym.name.clone(), sym.line, sym.col)) {
+            sym.ty = new_ty.clone();
+        }
+    };
+    for sym in definitions.iter_mut() { apply(sym); }
+    for sc in scopes.iter_mut() {
+        for sym in sc.symbols.iter_mut() { apply(sym); }
+    }
 }
 
 fn collect_module_indexes(
@@ -312,12 +354,21 @@ pub mod types {
     }
 
     pub fn is_compatible(ann: &str, lit: &str) -> bool {
-        let base_raw = ann.split('[').next().unwrap_or(ann).trim();
-        let base = if base_raw == "string" { "texto" } else { base_raw };
-        if base == "qualquer" { return true; }
-        if base == lit { return true; }
-        if base == "numero" && (lit == "inteiro" || lit == "real") { return true; }
-        if base == "real" && lit == "inteiro" { return true; }
+        // União (`a ou b`) e opcional (`a?` = `a ou nulo`): aceita se algum ramo aceitar.
+        for part in ann.split(" ou ") {
+            let p = part.trim();
+            let (base_raw, optional) = match p.strip_suffix('?') {
+                Some(b) => (b.trim(), true),
+                None => (p, false),
+            };
+            let base0 = base_raw.split('[').next().unwrap_or(base_raw).trim();
+            let base = if base0 == "string" { "texto" } else { base0 };
+            if base == "qualquer" { return true; }
+            if base == lit { return true; }
+            if base == "numero" && (lit == "inteiro" || lit == "real") { return true; }
+            if base == "real" && lit == "inteiro" { return true; }
+            if optional && lit == "nulo" { return true; }
+        }
         false
     }
 }
@@ -448,5 +499,52 @@ mod tests {
     #[test]
     fn word_at() {
         assert_eq!(word_at_pos("falar(ola_mundo)\n", 1, 9), "ola_mundo");
+    }
+
+    #[test]
+    fn esse_implicit_in_method() {
+        // `funcao principal()` sem `esse` explícito roda no runtime (bind
+        // injeta `esse`): lint não pode acusar NEB101/NEB402.
+        let a = analyze("classe a\n  funcao principal()\n    esse.x = 0\n  fim\nfim\n");
+        let bad: Vec<&str> = a.diagnostics.iter().map(|d| d.code.as_str())
+            .filter(|c| *c == "NEB101" || *c == "NEB402").collect();
+        assert!(bad.is_empty(), "diagnósticos indevidos: {:?}", bad);
+    }
+
+    #[test]
+    fn union_and_optional_types() {
+        // `número ou nulo` e o açúcar `número?` são anotações válidas (sem
+        // NEB301); literal incompatível com todos os ramos continua NEB302.
+        let ok = analyze("declarar __val: número ou nulo = nulo\ndeclarar y: número? = 5\n");
+        let bad: Vec<&str> = ok.diagnostics.iter().map(|d| d.code.as_str())
+            .filter(|c| *c == "NEB301" || *c == "NEB302").collect();
+        assert!(bad.is_empty(), "anotação válida acusada: {:?}", bad);
+        let bad2 = analyze("declarar __val: número ou nulo = \"texto\"\n");
+        assert!(bad2.diagnostics.iter().any(|d| d.code == "NEB302"), "esperava NEB302: {:?}", bad2.diagnostics);
+    }
+
+    #[test]
+    fn esse_member_assign_declares_attr() {
+        // `esse.x = 0` declara o atributo x (runtime cria o campo): sem NEB404.
+        let a = analyze("classe a\n  funcao principal()\n    esse.x = 0\n  fim\n  funcao ler usando (esse)\n    retornar esse.x\n  fim\nfim\n");
+        let bad: Vec<&str> = a.diagnostics.iter().map(|d| d.code.as_str())
+            .filter(|c| *c == "NEB404" || *c == "NEB101").collect();
+        assert!(bad.is_empty(), "diagnósticos indevidos: {:?}", bad);
+    }
+
+    #[test]
+    fn loop_vars_declared_implicitly() {
+        // `caminhando i até 10` e `para cada item em lista` declaram a
+        // variável do laço: nada de NEB101 falso, e há símbolo p/ hover.
+        let src = "funcao principal usando ()\n  caminhando i de 0 ate 10 faca\n    falar(i)\n  fim\n  para cada item em [1, 2] faca\n    falar(item)\n  fim\nfim\n";
+        let a = analyze(src);
+        let neb101: Vec<String> = a.diagnostics.iter()
+            .filter(|d| d.code == "NEB101")
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(neb101.is_empty(), "falso positivo de laço: {:?}", neb101);
+        let i = a.definitions.iter().find(|s| s.name == "i").expect("símbolo i");
+        assert_eq!(i.ty.as_deref(), Some("inteiro"));
+        assert!(a.definitions.iter().any(|s| s.name == "item"), "símbolo item");
     }
 }

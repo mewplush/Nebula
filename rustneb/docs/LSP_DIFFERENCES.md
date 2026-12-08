@@ -12,7 +12,8 @@ rustneb e o do pyneb, com o motivo. Referência: `docs/LSP_PARITY.md`.
   Consequência: `declarar x: inteiro = "texto"` é NEB302 no rustneb
   e NEB301 no pyneb; idem NEB304/NEB305 com `inteiro`.
 - **Tuplas/mesas/uniões:** o pyneb tem `tupla`, `mesa` (set) e uniões
-  `tipo ou tipo`; o rustneb não. NEB301 para esses nomes no rustneb.
+  `tipo ou tipo`; o rustneb não tem tupla/mesa (NEB301), mas uniões e o
+  açúcar `tipo?` (= `tipo ou nulo`) foram adicionados em 2026-12-08.
 - **NEB306:** o pyneb rejeita com NEB001 a forma
   `função f() -> inteiro` seguida de corpo em bloco na linha seguinte
   em um dos casos testados (parser do pyneb); o rustneb aceita e
