@@ -1,0 +1,98 @@
+importar Janela de janela
+importar LacoDeJogo de jogo
+
+# Pong — demo do Stage 11.3 (jogo + janela).
+# Controles: W/S (jogador esquerdo) e setas cima/baixo (direito). ESC sai.
+
+declarar LARGURA = 800
+declarar ALTURA = 600
+declarar janela = Janela(LARGURA, ALTURA, "Pong Nebula")
+declarar bola_x = 400.0
+declarar bola_y = 300.0
+declarar bola_r = 10.0
+declarar vel_x = 6.0
+declarar vel_y = 4.0
+declarar pad_e_y = 250.0
+declarar pad_d_y = 250.0
+declarar placar_e = 0
+declarar placar_d = 0
+
+funcao reiniciar_bola()
+  bola_x = 400.0
+  bola_y = 300.0
+  vel_x = -vel_x
+fim
+
+funcao atualizar(dt)
+  declarar fator = dt / 16.0
+  se janela.tecla_pressionada("escape") então
+    janela.fechar()
+  fim
+  se janela.tecla_pressionada("w") então
+    pad_e_y = pad_e_y - 6.0 * fator
+  fim
+  se janela.tecla_pressionada("s") então
+    pad_e_y = pad_e_y + 6.0 * fator
+  fim
+  se janela.tecla_pressionada("cima") então
+    pad_d_y = pad_d_y - 6.0 * fator
+  fim
+  se janela.tecla_pressionada("baixo") então
+    pad_d_y = pad_d_y + 6.0 * fator
+  fim
+  se pad_e_y < 0.0 então
+    pad_e_y = 0.0
+  fim
+  se pad_e_y > 500.0 então
+    pad_e_y = 500.0
+  fim
+  se pad_d_y < 0.0 então
+    pad_d_y = 0.0
+  fim
+  se pad_d_y > 500.0 então
+    pad_d_y = 500.0
+  fim
+  bola_x = bola_x + vel_x * fator
+  bola_y = bola_y + vel_y * fator
+  se bola_y - bola_r < 0.0 então
+    bola_y = bola_r
+    vel_y = -vel_y
+  fim
+  se bola_y + bola_r > 600.0 então
+    bola_y = 600.0 - bola_r
+    vel_y = -vel_y
+  fim
+  se bola_x - bola_r < 26.0 e bola_x > 10.0 e bola_y >= pad_e_y e bola_y <= pad_e_y + 100.0 então
+    bola_x = 26.0 + bola_r
+    vel_x = -vel_x
+  fim
+  se bola_x + bola_r > 774.0 e bola_x < 790.0 e bola_y >= pad_d_y e bola_y <= pad_d_y + 100.0 então
+    bola_x = 774.0 - bola_r
+    vel_x = -vel_x
+  fim
+  se bola_x < 0.0 então
+    placar_d = placar_d + 1
+    reiniciar_bola()
+  fim
+  se bola_x > 800.0 então
+    placar_e = placar_e + 1
+    reiniciar_bola()
+  fim
+fim
+
+funcao desenhar(sup)
+  sup.janela().limpar(0)
+  declarar i = 0
+  enquanto i < ALTURA faca
+    se i % 20 < 10 então
+      sup.desenhar_retangulo(398, i, 4, 10, 8421504)
+    fim
+    i = i + 1
+  fim
+  sup.desenhar_retangulo(10, inteiro(pad_e_y), 16, 100, 16777215)
+  sup.desenhar_retangulo(774, inteiro(pad_d_y), 16, 100, 16777215)
+  sup.desenhar_circulo(inteiro(bola_x), inteiro(bola_y), inteiro(bola_r), 16711680)
+  sup.desenhar_texto(320, 20, texto(placar_e) + "  x  " + texto(placar_d), 16777215)
+fim
+
+LacoDeJogo.executar(janela, atualizar, desenhar, 60)

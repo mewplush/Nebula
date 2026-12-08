@@ -1,0 +1,255 @@
+importar Janela de janela
+
+# neblib 0.1.0 — jogo: camada de jogo sobre janela (Stage 11.3, desde 0.1.0)
+# Loop de passo fixo, superficies, sprites/grupos e colisoes por retangulo.
+# Som fica para uma feature opcional futura (fora desta versao).
+
+classe Relogio
+  construtor(esse, fps = 60)
+    conferir fps > 0 usando "Erro de Valor" detalhes "Relogio: fps precisa ser positivo"
+    esse.__fps = fps
+    esse.__inicio = monotonico_millis()
+    esse.__ultimo = esse.__inicio
+  fim
+
+  funcao tick usando (esse)
+    declarar agora = monotonico_millis()
+    declarar delta = agora - esse.__ultimo
+    esse.__ultimo = agora
+    declarar espera = inteiro(1000 / esse.__fps) - delta
+    se espera > 0 então
+      esperar_millis(espera)
+      esse.__ultimo = monotonico_millis()
+    fim
+    retornar delta
+  fim
+
+  funcao tempo usando (esse) => monotonico_millis() - esse.__inicio
+fim
+
+classe Retangulo
+  construtor(esse, x, y, largura, altura)
+    esse.x = x
+    esse.y = y
+    esse.largura = largura
+    esse.altura = altura
+  fim
+
+  funcao mover usando (esse, dx, dy)
+    esse.x = esse.x + dx
+    esse.y = esse.y + dy
+    retornar esse
+  fim
+
+  funcao direita usando (esse) => esse.x + esse.largura
+  funcao baixo usando (esse) => esse.y + esse.altura
+
+  funcao centro usando (esse) => [esse.x + inteiro(esse.largura / 2), esse.y + inteiro(esse.altura / 2)]
+
+  funcao contem_ponto usando (esse, px, py)
+    retornar px >= esse.x e px < esse.direita() e py >= esse.y e py < esse.baixo()
+  fim
+
+  funcao intersecta usando (esse, alvo)
+    retornar esse.x < alvo.direita() e esse.direita() > alvo.x e esse.y < alvo.baixo() e esse.baixo() > alvo.y
+  fim
+
+  funcao texto usando (esse)
+    retornar "Retangulo(" + texto(esse.x) + ", " + texto(esse.y) + ", " + texto(esse.largura) + ", " + texto(esse.altura) + ")"
+  fim
+fim
+
+classe Superficie
+  construtor(esse, janela)
+    esse.__janela = janela
+  fim
+
+  funcao janela usando (esse) => esse.__janela
+
+  funcao desenhar_pixel usando (esse, x, y, cor)
+    esse.__janela.definir_pixel(x, y, cor)
+    retornar esse
+  fim
+
+  funcao desenhar_retangulo usando (esse, x, y, larg, alt, cor)
+    esse.__janela.retangulo_preenchido(x, y, larg, alt, cor)
+    retornar esse
+  fim
+
+  funcao desenhar_circulo usando (esse, cx, cy, raio, cor)
+    declarar yy = cy - raio
+    enquanto yy <= cy + raio faca
+      declarar xx = cx - raio
+      enquanto xx <= cx + raio faca
+        declarar dx = xx - cx
+        declarar dy = yy - cy
+        se dx * dx + dy * dy <= raio * raio então
+          se xx >= 0 e yy >= 0 e xx < esse.__janela.largura() e yy < esse.__janela.altura() então
+            esse.__janela.definir_pixel(xx, yy, cor)
+          fim
+        fim
+        xx = xx + 1
+      fim
+      yy = yy + 1
+    fim
+    retornar esse
+  fim
+
+  funcao desenhar_linha usando (esse, x0, y0, x1, y1, cor)
+    declarar dx = absoluto(x1 - x0)
+    declarar sx = 1
+    se x0 > x1 então
+      sx = -1
+    fim
+    declarar dy = -absoluto(y1 - y0)
+    declarar sy = 1
+    se y0 > y1 então
+      sy = -1
+    fim
+    declarar erro = dx + dy
+    declarar x = x0
+    declarar y = y0
+    enquanto verdadeiro faca
+      se x >= 0 e y >= 0 e x < esse.__janela.largura() e y < esse.__janela.altura() então
+        esse.__janela.definir_pixel(x, y, cor)
+      fim
+      se x == x1 e y == y1 então
+        quebrar
+      fim
+      declarar e2 = 2 * erro
+      se e2 >= dy então
+        erro = erro + dy
+        x = x + sx
+      fim
+      se e2 <= dx então
+        erro = erro + dx
+        y = y + sy
+      fim
+    fim
+    retornar esse
+  fim
+
+  funcao desenhar_poligono usando (esse, pontos, cor)
+    declarar n = tamanho(pontos)
+    declarar i = 0
+    enquanto i < n faca
+      declarar a = pontos[i]
+      declarar b = pontos[(i + 1) % n]
+      esse.desenhar_linha(a[0], a[1], b[0], b[1], cor)
+      i = i + 1
+    fim
+    retornar esse
+  fim
+
+  funcao desenhar_texto usando (esse, x, y, texto, cor)
+    esse.__janela.desenhar_texto(x, y, texto, cor)
+    retornar esse
+  fim
+
+  funcao desenhar_imagem usando (esse, caminho, x, y)
+    esse.__janela.desenhar_imagem(caminho, x, y)
+    retornar esse
+  fim
+
+  # Copia os pixels de `origem` (outra Superficie) para ca, deslocados.
+  funcao blit usando (esse, origem, x, y)
+    declarar oj = origem.janela()
+    declarar i = 0
+    enquanto i < oj.altura() faca
+      declarar j = 0
+      enquanto j < oj.largura() faca
+        declarar dx = x + j
+        declarar dy = y + i
+        se dx >= 0 e dy >= 0 e dx < esse.__janela.largura() e dy < esse.__janela.altura() então
+          esse.__janela.definir_pixel(dx, dy, oj.obter_pixel(j, i))
+        fim
+        j = j + 1
+      fim
+      i = i + 1
+    fim
+    retornar esse
+  fim
+fim
+
+classe Sprite
+  construtor(esse, retangulo)
+    esse.__ret = retangulo
+  fim
+
+  funcao retangulo usando (esse) => esse.__ret
+  funcao atualizar usando (esse, dt)
+    retornar esse
+  fim
+  funcao desenhar usando (esse, superficie)
+    retornar esse
+  fim
+fim
+
+classe Grupo
+  construtor(esse)
+    esse.__itens = []
+  fim
+
+  funcao adicionar usando (esse, sprite)
+    esse.__itens.colocar(sprite)
+    retornar esse
+  fim
+
+  funcao remover usando (esse, sprite)
+    retornar remover(esse.__itens, sprite)
+  fim
+
+  funcao tamanho usando (esse) => tamanho(esse.__itens)
+  funcao sprites usando (esse) => fatiar(esse.__itens, 0)
+
+  funcao atualizar usando (esse, dt)
+    para cada s em esse.__itens faca
+      s.atualizar(dt)
+    fim
+    retornar esse
+  fim
+
+  funcao desenhar usando (esse, superficie)
+    para cada s em esse.__itens faca
+      s.desenhar(superficie)
+    fim
+    retornar esse
+  fim
+
+  estatico funcao colisoes usando (grupo_a, grupo_b)
+    declarar r = []
+    para cada a em grupo_a.sprites() faca
+      para cada b em grupo_b.sprites() faca
+        se a.retangulo().intersecta(b.retangulo()) então
+          r.colocar([a, b])
+        fim
+      fim
+    fim
+    retornar r
+  fim
+fim
+
+classe LacoDeJogo
+  # Loop principal: esvazia eventos (fechar encerra), chama atualizar(dt)
+  # e desenhar(superficie) a cada frame no ritmo de `fps`.
+  estatico funcao executar usando (janela, atualizar, desenhar, fps = 60)
+    declarar relogio = Relogio(fps)
+    declarar sup = Superficie(janela)
+    enquanto janela.esta_aberta() faca
+      declarar ev = janela.esperar_evento(0)
+      enquanto ev != nulo faca
+        se ev.tipo == "fechar" então
+          janela.fechar()
+        fim
+        ev = janela.esperar_evento(0)
+      fim
+      se nao janela.esta_aberta() então
+        quebrar
+      fim
+      declarar dt = relogio.tick()
+      atualizar(dt)
+      desenhar(sup)
+      janela.mostrar()
+    fim
+  fim
+fim
