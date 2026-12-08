@@ -36,8 +36,10 @@ impl Interpreter {
         i
     }
 
-    fn install_builtins(&self) {
-        let g = &self.globals;
+    fn install_builtins(&self) { install_builtins_into(&self.globals); }
+}
+
+pub(crate) fn install_builtins_into(g: &Env) {
         g.define("falar", Value::Native(Rc::new(|args| {
             let out: Vec<String> = args.iter().map(|v| format!("{}", v)).collect();
             println!("{}", out.join(" "));
@@ -47,7 +49,7 @@ impl Interpreter {
             let t = match args.get(0).unwrap_or(&Value::Null) {
                 Value::Null=>"nulo", Value::Int(_)|Value::Float(_)=>"número", Value::Bool(_)=>"booleano",
                 Value::Str(_)=>"string", Value::List(_)=>"lista", Value::Dict(_)=>"dicionário",
-                Value::Func(_)|Value::Native(_)=>"função",
+                Value::Func(_)|Value::Native(_)|Value::IRClosure(_)=>"função",
                 Value::Class(_)=>"classe", Value::SuperInst(_,_)=>"super", Value::Module(_)=>"módulo",
                 Value::Instance(inst)=>{ return Ok(Value::Str(inst.borrow().class.name.clone())); }
             };
@@ -105,11 +107,10 @@ impl Interpreter {
             else { while cur > end { v.push(Value::Int(cur)); cur+=step; } }
             Ok(Value::List(Rc::new(RefCell::new(v))))
         })));
-        self.install_stdlib();
+        install_stdlib_into(g);
     }
 
-    fn install_stdlib(&self) {
-        let g = &self.globals;
+pub(crate) fn install_stdlib_into(g: &Env) {
         let def = |name: &str, f: Rc<dyn Fn(Vec<Value>) -> Result<Value, String>>| g.define(name, Value::Native(f));
 
         // ---- arquivos ----
@@ -304,6 +305,7 @@ impl Interpreter {
         g.define("picotar", g.get("dividir").unwrap());
     }
 
+impl Interpreter {
     pub fn run(&mut self, stmts: &[Stmt]) -> IResult {
         let env = self.globals.clone();
         match self.exec_block(stmts, &env) {
@@ -445,7 +447,7 @@ impl Interpreter {
                 // Easiest: bake defaults into a Native-like init marker by storing on a thread-local? no.
                 // Pragmatic: keep defaults in a special method name "__defaults__" that returns nothing but we can't.
                 // We'll instead just register the class and also store defaults by defining a hidden function.
-                let class = Rc::new(Class { name: name.clone(), parent: parent_class, methods: m });
+                let class = Rc::new(Class { name: name.clone(), parent: parent_class, methods: m, ir_methods: HashMap::new() });
                 // stash defaults on globals with mangled name
                 if !defaults.is_empty() {
                     // build a synthetic Func that sets fields
@@ -456,7 +458,7 @@ impl Interpreter {
                     // store as a method by recreating class
                     let mut methods2 = class.methods.clone();
                     methods2.insert("__defaults__".to_string(), f);
-                    let class2 = Rc::new(Class { name: name.clone(), parent: class.parent.clone(), methods: methods2 });
+                    let class2 = Rc::new(Class { name: name.clone(), parent: class.parent.clone(), methods: methods2, ir_methods: HashMap::new() });
                     env.define(name, Value::Class(class2));
                 } else {
                     env.define(name, Value::Class(class));
@@ -646,9 +648,14 @@ impl Interpreter {
     }
 
     fn binop(&self, op: BinOp, l: Value, r: Value, pos: Pos) -> IResult {
+        binop_values(op, l, r, pos, &self.file)
+    }
+}
+
+pub(crate) fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IResult {
         match op {
             BinOp::Add => match (l,r) {
-                (Value::Int(a),Value::Int(b))=>a.checked_add(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", &self.file, Some(pos))),
+                (Value::Int(a),Value::Int(b))=>a.checked_add(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos))),
                 (Value::Float(a),Value::Float(b))=>Ok(Value::Float(a+b)),
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float(a as f64 + b)),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a + b as f64)),
@@ -656,50 +663,50 @@ impl Interpreter {
                 (Value::Str(a),b)=>Ok(Value::Str(format!("{}{}",a,b))),
                 (a,Value::Str(b))=>Ok(Value::Str(format!("{}{}",a,b))),
                 (Value::List(a),Value::List(b))=>{ let mut v=a.borrow().clone(); v.extend(b.borrow().clone()); Ok(Value::List(Rc::new(RefCell::new(v)))) }
-                _=>Err(NebError::runtime("Operação '+' inválida", &self.file, Some(pos)))
+                _=>Err(NebError::runtime("Operação '+' inválida", file, Some(pos)))
             },
             BinOp::Sub => match (l,r) {
-                (Value::Int(a),Value::Int(b))=>a.checked_sub(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", &self.file, Some(pos))),
-                (l,r)=>num_bin(l,r,pos,|a,b|a-b,|a,b|a-b),
+                (Value::Int(a),Value::Int(b))=>a.checked_sub(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos))),
+                (l,r)=>num_bin(l,r,pos,file,|a,b|a-b,|a,b|a-b),
             },
             BinOp::Mul => match (l,r) {
-                (Value::Int(a),Value::Int(b))=>a.checked_mul(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", &self.file, Some(pos))),
+                (Value::Int(a),Value::Int(b))=>a.checked_mul(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos))),
                 (Value::Float(a),Value::Float(b))=>Ok(Value::Float(a*b)),
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float(a as f64 * b)),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a * b as f64)),
                 (Value::Str(s),Value::Int(n))=>Ok(Value::Str(s.repeat(n.max(0) as usize))),
-                _=>Err(NebError::runtime("Operação '*' inválida", &self.file, Some(pos)))
+                _=>Err(NebError::runtime("Operação '*' inválida", file, Some(pos)))
             },
             BinOp::Div => match (l,r) {
-                (Value::Int(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", &self.file, Some(pos))) } else { Ok(Value::Float(a as f64 / b as f64)) },
-                (Value::Float(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", &self.file, Some(pos))) } else { Ok(Value::Float(a/b)) },
-                (Value::Int(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", &self.file, Some(pos))) } else { Ok(Value::Float(a as f64 / b)) },
-                (Value::Float(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", &self.file, Some(pos))) } else { Ok(Value::Float(a / b as f64)) },
-                _=>Err(NebError::runtime("Operação '/' inválida", &self.file, Some(pos)))
+                (Value::Int(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a as f64 / b as f64)) },
+                (Value::Float(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a/b)) },
+                (Value::Int(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a as f64 / b)) },
+                (Value::Float(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a / b as f64)) },
+                _=>Err(NebError::runtime("Operação '/' inválida", file, Some(pos)))
             },
-            BinOp::Mod => num_bin_int(l,r,pos,|a,b| if b==0 { None } else { Some(a.wrapping_rem(b)) }),
+            BinOp::Mod => num_bin_int(l,r,pos,file,|a,b| if b==0 { None } else { Some(a.wrapping_rem(b)) }),
             BinOp::Pow => match (l,r) {
                 (Value::Int(a),Value::Int(b))=> if b>=0 {
-                    u32::try_from(b).ok().and_then(|e| a.checked_pow(e)).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", &self.file, Some(pos)))
+                    u32::try_from(b).ok().and_then(|e| a.checked_pow(e)).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos)))
                 } else { Ok(Value::Float((a as f64).powf(b as f64))) },
                 (Value::Float(a),Value::Float(b))=>Ok(Value::Float(a.powf(b))),
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float((a as f64).powf(b))),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a.powf(b as f64))),
-                _=>Err(NebError::runtime("Operação '^' inválida", &self.file, Some(pos)))
+                _=>Err(NebError::runtime("Operação '^' inválida", file, Some(pos)))
             },
             BinOp::Eq => Ok(Value::Bool(eq_val(&l,&r))),
             BinOp::Ne => Ok(Value::Bool(!eq_val(&l,&r))),
-            BinOp::Lt => cmp_bin(l,r,pos,|a,b|a<b,|a,b|a<b),
-            BinOp::Gt => cmp_bin(l,r,pos,|a,b|a>b,|a,b|a>b),
-            BinOp::LtEq => cmp_bin(l,r,pos,|a,b|a<=b,|a,b|a<=b),
-            BinOp::GtEq => cmp_bin(l,r,pos,|a,b|a>=b,|a,b|a>=b),
+            BinOp::Lt => cmp_bin(l,r,pos,file,|a,b|a<b,|a,b|a<b),
+            BinOp::Gt => cmp_bin(l,r,pos,file,|a,b|a>b,|a,b|a>b),
+            BinOp::LtEq => cmp_bin(l,r,pos,file,|a,b|a<=b,|a,b|a<=b),
+            BinOp::GtEq => cmp_bin(l,r,pos,file,|a,b|a>=b,|a,b|a>=b),
             BinOp::In => {
                 let result = match &r {
                     Value::List(list) => list.borrow().iter().any(|x| eq_val(x, &l)),
                     Value::Dict(dict) => dict.borrow().contains(&l)
-                        .map_err(|m| NebError::runtime(m, &self.file, Some(pos)))?,
+                        .map_err(|m| NebError::runtime(m, file, Some(pos)))?,
                     Value::Str(s) => match &l { Value::Str(sub) => s.contains(sub.as_str()), _ => false },
-                    _ => return Err(NebError::runtime("Operador 'em' espera lista, dicionário ou string", &self.file, Some(pos))),
+                    _ => return Err(NebError::runtime("Operador 'em' espera lista, dicionário ou string", file, Some(pos))),
                 };
                 Ok(Value::Bool(result))
             }
@@ -707,6 +714,7 @@ impl Interpreter {
         }
     }
 
+impl Interpreter {
     fn call_value(&mut self, cal: Value, argv: Vec<Value>, pos: Pos) -> IResult {
         match cal {
             Value::Func(func) => self.call_func(&func, argv, None, pos),
@@ -833,19 +841,24 @@ impl Interpreter {
     }
 
     fn member_get(&mut self, target: Value, name: &str, pos: Pos) -> IResult {
+        member_get_value(target, name, pos, &self.file)
+    }
+}
+
+pub(crate) fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IResult {
         match target {
             Value::SuperInst(inst, parent_class) => {
                 if let Some(m) = find_method(&parent_class, name) {
                     return Ok(Value::Func(Rc::new(m.bind(inst.clone()))));
                 }
-                Err(NebError::runtime(format!("Método '{}' não encontrado na superclasse", name), &self.file, Some(pos)))
+                Err(NebError::runtime(format!("Método '{}' não encontrado na superclasse", name), file, Some(pos)))
             }
             Value::Module(m) => {
                 if name.starts_with('_') {
-                    return Err(NebError::runtime(format!("'{}' é privado no módulo '{}'", name, m.name), &self.file, Some(pos)));
+                    return Err(NebError::runtime(format!("'{}' é privado no módulo '{}'", name, m.name), file, Some(pos)));
                 }
                 m.exports.get(name).cloned()
-                    .ok_or_else(|| NebError::runtime(format!("'{}' não existe no módulo '{}'", name, m.name), &self.file, Some(pos)))
+                    .ok_or_else(|| NebError::runtime(format!("'{}' não existe no módulo '{}'", name, m.name), file, Some(pos)))
             }
             Value::Dict(dict) => {
                 let key = Value::Str(name.to_string());
@@ -860,7 +873,7 @@ impl Interpreter {
                     "tamanho" => return Ok(Value::Int(dict.borrow().len() as i64)),
                     _ => {}
                 }
-                Err(NebError::runtime(format!("Chave '{}' não encontrada", name), &self.file, Some(pos)))
+                Err(NebError::runtime(format!("Chave '{}' não encontrada", name), file, Some(pos)))
             }
             Value::Instance(inst) => {
                 // field?
@@ -870,7 +883,7 @@ impl Interpreter {
                 if let Some(m) = find_method(&class, name) {
                     return Ok(Value::Func(Rc::new(m.bind(inst.clone()))));
                 }
-                Err(NebError::runtime(format!("Membro '{}' não encontrado na instância de {}", name, inst.borrow().class.name), &self.file, Some(pos)))
+                Err(NebError::runtime(format!("Membro '{}' não encontrado na instância de {}", name, inst.borrow().class.name), file, Some(pos)))
             }
             Value::List(l) => {
                 match name {
@@ -924,7 +937,7 @@ impl Interpreter {
                         let parts: Vec<String> = list.borrow().iter().map(val_to_string).collect();
                         Ok(Value::Str(parts.join(&sep)))
                     }))) }
-                    _ => Err(NebError::runtime(format!("Lista não tem membro '{}'", name), &self.file, Some(pos)))
+                    _ => Err(NebError::runtime(format!("Lista não tem membro '{}'", name), file, Some(pos)))
                 }
             }
             Value::Str(s) => {
@@ -959,13 +972,12 @@ impl Interpreter {
                         Ok(Value::Str(chars[st..en].iter().collect()))
                     }))) }
                     "repetir" => { let text = s.clone(); Ok(Value::Native(Rc::new(move |args| Ok(Value::Str(text.repeat(a_int(&args, 0)?.max(0) as usize)))))) }
-                    _ => Err(NebError::runtime(format!("String não tem membro '{}'", name), &self.file, Some(pos)))
+                    _ => Err(NebError::runtime(format!("String não tem membro '{}'", name), file, Some(pos)))
                 }
             }
-            _ => Err(NebError::runtime(format!("Valor não possui membro '{}'", name), &self.file, Some(pos))),
+            _ => Err(NebError::runtime(format!("Valor não possui membro '{}'", name), file, Some(pos))),
         }
     }
-}
 
 fn find_method(class: &Rc<Class>, name: &str) -> Option<Rc<Func>> {
     if let Some(m) = class.methods.get(name) { return Some(m.clone()); }
@@ -973,7 +985,7 @@ fn find_method(class: &Rc<Class>, name: &str) -> Option<Rc<Func>> {
     None
 }
 
-fn eq_val(a: &Value, b: &Value) -> bool {
+pub(crate) fn eq_val(a: &Value, b: &Value) -> bool {
     match (a,b) {
         (Value::Null,Value::Null)=>true,
         (Value::Int(a),Value::Int(b))=>a==b,
@@ -986,14 +998,14 @@ fn eq_val(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn num_bin(l:Value,r:Value,pos:Pos,fi:fn(i64,i64)->i64,ff:fn(f64,f64)->f64)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Int(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Float(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Float(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Float(ff(a,b as f64))), _=>Err(NebError::runtime("Operação numérica inválida","<input>",Some(pos))) }
+fn num_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->i64,ff:fn(f64,f64)->f64)->IResult{
+    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Int(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Float(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Float(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Float(ff(a,b as f64))), _=>Err(NebError::runtime("Operação numérica inválida",file,Some(pos))) }
 }
-fn num_bin_int(l:Value,r:Value,pos:Pos,f:fn(i64,i64)->Option<i64>)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero","<input>",Some(pos))), _=>Err(NebError::runtime("Operação inteira inválida","<input>",Some(pos))) }
+fn num_bin_int(l:Value,r:Value,pos:Pos,file:&str,f:fn(i64,i64)->Option<i64>)->IResult{
+    match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero",file,Some(pos))), _=>Err(NebError::runtime("Operação inteira inválida",file,Some(pos))) }
 }
-fn cmp_bin(l:Value,r:Value,pos:Pos,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(a<b)), _=>Err(NebError::runtime("Comparação inválida","<input>",Some(pos))) }
+fn cmp_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool)->IResult{
+    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(a<b)), _=>Err(NebError::runtime("Comparação inválida",file,Some(pos))) }
 }
 fn as_int(v: Option<&Value>) -> Result<i64, String> { match v { Some(Value::Int(n))=>Ok(*n), _=>Err("esperava número inteiro".to_string()) } }
 fn a_str(args: &[Value], i: usize) -> Result<String, String> {
@@ -1115,7 +1127,7 @@ fn format_neb(fmt: &str, args: &[Value]) -> String {
 
 /// Converte um erro interno no valor entregue ao `capturar`:
 /// dicionário {mensagem, tipo, arquivo, linha, coluna} (linha/coluna nulo se não houver).
-fn error_to_value(e: &NebError) -> Value {
+pub(crate) fn error_to_value(e: &NebError) -> Value {
     let mut d = DictVal::new();
     let _ = d.set(Value::Str("mensagem".to_string()), Value::Str(e.details.clone()));
     let _ = d.set(Value::Str("tipo".to_string()), Value::Str(e.name.clone()));
@@ -1127,7 +1139,7 @@ fn error_to_value(e: &NebError) -> Value {
 }
 
 /// Expressão sem efeitos colaterais (sem chamadas/atribuições): segura para avaliar ao importar.
-fn is_pure(e: &Expr) -> bool {
+pub(crate) fn is_pure(e: &Expr) -> bool {
     match e {
         Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Nulo(_) | Expr::Lambda { .. } => true,
         Expr::Var(..) => true,

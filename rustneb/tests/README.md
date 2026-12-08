@@ -13,7 +13,12 @@ Run everything with `cargo test` (the integration test in
 Helper modules (not tests — no `test_` prefix): `modmatematica.neb`,
 `modcirca.neb`, `modcirb.neb`.
 
-## Current behavior recorded as spec (78 programs)
+Stage 2 additions: `test_duplicate_declaration`,
+`test_undefined_dead_code` (resolver errors at compile time).
+The whole suite is also run through the IR backend (`neb run --ir`)
+in `ir_run_all_tests` and must produce identical output.
+
+## Current behavior recorded as spec (80 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,
 `test_dict_delete`, `test_dict_reassign_order`, `test_stdlib_files`,

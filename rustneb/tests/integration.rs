@@ -9,6 +9,19 @@ const NEB_BIN: &str = env!("CARGO_BIN_EXE_neb");
 
 #[test]
 fn run_all_tests() {
+    let (passed, failed) = check_all(false);
+    println!("\nPassed: {}, Failed: {}", passed, failed.len());
+    assert!(failed.is_empty(), "{} test(s) failed: {:?}", failed.len(), failed);
+}
+
+#[test]
+fn ir_run_all_tests() {
+    let (passed, failed) = check_all(true);
+    println!("\nIR Passed: {}, Failed: {}", passed, failed.len());
+    assert!(failed.is_empty(), "{} IR test(s) failed: {:?}", failed.len(), failed);
+}
+
+fn check_all(use_ir: bool) -> (usize, Vec<String>) {
     let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut failed = Vec::new();
     let mut passed = 0;
@@ -32,8 +45,10 @@ fn run_all_tests() {
                 String::new()
             };
 
-            let output = Command::new(NEB_BIN)
-                .arg("run")
+            let mut cmd = Command::new(NEB_BIN);
+            cmd.arg("run");
+            if use_ir { cmd.arg("--ir"); }
+            let output = cmd
                 .arg(&path)
                 .output()
                 .expect("run neb");
@@ -73,10 +88,7 @@ fn run_all_tests() {
         }
     }
 
-    println!("\nPassed: {}, Failed: {}", passed, failed.len());
-    if !failed.is_empty() {
-        panic!("{} test(s) failed", failed.len());
-    }
+    (passed, failed.into_iter().map(|(n, _, _)| n).collect())
 }
 
 // Programas que precisam de controle de processo (env, args, código de saída)

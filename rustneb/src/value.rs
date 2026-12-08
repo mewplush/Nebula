@@ -19,6 +19,39 @@ pub enum Value {
     Class(Rc<Class>),
     SuperInst(Rc<RefCell<Instance>>, Rc<Class>), // (instance, parent_class)
     Module(Rc<Module>),
+    IRClosure(Rc<IRClosure>),
+}
+
+/// Globais de um módulo na IR: variáveis + conjunto de constantes.
+pub struct Globals {
+    pub vars: HashMap<String, Value>,
+    pub consts: HashSet<String>,
+}
+
+impl Globals {
+    pub fn new() -> Self { Self { vars: HashMap::new(), consts: HashSet::new() } }
+}
+
+/// Fecha-livro (closure) da IR: módulo/função + células capturadas (compartilhadas).
+pub struct IRClosure {
+    pub name: String,
+    pub module: usize,
+    pub func: usize,
+    pub captures: Vec<Rc<RefCell<Value>>>,
+    pub default_closures: Vec<Option<Rc<IRClosure>>>,
+    /// Instância ligada (`esse`) quando é método acessado via instância/super.
+    pub bound: Option<Value>,
+    pub globals: Rc<RefCell<Globals>>,
+}
+
+/// Referência a um método compilado para IR, guardada na classe.
+#[derive(Clone)]
+pub struct IRMethodRef {
+    pub module: usize,
+    pub func: usize,
+    pub captures: Vec<Rc<RefCell<Value>>>,
+    pub default_closures: Vec<Option<Rc<IRClosure>>>,
+    pub globals: Rc<RefCell<Globals>>,
 }
 
 /// Um módulo importado com `importar mod como m`: só expõe nomes públicos.
@@ -146,6 +179,8 @@ pub struct Class {
     pub name: String,
     pub parent: Option<Rc<Class>>,
     pub methods: HashMap<String, Rc<Func>>,
+    /// Métodos compilados pelo backend IR (vazio nas classes do interpretador de referência).
+    pub ir_methods: HashMap<String, IRMethodRef>,
 }
 
 #[derive(Clone)]
@@ -229,6 +264,7 @@ impl fmt::Display for Value {
                 write!(f, "{{{}}}", parts.join(", "))
             }
             Value::Module(m) => write!(f, "<modulo {}>", m.name),
+            Value::IRClosure(c) => write!(f, "<função {}>", c.name),
             Value::Func(fun) => write!(f, "<função {}>", fun.name),
             Value::Native(_) => write!(f, "<função nativa>"),
             Value::Instance(inst) => write!(f, "<instância de {}>", inst.borrow().class.name),
@@ -248,7 +284,7 @@ impl Value {
             Value::Str(_) => "string",
             Value::List(_) => "lista",
             Value::Dict(_) => "dicionário",
-            Value::Func(_) | Value::Native(_) => "função",
+            Value::Func(_) | Value::Native(_) | Value::IRClosure(_) => "função",
             Value::Class(_) => "classe",
             Value::Module(_) => "módulo",
             Value::SuperInst(_, _) => "super",

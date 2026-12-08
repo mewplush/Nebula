@@ -20,19 +20,42 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("run") => {
-            let path = arg_or(&mut args, "Uso: rustneb run <arquivo.neb>");
+            let rest: Vec<String> = args.collect();
+            let use_ir = rest.iter().any(|a| a == "--ir");
+            let path = rest.iter().find(|a| !a.starts_with("--")).cloned()
+                .unwrap_or_else(|| { eprintln!("Uso: neb run [--ir] <arquivo.neb>"); std::process::exit(1); });
             let src = read_file(&path);
-            if let Err(e) = rustneb::run(&path, &src) {
+            let result = if use_ir { rustneb::run_ir(&path, &src) } else { rustneb::run(&path, &src) };
+            if let Err(e) = result {
                 eprintln!("{}", e);
                 std::process::exit(1);
             }
         }
+        Some("ir") => {
+            let path = arg_or(&mut args, "Uso: neb ir <arquivo.neb>");
+            let src = read_file(&path);
+            match rustneb::emit_ir(&path, &src) {
+                Ok(text) => print!("{}", text),
+                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            }
+        }
         Some("build") => {
-            let path = arg_or(&mut args, "Uso: neb build <arquivo.neb> [-o saida.exe]");
+            let rest: Vec<String> = args.collect();
+            if rest.iter().any(|a| a == "--emit-ir") {
+                let path = rest.iter().find(|a| !a.starts_with("--")).cloned()
+                    .unwrap_or_else(|| { eprintln!("Uso: neb build --emit-ir <arquivo.neb>"); std::process::exit(1); });
+                let src = read_file(&path);
+                match rustneb::emit_ir(&path, &src) {
+                    Ok(text) => { print!("{}", text); return; }
+                    Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+                }
+            }
+            let mut iter = rest.into_iter();
+            let path = iter.next().unwrap_or_else(|| { eprintln!("Uso: neb build <arquivo.neb> [-o saida.exe]"); std::process::exit(1); });
             let mut out: Option<String> = None;
-            while let Some(a) = args.next() {
+            while let Some(a) = iter.next() {
                 if a == "-o" || a == "--out" {
-                    out = args.next();
+                    out = iter.next();
                 } else if out.is_none() {
                     out = Some(a);
                 }
@@ -211,8 +234,10 @@ fn print_help() {
     println!("neb — a linguagem Nebula");
     println!();
     println!("Uso:");
-    println!("  neb run <arquivo.neb>              Executa um programa");
+    println!("  neb run [--ir] <arquivo.neb>        Executa um programa (a IR é só para teste)");
     println!("  neb build <arquivo.neb> [-o app]   Gera um .exe executável");
+    println!("  neb build --emit-ir <arquivo.neb>  Imprime a IR do programa");
+    println!("  neb ir <arquivo.neb>               Imprime a IR do programa");
     println!("  neb check <arquivo.neb>            Verifica a sintaxe");
     println!("  neb tokens <arquivo.neb>           Mostra os tokens (debug)");
     println!("  neb <arquivo.neb>                  Atalho para 'run'");
