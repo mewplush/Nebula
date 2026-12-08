@@ -12,7 +12,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build (release)
         run: cargo build --release
-      - name: Testes Rust (todos os engines)
+      - name: Testes Rust (todos os engines + drift gramática/lexer)
         run: cargo test
       - name: Bootstrap nebforge (ponto fixo S2==S3)
         shell: pwsh
