@@ -1,0 +1,824 @@
+# Resolver do nebforge (Stage 8.3): porta fiel de rustneb/src/resolver.rs.
+# Saída: dict com vars/assigns/decls/loop_vars/catch_vars/parent_res/
+# import_targets/funcs/param_defaults/class_defaults/main_slots/warnings.
+# Chaves de posição: texto "linha:coluna" (como as Pos no Rust).
+
+declarar NOMES_BUILTIN = ["falar", "tipo", "tamanho", "len", "inteiro", "texto", "str", "mostrar", "entrada", "faixa", "ler_arquivo", "escrever_arquivo", "arquivo_existe", "listar_diretorio", "ler_bytes", "escrever_bytes", "escrever_erro", "argumentos", "variavel_ambiente", "ambiente", "diretorio_atual", "sair", "dividir", "picotar", "juntar", "limpar", "substituir", "começa_com", "comeca_com", "termina_com", "encontrar", "subtexto", "codigo_char", "ord", "caractere", "chr", "maiusculo", "minusculo", "formatar", "numero", "real", "piso", "teto", "arredondar", "absoluto", "raiz_quadrada", "raiz", "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita", "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem", "chaves", "valores", "apagar"]
+
+funcao chave_pos_no(no)
+  retornar texto(no.l) + ":" + texto(no.c)
+fim
+
+funcao chave_pos(l, c)
+  retornar texto(l) + ":" + texto(c)
+fim
+
+funcao novo_escopo(is_global)
+  retornar {vars: {}, defined: [], decl_pos: {}, used: [], global: is_global}
+fim
+
+funcao novo_ctx()
+  retornar {slots: 0, captures: [], srcs: []}
+fim
+
+funcao nova_info()
+  retornar {slots: 0, captures: [], srcs: []}
+fim
+
+funcao info_do_ctx(ctx)
+  retornar {slots: ctx.slots, captures: ctx.captures, srcs: ctx.srcs}
+fim
+
+funcao erro_nome(msg, l, c)
+  levantar "Erro de Nome", texto(l) + ":" + texto(c) + ":" + msg
+fim
+
+funcao erro_sintaxe(msg, l, c)
+  levantar "Erro de Sintaxe", texto(l) + ":" + texto(c) + ":" + msg
+fim
+
+funcao chars_de(s)
+  declarar out = []
+  para cada ch em s faca
+    out.colocar(ch)
+  fim
+  retornar out
+fim
+
+funcao levenshtein(a, b)
+  declarar ca = chars_de(a)
+  declarar cb = chars_de(b)
+  declarar prev = []
+  declarar j0 = 0
+  enquanto j0 <= tamanho(cb) faca
+    prev.colocar(j0)
+    j0 += 1
+  fim
+  declarar i = 1
+  enquanto i <= tamanho(ca) faca
+    declarar cur = [i]
+    declarar j = 1
+    enquanto j <= tamanho(cb) faca
+      declarar custo = 1
+      se ca[i - 1] == cb[j - 1] entao
+        custo = 0
+      fim
+      declarar v1 = prev[j] + 1
+      declarar v2 = cur[j - 1] + 1
+      declarar v3 = prev[j - 1] + custo
+      declarar m = v1
+      se v2 < m entao
+        m = v2
+      fim
+      se v3 < m entao
+        m = v3
+      fim
+      cur.colocar(m)
+      j += 1
+    fim
+    prev = cur
+    i += 1
+  fim
+  retornar prev[tamanho(cb)]
+fim
+
+funcao tipo_literal(no)
+  declarar t = no.t
+  se t == "int" entao
+    retornar "inteiro"
+  fim
+  se t == "float" entao
+    retornar "real"
+  fim
+  se t == "str" entao
+    retornar "texto"
+  fim
+  se t == "bool" entao
+    retornar "booleano"
+  fim
+  se t == "nulo" entao
+    retornar "nulo"
+  fim
+  se t == "list" entao
+    retornar "lista"
+  fim
+  se t == "dict" entao
+    retornar "dicionário"
+  fim
+  se t == "lambda" entao
+    retornar "função"
+  fim
+  retornar nulo
+fim
+
+funcao tipo_compativel(ann, lit)
+  declarar base_raw = ann
+  declarar i = 0
+  enquanto i < tamanho(ann) faca
+    se ann[i] == "[" entao
+      base_raw = subtexto(ann, 0, i)
+      quebrar
+    fim
+    i += 1
+  fim
+  base_raw = limpar(base_raw)
+  declarar base = base_raw
+  se base == "string" entao
+    base = "texto"
+  fim
+  se base == "qualquer" entao
+    retornar verdadeiro
+  fim
+  se base == lit entao
+    retornar verdadeiro
+  fim
+  se base == "numero" e (lit == "inteiro" ou lit == "real") entao
+    retornar verdadeiro
+  fim
+  se base == "real" e lit == "inteiro" entao
+    retornar verdadeiro
+  fim
+  retornar falso
+fim
+
+funcao pos_de_no(no)
+  retornar [no.l, no.c]
+fim
+
+funcao pos_de_stmt(st)
+  se st.t == "expr" entao
+    retornar pos_de_no(st.expr)
+  fim
+  se st.t == "block" entao
+    se tamanho(st.corpo) == 0 entao
+      retornar [0, 0]
+    fim
+    retornar pos_de_stmt(st.corpo[0])
+  fim
+  retornar [st.l, st.c]
+fim
+
+classe Resolver
+  construtor()
+    esse.scopes = []
+    esse.ctxs = []
+    esse.out = {warnings: [], vars: {}, assigns: {}, decls: {}, loop_vars: {}, catch_vars: {}, parent_res: {}, import_targets: {}, funcs: {}, param_defaults: {}, class_defaults: {}, main_slots: 0}
+    esse.open_globals = falso
+    esse.ret_types = []
+  fim
+
+  função cur_ctx()
+    retornar esse.ctxs[tamanho(esse.ctxs) - 1]
+  fim
+
+  função idx_ctx_atual()
+    retornar tamanho(esse.ctxs) - 1
+  fim
+
+  função escopo_topo()
+    retornar esse.scopes[tamanho(esse.scopes) - 1]
+  fim
+
+  função alloc_slot()
+    declarar ctx = esse.cur_ctx()
+    declarar s = ctx.slots
+    ctx.slots += 1
+    retornar s
+  fim
+
+  função ensure_capture(ctx, name, src)
+    declarar i = 0
+    enquanto i < tamanho(ctx.captures) faca
+      se ctx.captures[i] == name entao
+        retornar i
+      fim
+      i += 1
+    fim
+    ctx.captures.colocar(name)
+    ctx.srcs.colocar(src)
+    retornar tamanho(ctx.captures) - 1
+  fim
+
+  função err_dup(name, l, c)
+    erro_sintaxe("Nome '" + name + "' já foi declarado neste escopo", l, c)
+  fim
+
+  função err_undef(name, l, c)
+    declarar best_d = -1
+    declarar best = nulo
+    declarar si = 0
+    enquanto si < tamanho(esse.scopes) faca
+      declarar sc = esse.scopes[si]
+      para cada cand em chaves(sc.vars) faca
+        se cand != name entao
+          declarar d = levenshtein(name, cand)
+          se d <= 2 e (best_d == -1 ou d < best_d) entao
+            best_d = d
+            best = cand
+          fim
+        fim
+      fim
+      si += 1
+    fim
+    para cada cand2 em NOMES_BUILTIN faca
+      se cand2 != name entao
+        declarar d2 = levenshtein(name, cand2)
+        se d2 <= 2 e (best_d == -1 ou d2 < best_d) entao
+          best_d = d2
+          best = cand2
+        fim
+      fim
+    fim
+    se best != nulo entao
+      erro_nome("Nome '" + name + "' não está definido. Você quis dizer '" + best + "'?", l, c)
+    fim
+    erro_nome("Nome '" + name + "' não está definido", l, c)
+  fim
+
+  função declare(name, l, c)
+    declarar sc = esse.escopo_topo()
+    se contem(sc.defined, name) entao
+      esse.err_dup(name, l, c)
+    fim
+    sc.defined.colocar(name)
+    sc.decl_pos[name] = [l, c]
+    se sc.global entao
+      sc.vars[name] = ["G"]
+      retornar ["G"]
+    fim
+    declarar owner = esse.idx_ctx_atual()
+    declarar slot = esse.alloc_slot()
+    sc.vars[name] = ["L", owner, slot]
+    retornar ["L", slot]
+  fim
+
+  função resolve_var(name, l, c)
+    declarar found = nulo
+    declarar found_at = -1
+    declarar idx = tamanho(esse.scopes) - 1
+    enquanto idx >= 0 faca
+      declarar sc = esse.scopes[idx]
+      se contem(chaves(sc.vars), name) entao
+        found = sc.vars[name]
+        found_at = idx
+        quebrar
+      fim
+      idx -= 1
+    fim
+    se found_at >= 0 entao
+      declarar sc2 = esse.scopes[found_at]
+      se nao contem(sc2.used, name) entao
+        sc2.used.colocar(name)
+      fim
+    fim
+    se found == nulo entao
+      se esse.open_globals ou contem(NOMES_BUILTIN, name) entao
+        retornar ["G"]
+      fim
+      esse.err_undef(name, l, c)
+    fim
+    se found[0] == "G" entao
+      retornar ["G"]
+    fim
+    declarar owner = found[1]
+    declarar slot = found[2]
+    declarar cur = esse.idx_ctx_atual()
+    se owner == cur entao
+      retornar ["L", slot]
+    fim
+    declarar src = ["L", slot]
+    declarar cidx = -1
+    declarar j = owner + 1
+    enquanto j <= cur faca
+      cidx = esse.ensure_capture(esse.ctxs[j], name, src)
+      src = ["C", cidx]
+      j += 1
+    fim
+    retornar ["C", cidx]
+  fim
+
+  função warn_unused_scope(sc)
+    se sc.global entao
+      retornar
+    fim
+    declarar names = []
+    para cada n em sc.defined faca
+      names.colocar(n)
+    fim
+    names = ordenar(names)
+    para cada name em names faca
+      se name == "esse" entao
+        continuar
+      fim
+      se começa_com(name, "_") entao
+        continuar
+      fim
+      se contem(sc.used, name) entao
+        continuar
+      fim
+      se contem(chaves(sc.decl_pos), name) entao
+        declarar pp = sc.decl_pos[name]
+        esse.out.warnings.colocar({det: "nome '" + name + "' declarado mas nunca usado", l: pp[0], c: pp[1]})
+      fim
+    fim
+  fim
+
+  função empurrar_escopo()
+    esse.scopes.colocar(novo_escopo(falso))
+  fim
+
+  função fechar_escopo(avisar)
+    declarar sc = esse.escopo_topo()
+    se avisar entao
+      esse.warn_unused_scope(sc)
+    fim
+    esse.scopes.estourar()
+  fim
+
+  função remover_topo_escopo()
+    esse.scopes.estourar()
+  fim
+
+  função remover_topo_ctx()
+    esse.ctxs.estourar()
+  fim
+
+  função aviso(det, l, c)
+    esse.out.warnings.colocar({det: det, l: l, c: c})
+  fim
+
+  função stmts(lista)
+    declarar terminated = nulo
+    declarar warned = falso
+    para cada st em lista faca
+      se terminated != nulo e nao warned entao
+        declarar pp = pos_de_stmt(st)
+        esse.aviso("código inalcançável após '" + terminated + "'", pp[0], pp[1])
+        warned = verdadeiro
+      fim
+      esse.stmt(st)
+      se st.t == "return" entao
+        terminated = "retornar"
+      senao se st.t == "break" entao
+        terminated = "quebrar"
+      senao se st.t == "continue" entao
+        terminated = "continuar"
+      senao se st.t == "raise" entao
+        terminated = "levantar"
+      fim
+    fim
+  fim
+
+  função resolve_defaults(padroes, tipos, dono_no)
+    declarar i = 0
+    enquanto i < tamanho(padroes) faca
+      declarar d = padroes[i]
+      se d != nulo entao
+        declarar ty = nulo
+        se i < tamanho(tipos) entao
+          ty = tipos[i]
+        fim
+        se ty != nulo entao
+          declarar lt = tipo_literal(d)
+          se lt != nulo e nao tipo_compativel(ty, lt) entao
+            esse.aviso("anotação '" + ty + "' incompatível com o valor padrão do tipo '" + lt + "'", dono_no.l, dono_no.c)
+          fim
+        fim
+        esse.ctxs.colocar(novo_ctx())
+        tentar
+          esse.expr(d)
+        capturar erro_d
+          esse.remover_topo_ctx()
+          levantar erro_d.tipo, erro_d.mensagem
+        fim
+        declarar ctx = esse.ctxs[tamanho(esse.ctxs) - 1]
+        esse.remover_topo_ctx()
+        esse.out.param_defaults[chave_pos(dono_no.l, dono_no.c) + ":" + texto(i)] = info_do_ctx(ctx)
+      fim
+      i += 1
+    fim
+  fim
+
+  função corpo_funcao(params, padroes, tipos, tiporet, corpo, dono_no, is_method)
+    esse.resolve_defaults(padroes, tipos, dono_no)
+    esse.ctxs.colocar(novo_ctx())
+    esse.scopes.colocar(novo_escopo(falso))
+    tentar
+      declarar owner = esse.idx_ctx_atual()
+      se is_method entao
+        declarar s0slot = esse.alloc_slot()
+        declarar sc0 = esse.escopo_topo()
+        sc0.defined.colocar("esse")
+        sc0.vars["esse"] = ["L", owner, s0slot]
+      fim
+      declarar i = 0
+      enquanto i < tamanho(params) faca
+        declarar p = params[i]
+        se is_method e i == 0 e p == "esse" entao
+          i += 1
+          continuar
+        fim
+        declarar sc = esse.escopo_topo()
+        se contem(sc.defined, p) entao
+          esse.err_dup(p, dono_no.l, dono_no.c)
+        fim
+        declarar slot = esse.alloc_slot()
+        declarar sc2 = esse.escopo_topo()
+        sc2.defined.colocar(p)
+        sc2.decl_pos[p] = [dono_no.l, dono_no.c]
+        sc2.vars[p] = ["L", owner, slot]
+        i += 1
+      fim
+      esse.ret_types.colocar(tiporet)
+      tentar
+        esse.stmts(corpo)
+      capturar erro_c
+        esse.ret_types.estourar()
+        levantar erro_c.tipo, erro_c.mensagem
+      fim
+      esse.ret_types.estourar()
+    capturar erro_f
+      esse.remover_topo_ctx()
+      esse.remover_topo_escopo()
+      levantar erro_f.tipo, erro_f.mensagem
+    fim
+    declarar ctx = esse.ctxs[tamanho(esse.ctxs) - 1]
+    esse.remover_topo_ctx()
+    declarar scf = esse.escopo_topo()
+    esse.warn_unused_scope(scf)
+    esse.remover_topo_escopo()
+    esse.out.funcs[chave_pos_no(dono_no)] = info_do_ctx(ctx)
+  fim
+
+  função corpo_lambda(params, padroes, tipos, corpo_no, dono_no)
+    esse.resolve_defaults(padroes, tipos, dono_no)
+    esse.ctxs.colocar(novo_ctx())
+    esse.scopes.colocar(novo_escopo(falso))
+    tentar
+      declarar owner = esse.idx_ctx_atual()
+      para cada p em params faca
+        declarar sc = esse.escopo_topo()
+        se contem(sc.defined, p) entao
+          esse.err_dup(p, dono_no.l, dono_no.c)
+        fim
+        declarar slot = esse.alloc_slot()
+        declarar sc2 = esse.escopo_topo()
+        sc2.defined.colocar(p)
+        sc2.decl_pos[p] = [dono_no.l, dono_no.c]
+        sc2.vars[p] = ["L", owner, slot]
+      fim
+      se corpo_no.t == "block" entao
+        esse.stmts(corpo_no.corpo)
+      senao se corpo_no.t == "return" entao
+        se corpo_no.valor != nulo entao
+          esse.expr(corpo_no.valor)
+        fim
+      senao
+        esse.stmt(corpo_no)
+      fim
+    capturar erro_l
+      esse.remover_topo_ctx()
+      esse.remover_topo_escopo()
+      levantar erro_l.tipo, erro_l.mensagem
+    fim
+    declarar ctx = esse.ctxs[tamanho(esse.ctxs) - 1]
+    esse.remover_topo_ctx()
+    declarar scf = esse.escopo_topo()
+    esse.warn_unused_scope(scf)
+    esse.remover_topo_escopo()
+    esse.out.funcs[chave_pos_no(dono_no)] = info_do_ctx(ctx)
+  fim
+
+  função em_bloco(stmts_corpo)
+    esse.empurrar_escopo()
+    tentar
+      esse.stmts(stmts_corpo)
+    capturar erro_b
+      esse.remover_topo_escopo()
+      levantar erro_b.tipo, erro_b.mensagem
+    fim
+    esse.fechar_escopo(verdadeiro)
+  fim
+
+  função stmt(st)
+    declarar t = st.t
+    se t == "expr" entao
+      esse.expr(st.expr)
+      retornar
+    fim
+    se t == "decl" entao
+      declarar res = esse.declare(st.nome, st.l, st.c)
+      esse.out.decls[chave_pos_no(st)] = res
+      se st.tipo != nulo entao
+        declarar lt = tipo_literal(st.valor)
+        se lt != nulo e nao tipo_compativel(st.tipo, lt) entao
+          esse.aviso("anotação '" + st.tipo + "' incompatível com o valor do tipo '" + lt + "'", st.l, st.c)
+        fim
+      fim
+      esse.expr(st.valor)
+      retornar
+    fim
+    se t == "assign" entao
+      declarar r = esse.resolve_var(st.nome, st.l, st.c)
+      esse.out.assigns[chave_pos_no(st)] = r
+      esse.expr(st.valor)
+      retornar
+    fim
+    se t == "memberassign" entao
+      esse.expr(st.alvo)
+      esse.expr(st.valor)
+      retornar
+    fim
+    se t == "indexassign" entao
+      esse.expr(st.alvo)
+      esse.expr(st.indice)
+      esse.expr(st.valor)
+      retornar
+    fim
+    se t == "if" entao
+      esse.expr(st.cond)
+      esse.em_bloco(st.bloco_entao)
+      esse.em_bloco(st.bloco_senao)
+      retornar
+    fim
+    se t == "while" entao
+      esse.expr(st.cond)
+      esse.em_bloco(st.corpo)
+      retornar
+    fim
+    se t == "func" entao
+      declarar resf = esse.declare(st.nome, st.l, st.c)
+      esse.out.decls[chave_pos_no(st)] = resf
+      esse.corpo_funcao(st.params, st.padroes, st.tipos, st.tiporet, st.corpo, st, falso)
+      retornar
+    fim
+    se t == "return" entao
+      se st.valor != nulo entao
+        se tamanho(esse.ret_types) != 0 entao
+          declarar ann = esse.ret_types[tamanho(esse.ret_types) - 1]
+          se ann != nulo entao
+            declarar lt2 = tipo_literal(st.valor)
+            se lt2 != nulo e nao tipo_compativel(ann, lt2) entao
+              esse.aviso("retorno anotado como '" + ann + "', mas retorna valor do tipo '" + lt2 + "'", st.l, st.c)
+            fim
+          fim
+        fim
+        esse.expr(st.valor)
+      fim
+      retornar
+    fim
+    se t == "block" entao
+      esse.em_bloco(st.corpo)
+      retornar
+    fim
+    se t == "class" entao
+      esse.stmt_classe(st)
+      retornar
+    fim
+    se t == "enum" entao
+      declarar rese = esse.declare(st.nome, st.l, st.c)
+      esse.out.decls[chave_pos_no(st)] = rese
+      retornar
+    fim
+    se t == "for" entao
+      esse.expr(st.iter)
+      esse.empurrar_escopo()
+      tentar
+        declarar owner1 = esse.idx_ctx_atual()
+        declarar slot1 = esse.alloc_slot()
+        esse.out.loop_vars[chave_pos_no(st)] = slot1
+        declarar sc1 = esse.escopo_topo()
+        sc1.defined.colocar(st.var)
+        sc1.vars[st.var] = ["L", owner1, slot1]
+        esse.stmts(st.corpo)
+      capturar erro_for
+        esse.remover_topo_escopo()
+        levantar erro_for.tipo, erro_for.mensagem
+      fim
+      esse.fechar_escopo(verdadeiro)
+      retornar
+    fim
+    se t == "forrange" entao
+      esse.expr(st.inicio)
+      esse.expr(st.fim)
+      se st.passo != nulo entao
+        esse.expr(st.passo)
+      fim
+      esse.empurrar_escopo()
+      tentar
+        declarar owner2 = esse.idx_ctx_atual()
+        declarar slot2 = esse.alloc_slot()
+        esse.out.loop_vars[chave_pos_no(st)] = slot2
+        declarar sc2 = esse.escopo_topo()
+        sc2.defined.colocar(st.var)
+        sc2.vars[st.var] = ["L", owner2, slot2]
+        esse.stmts(st.corpo)
+      capturar erro_fr
+        esse.remover_topo_escopo()
+        levantar erro_fr.tipo, erro_fr.mensagem
+      fim
+      esse.fechar_escopo(verdadeiro)
+      retornar
+    fim
+    se t == "import" entao
+      se st.apelido != nulo entao
+        declarar resa = esse.declare(st.apelido, st.l, st.c)
+        esse.out.import_targets[chave_pos_no(st)] = [[st.apelido, resa]]
+      senao se tamanho(st.nomes) == 0 entao
+        esse.open_globals = verdadeiro
+      senao
+        declarar alvos = []
+        para cada n em st.nomes faca
+          declarar resn = esse.declare(n, st.l, st.c)
+          alvos.colocar([n, resn])
+        fim
+        esse.out.import_targets[chave_pos_no(st)] = alvos
+      fim
+      retornar
+    fim
+    se t == "conferir" entao
+      esse.expr(st.cond)
+      se st.msg != nulo entao
+        esse.expr(st.msg)
+      fim
+      se st.nome != nulo entao
+        esse.expr(st.nome)
+      fim
+      retornar
+    fim
+    se t == "raise" entao
+      esse.expr(st.nome)
+      esse.expr(st.dets)
+      retornar
+    fim
+    se t == "try" entao
+      esse.em_bloco(st.corpo)
+      esse.empurrar_escopo()
+      tentar
+        se st.erro != nulo entao
+          declarar owner3 = esse.idx_ctx_atual()
+          declarar slot3 = esse.alloc_slot()
+          esse.out.catch_vars[chave_pos_no(st)] = slot3
+          declarar sc3 = esse.escopo_topo()
+          sc3.defined.colocar(st.erro)
+          sc3.vars[st.erro] = ["L", owner3, slot3]
+        fim
+        esse.stmts(st.bloco_capturar)
+      capturar erro_try
+        esse.remover_topo_escopo()
+        levantar erro_try.tipo, erro_try.mensagem
+      fim
+      esse.fechar_escopo(verdadeiro)
+      retornar
+    fim
+    se t == "switch" entao
+      esse.expr(st.expr)
+      para cada par_caso em st.casos faca
+        esse.expr(par_caso[0])
+        esse.em_bloco(par_caso[1])
+      fim
+      se st.padrao != nulo entao
+        esse.em_bloco(st.padrao)
+      fim
+      retornar
+    fim
+  fim
+
+  função stmt_classe(st)
+    declarar res = esse.declare(st.nome, st.l, st.c)
+    esse.out.decls[chave_pos_no(st)] = res
+    se st.pai != nulo entao
+      declarar rp = esse.resolve_var(st.pai, st.l, st.c)
+      esse.out.parent_res[chave_pos_no(st)] = rp
+    fim
+    declarar campos = []
+    declarar exprs_campo = []
+    para cada m em st.metodos faca
+      se m.t == "decl" entao
+        se contem(campos, m.nome) entao
+          esse.err_dup(m.nome, m.l, m.c)
+        fim
+        campos.colocar(m.nome)
+        exprs_campo.colocar(m.valor)
+      fim
+    fim
+    se tamanho(exprs_campo) != 0 entao
+      esse.ctxs.colocar(novo_ctx())
+      esse.scopes.colocar(novo_escopo(falso))
+      tentar
+        declarar owner = esse.idx_ctx_atual()
+        declarar sslot = esse.alloc_slot()
+        declarar sc = esse.escopo_topo()
+        sc.defined.colocar("esse")
+        sc.vars["esse"] = ["L", owner, sslot]
+        para cada ev em exprs_campo faca
+          esse.expr(ev)
+        fim
+      capturar erro_campos
+        esse.remover_topo_ctx()
+        esse.remover_topo_escopo()
+        levantar erro_campos.tipo, erro_campos.mensagem
+      fim
+      declarar ctx = esse.ctxs[tamanho(esse.ctxs) - 1]
+      esse.remover_topo_ctx()
+      esse.remover_topo_escopo()
+      esse.out.class_defaults[chave_pos_no(st)] = info_do_ctx(ctx)
+    fim
+    declarar metodos_vistos = []
+    para cada m2 em st.metodos faca
+      se m2.t == "func" entao
+        se contem(metodos_vistos, m2.nome) entao
+          esse.err_dup(m2.nome, m2.l, m2.c)
+        fim
+        metodos_vistos.colocar(m2.nome)
+        esse.corpo_funcao(m2.params, m2.padroes, m2.tipos, m2.tiporet, m2.corpo, m2, verdadeiro)
+      fim
+    fim
+  fim
+
+  função expr(no)
+    declarar t = no.t
+    se t == "int" ou t == "float" ou t == "str" ou t == "bool" ou t == "nulo" ou t == "super" entao
+      retornar
+    fim
+    se t == "var" entao
+      declarar r = esse.resolve_var(no.nome, no.l, no.c)
+      esse.out.vars[chave_pos_no(no)] = r
+      retornar
+    fim
+    se t == "un" entao
+      esse.expr(no.expr)
+      retornar
+    fim
+    se t == "bin" entao
+      esse.expr(no.esq)
+      esse.expr(no.dir)
+      retornar
+    fim
+    se t == "assign" entao
+      declarar r2 = esse.resolve_var(no.nome, no.l, no.c)
+      esse.out.assigns[chave_pos_no(no)] = r2
+      esse.expr(no.valor)
+      retornar
+    fim
+    se t == "call" entao
+      esse.expr(no.f)
+      para cada a em no.args faca
+        esse.expr(a)
+      fim
+      retornar
+    fim
+    se t == "list" entao
+      para cada it em no.itens faca
+        esse.expr(it)
+      fim
+      retornar
+    fim
+    se t == "dict" entao
+      para cada par em no.pares faca
+        esse.expr(par[0])
+        esse.expr(par[1])
+      fim
+      retornar
+    fim
+    se t == "index" entao
+      esse.expr(no.alvo)
+      esse.expr(no.indice)
+      retornar
+    fim
+    se t == "member" entao
+      esse.expr(no.alvo)
+      retornar
+    fim
+    se t == "lambda" entao
+      esse.corpo_lambda(no.params, no.padroes, no.tipos, no.corpo, no)
+      retornar
+    fim
+  fim
+fim
+
+funcao resolver_programa(stmts)
+  declarar r = Resolver()
+  r.scopes.colocar(novo_escopo(verdadeiro))
+  r.ctxs.colocar(novo_ctx())
+  para cada st em stmts faca
+    se st.t == "decl" ou st.t == "func" ou st.t == "class" ou st.t == "enum" entao
+      declarar sc = r.scopes[0]
+      sc.vars[st.nome] = ["G"]
+    senao se st.t == "import" entao
+      declarar sc2 = r.scopes[0]
+      para cada n em st.nomes faca
+        sc2.vars[n] = ["G"]
+      fim
+      se st.apelido != nulo entao
+        sc2.vars[st.apelido] = ["G"]
+      fim
+      se tamanho(st.nomes) == 0 e st.apelido == nulo entao
+        r.open_globals = verdadeiro
+      fim
+    fim
+  fim
+  r.stmts(stmts)
+  r.out.main_slots = r.ctxs[0].slots
+  retornar r.out
+fim

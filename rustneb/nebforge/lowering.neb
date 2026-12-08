@@ -1,0 +1,904 @@
+# Lowering do nebforge (Stage 8.3): porta fiel da parte de compilação de
+# rustneb/src/ir.rs (compile_ast, Lowerer, FnCtx, computed_shared).
+
+importar resolver_programa, chave_pos, chave_pos_no de resolver
+
+funcao func_padrao()
+  retornar {name: "", file: "", param_count: 0, param_is_int: [], shared_slots: [], has_esse: falso, num_slots: 0, num_regs: 0, captures: [], blocks: []}
+fim
+
+funcao termo_padrao()
+  retornar {t: "Unreachable"}
+fim
+
+funcao bloco_novo()
+  retornar {instrs: [], term: termo_padrao()}
+fim
+
+funcao info_vazia()
+  retornar {slots: 0, captures: [], srcs: []}
+fim
+
+funcao computed_shared(blocks)
+  declarar out = []
+  para cada bl em blocks faca
+    para cada ins em bl.instrs faca
+      se ins.t == "MakeFunc" entao
+        para cada src em ins.capture_srcs faca
+          se src[0] == "L" e nao contem(out, src[1]) entao
+            out.colocar(src[1])
+          fim
+        fim
+        para cada d em ins.defaults faca
+          se d != nulo entao
+            para cada src2 em d[1] faca
+              se src2[0] == "L" e nao contem(out, src2[1]) entao
+                out.colocar(src2[1])
+              fim
+            fim
+          fim
+        fim
+      senao se ins.t == "MakeClass" entao
+        para cada m em ins.methods faca
+          para cada src3 em m.capture_srcs faca
+            se src3[0] == "L" e nao contem(out, src3[1]) entao
+              out.colocar(src3[1])
+            fim
+          fim
+          para cada d2 em m.defaults faca
+            se d2 != nulo entao
+              para cada src4 em d2[1] faca
+                se src4[0] == "L" e nao contem(out, src4[1]) entao
+                  out.colocar(src4[1])
+                fim
+              fim
+            fim
+          fim
+        fim
+        se ins.defaults != nulo entao
+          para cada src5 em ins.defaults[1] faca
+            se src5[0] == "L" e nao contem(out, src5[1]) entao
+              out.colocar(src5[1])
+            fim
+          fim
+        fim
+      fim
+    fim
+  fim
+  retornar out
+fim
+
+classe FnCtx
+  construtor(num_slots, has_esse, captures)
+    esse.blocks = [bloco_novo()]
+    esse.cur = 0
+    esse.next_reg = 0
+    esse.num_slots = num_slots
+    esse.loops = []
+    esse.handler_depth = 0
+    esse.captures = captures
+    esse.has_esse = has_esse
+  fim
+
+  função fresh()
+    declarar r = esse.next_reg
+    esse.next_reg += 1
+    retornar r
+  fim
+
+  função new_block()
+    esse.blocks.colocar(bloco_novo())
+    retornar tamanho(esse.blocks) - 1
+  fim
+
+  função emit(i)
+    esse.blocks[esse.cur].instrs.colocar(i)
+  fim
+
+  função alloc_slot()
+    declarar s = esse.num_slots
+    esse.num_slots += 1
+    retornar s
+  fim
+
+  função bloco_atual()
+    retornar esse.blocks[esse.cur]
+  fim
+
+  função open_block()
+    se esse.bloco_atual().term.t == "Unreachable" entao
+      retornar
+    fim
+    declarar b = esse.new_block()
+    esse.cur = b
+  fim
+
+  função jump(alvo)
+    declarar bl = esse.bloco_atual()
+    se bl.term.t == "Unreachable" entao
+      bl.term = {t: "Jump", b: alvo}
+    fim
+  fim
+
+  função switch(b)
+    esse.cur = b
+  fim
+
+  função termina(term)
+    esse.bloco_atual().term = term
+  fim
+fim
+
+classe Lowerer
+  construtor(res)
+    esse.res = res
+    esse.funcs = []
+  fim
+
+  função finish_func(ctx)
+    se ctx.bloco_atual().term.t == "Unreachable" entao
+      declarar r = ctx.fresh()
+      ctx.emit({t: "ConstNull", dst: r})
+      ctx.bloco_atual().term = {t: "Return", r: r}
+    fim
+    retornar [ctx.num_slots, ctx.next_reg]
+  fim
+
+  função make_func_instr(ctx, func, srcs, defaults, name)
+    declarar dst = ctx.fresh()
+    ctx.emit({t: "MakeFunc", dst: dst, func: func, capture_srcs: srcs, defaults: defaults, name: name})
+    retornar dst
+  fim
+
+  função lower_default_func(no_expr, info)
+    declarar id = tamanho(esse.funcs)
+    esse.funcs.colocar(func_padrao())
+    declarar ctx = FnCtx(info.slots, falso, info.captures)
+    declarar r = esse.expr(ctx, no_expr)
+    se ctx.bloco_atual().term.t == "Unreachable" entao
+      ctx.bloco_atual().term = {t: "Return", r: r}
+    fim
+    esse.funcs[id] = {name: "<padrao>", file: "", param_count: 0, param_is_int: [], shared_slots: computed_shared(ctx.blocks), has_esse: falso, num_slots: ctx.num_slots, num_regs: ctx.next_reg, captures: info.captures, blocks: ctx.blocks}
+    retornar id
+  fim
+
+  função lower_callable(name, params, padroes, tipos, dono_no, info, is_method, corpo_node, eh_lambda)
+    declarar skip_esse = falso
+    se is_method e tamanho(params) != 0 e params[0] == "esse" entao
+      skip_esse = verdadeiro
+    fim
+    declarar effective = []
+    declarar ii = 0
+    enquanto ii < tamanho(params) faca
+      se nao (skip_esse e ii == 0) entao
+        effective.colocar(ii)
+      fim
+      ii += 1
+    fim
+    declarar param_is_int = []
+    para cada oi em effective faca
+      declarar ty = nulo
+      se oi < tamanho(tipos) entao
+        ty = tipos[oi]
+      fim
+      param_is_int.colocar(ty == "inteiro")
+    fim
+    declarar defs_aligned = []
+    para cada oi2 em effective faca
+      declarar pad = nulo
+      se oi2 < tamanho(padroes) entao
+        pad = padroes[oi2]
+      fim
+      se pad != nulo entao
+        declarar chave = chave_pos_no(dono_no) + ":" + texto(oi2)
+        declarar dinfo = info_vazia()
+        se contem(chaves(esse.res.param_defaults), chave) entao
+          dinfo = esse.res.param_defaults[chave]
+        fim
+        declarar fid = esse.lower_default_func(pad, dinfo)
+        defs_aligned.colocar([fid, dinfo.srcs])
+      senao
+        defs_aligned.colocar(nulo)
+      fim
+    fim
+    declarar id = tamanho(esse.funcs)
+    esse.funcs.colocar(func_padrao())
+    declarar ctx = FnCtx(info.slots, is_method, info.captures)
+    se eh_lambda entao
+      se corpo_node.t == "block" entao
+        esse.stmts(ctx, corpo_node.corpo)
+      senao
+        esse.stmt(ctx, corpo_node)
+      fim
+    senao
+      esse.stmts(ctx, corpo_node)
+    fim
+    declarar par = esse.finish_func(ctx)
+    esse.funcs[id] = {name: name, file: "", param_count: tamanho(effective), param_is_int: param_is_int, shared_slots: computed_shared(ctx.blocks), has_esse: is_method, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
+    retornar [id, defs_aligned]
+  fim
+
+  função load_res(ctx, res, name, no_pos)
+    declarar dst = ctx.fresh()
+    se res[0] == "L" entao
+      ctx.emit({t: "LoadLocal", dst: dst, slot: res[1]})
+    senao se res[0] == "C" entao
+      ctx.emit({t: "LoadCapture", dst: dst, idx: res[1]})
+    senao
+      ctx.emit({t: "LoadGlobal", dst: dst, name: name, l: no_pos.l, c: no_pos.c})
+    fim
+    retornar dst
+  fim
+
+  função store_res(ctx, res, name, src, no_pos)
+    se res[0] == "L" entao
+      ctx.emit({t: "StoreLocal", slot: res[1], src: src})
+    senao se res[0] == "C" entao
+      ctx.emit({t: "StoreCapture", idx: res[1], src: src})
+    senao
+      ctx.emit({t: "StoreGlobal", name: name, src: src, l: no_pos.l, c: no_pos.c})
+    fim
+  fim
+
+  função store_decl(ctx, res, name, src, eh_const)
+    se res[0] == "L" entao
+      ctx.emit({t: "DeclLocal", slot: res[1], src: src})
+    senao
+      ctx.emit({t: "DeclGlobal", name: name, src: src, eh_const: eh_const})
+    fim
+  fim
+
+  função decl_de(no_pos, mapa)
+    declarar chave = chave_pos_no(no_pos)
+    se contem(chaves(mapa), chave) entao
+      retornar mapa[chave]
+    fim
+    retornar ["G"]
+  fim
+
+  função stmts(ctx, lista)
+    para cada st em lista faca
+      esse.stmt(ctx, st)
+    fim
+  fim
+
+  função stmt(ctx, st)
+    ctx.open_block()
+    declarar t = st.t
+    se t == "expr" entao
+      esse.expr(ctx, st.expr)
+      retornar
+    fim
+    se t == "decl" entao
+      declarar r = esse.expr(ctx, st.valor)
+      declarar resd = esse.decl_de(st, esse.res.decls)
+      esse.store_decl(ctx, resd, st.nome, r, st.eh_const)
+      retornar
+    fim
+    se t == "assign" entao
+      declarar ra = esse.expr(ctx, st.valor)
+      declarar resa = esse.decl_de(st, esse.res.assigns)
+      esse.store_res(ctx, resa, st.nome, ra, st)
+      retornar
+    fim
+    se t == "memberassign" entao
+      declarar tr = esse.expr(ctx, st.alvo)
+      declarar vr = esse.expr(ctx, st.valor)
+      ctx.emit({t: "MemberSet", target: tr, name: st.nome, src: vr, l: st.l, c: st.c})
+      retornar
+    fim
+    se t == "indexassign" entao
+      declarar tr2 = esse.expr(ctx, st.alvo)
+      declarar ir2 = esse.expr(ctx, st.indice)
+      declarar vr2 = esse.expr(ctx, st.valor)
+      ctx.emit({t: "IndexSet", target: tr2, index: ir2, src: vr2, l: st.l, c: st.c})
+      retornar
+    fim
+    se t == "if" entao
+      esse.stmt_if(ctx, st)
+      retornar
+    fim
+    se t == "while" entao
+      esse.stmt_while(ctx, st)
+      retornar
+    fim
+    se t == "func" entao
+      declarar info = esse.info_de(st)
+      declarar parf = esse.lower_callable(st.nome, st.params, st.padroes, st.tipos, st, info, falso, st.corpo, falso)
+      declarar rf = esse.make_func_instr(ctx, parf[0], info.srcs, parf[1], st.nome)
+      declarar resf = esse.decl_de(st, esse.res.decls)
+      esse.store_decl(ctx, resf, st.nome, rf, falso)
+      retornar
+    fim
+    se t == "return" entao
+      declarar rr = nulo
+      se st.valor != nulo entao
+        rr = esse.expr(ctx, st.valor)
+      senao
+        rr = ctx.fresh()
+        ctx.emit({t: "ConstNull", dst: rr})
+      fim
+      ctx.bloco_atual().term = {t: "Return", r: rr}
+      retornar
+    fim
+    se t == "block" entao
+      esse.stmts(ctx, st.corpo)
+      retornar
+    fim
+    se t == "enum" entao
+      esse.stmt_enum(ctx, st)
+      retornar
+    fim
+    se t == "class" entao
+      esse.stmt_class(ctx, st)
+      retornar
+    fim
+    se t == "for" entao
+      esse.stmt_for(ctx, st)
+      retornar
+    fim
+    se t == "forrange" entao
+      esse.stmt_forrange(ctx, st)
+      retornar
+    fim
+    se t == "import" entao
+      declarar alvos = []
+      declarar chave_imp = chave_pos_no(st)
+      se contem(chaves(esse.res.import_targets), chave_imp) entao
+        alvos = esse.res.import_targets[chave_imp]
+      fim
+      ctx.emit({t: "Import", names: st.nomes, module: st.modulo, alias: st.apelido, targets: alvos, l: st.l, c: st.c})
+      retornar
+    fim
+    se t == "conferir" entao
+      esse.stmt_conferir(ctx, st)
+      retornar
+    fim
+    se t == "raise" entao
+      declarar nr = esse.expr(ctx, st.nome)
+      declarar dr = esse.expr(ctx, st.dets)
+      ctx.emit({t: "RaiseErr", name_reg: nr, details_reg: dr, l: st.l, c: st.c})
+      retornar
+    fim
+    se t == "try" entao
+      esse.stmt_try(ctx, st)
+      retornar
+    fim
+    se t == "switch" entao
+      esse.stmt_switch(ctx, st)
+      retornar
+    fim
+    se t == "break" entao
+      esse.stmt_break(ctx, st, falso)
+      retornar
+    fim
+    se t == "continue" entao
+      esse.stmt_break(ctx, st, verdadeiro)
+      retornar
+    fim
+  fim
+
+  função info_de(no_pos)
+    declarar chave = chave_pos_no(no_pos)
+    se contem(chaves(esse.res.funcs), chave) entao
+      retornar esse.res.funcs[chave]
+    fim
+    retornar info_vazia()
+  fim
+
+  função stmt_if(ctx, st)
+    declarar cr = esse.expr(ctx, st.cond)
+    declarar entao_b = ctx.new_block()
+    declarar senao_b = ctx.new_block()
+    declarar fim_b = ctx.new_block()
+    ctx.bloco_atual().term = {t: "Branch", cond: cr, then_b: entao_b, else_b: senao_b}
+    ctx.switch(entao_b)
+    esse.stmts(ctx, st.bloco_entao)
+    ctx.jump(fim_b)
+    ctx.switch(senao_b)
+    esse.stmts(ctx, st.bloco_senao)
+    ctx.jump(fim_b)
+    ctx.switch(fim_b)
+  fim
+
+  função stmt_while(ctx, st)
+    declarar cabeca = ctx.new_block()
+    declarar corpo_b = ctx.new_block()
+    declarar saida = ctx.new_block()
+    ctx.jump(cabeca)
+    ctx.switch(cabeca)
+    declarar cr = esse.expr(ctx, st.cond)
+    ctx.bloco_atual().term = {t: "Branch", cond: cr, then_b: corpo_b, else_b: saida}
+    ctx.switch(corpo_b)
+    ctx.loops.colocar({break_block: saida, continue_block: cabeca, handler_depth: ctx.handler_depth})
+    esse.stmts(ctx, st.corpo)
+    ctx.loops.estourar()
+    ctx.jump(cabeca)
+    ctx.switch(saida)
+  fim
+
+  função stmt_enum(ctx, st)
+    declarar cls_reg = ctx.fresh()
+    ctx.emit({t: "MakeClass", dst: cls_reg, name: st.nome, parent_name: nulo, parent_reg: nulo, methods: [], defaults: nulo, l: st.l, c: st.c})
+    declarar inst_reg = ctx.fresh()
+    ctx.emit({t: "Call", dst: inst_reg, callee: cls_reg, args: [], l: st.l, c: st.c})
+    para cada vname em st.variantes faca
+      declarar vreg = ctx.fresh()
+      ctx.emit({t: "Call", dst: vreg, callee: cls_reg, args: [], l: st.l, c: st.c})
+      declarar nsreg = ctx.fresh()
+      ctx.emit({t: "ConstStr", dst: nsreg, val: vname})
+      ctx.emit({t: "MemberSet", target: vreg, name: "nome", src: nsreg, l: st.l, c: st.c})
+      ctx.emit({t: "MemberSet", target: inst_reg, name: vname, src: vreg, l: st.l, c: st.c})
+    fim
+    declarar rese = esse.decl_de(st, esse.res.decls)
+    esse.store_decl(ctx, rese, st.nome, inst_reg, falso)
+  fim
+
+  função stmt_class(ctx, st)
+    declarar parent_reg = nulo
+    se st.pai != nulo entao
+      declarar resp = esse.decl_de(st, esse.res.parent_res)
+      parent_reg = esse.load_res(ctx, resp, st.pai, st)
+    fim
+    declarar metodos_make = []
+    para cada m em st.metodos faca
+      se m.t == "func" entao
+        declarar info = esse.info_de(m)
+        declarar par = esse.lower_callable(m.nome, m.params, m.padroes, m.tipos, m, info, verdadeiro, m.corpo, falso)
+        metodos_make.colocar({name: m.nome, func: par[0], capture_srcs: info.srcs, defaults: par[1]})
+      fim
+    fim
+    declarar defaults_cls = nulo
+    declarar chave_cls = chave_pos_no(st)
+    se contem(chaves(esse.res.class_defaults), chave_cls) entao
+      declarar dinfo = esse.res.class_defaults[chave_cls]
+      declarar campos = []
+      para cada m2 em st.metodos faca
+        se m2.t == "decl" entao
+          campos.colocar([m2.nome, m2.valor, m2])
+        fim
+      fim
+      declarar fid = esse.lower_class_defaults(campos, dinfo)
+      defaults_cls = [fid, dinfo.srcs]
+    fim
+    declarar dst = ctx.fresh()
+    ctx.emit({t: "MakeClass", dst: dst, name: st.nome, parent_name: st.pai, parent_reg: parent_reg, methods: metodos_make, defaults: defaults_cls, l: st.l, c: st.c})
+    declarar resc = esse.decl_de(st, esse.res.decls)
+    esse.store_decl(ctx, resc, st.nome, dst, falso)
+  fim
+
+  função lower_class_defaults(campos, info)
+    declarar id = tamanho(esse.funcs)
+    esse.funcs.colocar(func_padrao())
+    declarar ctx = FnCtx(info.slots, verdadeiro, info.captures)
+    para cada campo_em em campos faca
+      declarar vr = esse.expr(ctx, campo_em[1])
+      declarar tr = ctx.fresh()
+      ctx.emit({t: "LoadLocal", dst: tr, slot: 0})
+      declarar fpos = campo_em[2]
+      ctx.emit({t: "MemberSet", target: tr, name: campo_em[0], src: vr, l: fpos.l, c: fpos.c})
+    fim
+    declarar par = esse.finish_func(ctx)
+    esse.funcs[id] = {name: "<campos>", file: "", param_count: 0, param_is_int: [], shared_slots: computed_shared(ctx.blocks), has_esse: verdadeiro, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
+    retornar id
+  fim
+
+  função stmt_for(ctx, st)
+    declarar item_slot = 0
+    declarar chave = chave_pos_no(st)
+    se contem(chaves(esse.res.loop_vars), chave) entao
+      item_slot = esse.res.loop_vars[chave]
+    fim
+    declarar ir = esse.expr(ctx, st.iter)
+    declarar items_slot = ctx.alloc_slot()
+    declarar idx_slot = ctx.alloc_slot()
+    ctx.emit({t: "IterInit", items_slot: items_slot, idx_slot: idx_slot, src: ir})
+    declarar cabeca = ctx.new_block()
+    declarar corpo_b = ctx.new_block()
+    declarar saida = ctx.new_block()
+    ctx.jump(cabeca)
+    ctx.switch(cabeca)
+    declarar dst = ctx.fresh()
+    ctx.emit({t: "IterAdvance", dst: dst, item_slot: item_slot, items_slot: items_slot, idx_slot: idx_slot})
+    ctx.bloco_atual().term = {t: "Branch", cond: dst, then_b: corpo_b, else_b: saida}
+    ctx.switch(corpo_b)
+    ctx.loops.colocar({break_block: saida, continue_block: cabeca, handler_depth: ctx.handler_depth})
+    esse.stmts(ctx, st.corpo)
+    ctx.loops.estourar()
+    ctx.jump(cabeca)
+    ctx.switch(saida)
+  fim
+
+  função stmt_forrange(ctx, st)
+    declarar var_slot = 0
+    declarar chave = chave_pos_no(st)
+    se contem(chaves(esse.res.loop_vars), chave) entao
+      var_slot = esse.res.loop_vars[chave]
+    fim
+    declarar sr = esse.expr(ctx, st.inicio)
+    declarar er = esse.expr(ctx, st.fim)
+    declarar str_r = nulo
+    se st.passo != nulo entao
+      str_r = esse.expr(ctx, st.passo)
+    senao
+      str_r = ctx.fresh()
+      ctx.emit({t: "ConstInt", dst: str_r, val: 1})
+    fim
+    declarar cur_slot = ctx.alloc_slot()
+    declarar end_slot = ctx.alloc_slot()
+    declarar step_slot = ctx.alloc_slot()
+    ctx.emit({t: "StoreLocal", slot: cur_slot, src: sr})
+    ctx.emit({t: "StoreLocal", slot: end_slot, src: er})
+    ctx.emit({t: "StoreLocal", slot: step_slot, src: str_r})
+    declarar zero_b = ctx.new_block()
+    declarar h_entry = ctx.new_block()
+    declarar h_pos = ctx.new_block()
+    declarar h_neg = ctx.new_block()
+    declarar corpo_b = ctx.new_block()
+    declarar incr_b = ctx.new_block()
+    declarar saida = ctx.new_block()
+    declarar coletor1 = esse.cmp_passos(ctx, step_slot, cur_slot, end_slot, zero_b, h_entry, h_pos, h_neg, corpo_b, saida, st)
+    ctx.switch(zero_b)
+    ctx.emit({t: "FlowErr", details: "passo não pode ser 0", l: st.l, c: st.c, has_pos: verdadeiro})
+    ctx.jump(saida)
+    ctx.switch(h_entry)
+    esse.cmp_passo_ge(ctx, step_slot, h_pos, h_neg, st)
+    declarar ops_h = [["LtEq", h_pos], ["GtEq", h_neg]]
+    para cada par_h em ops_h faca
+      ctx.switch(par_h[1])
+      esse.cmp_cur_end(ctx, cur_slot, end_slot, par_h[0], corpo_b, saida, st)
+    fim
+    ctx.switch(corpo_b)
+    declarar cur_r = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: cur_r, slot: cur_slot})
+    ctx.emit({t: "DeclLocal", slot: var_slot, src: cur_r})
+    ctx.loops.colocar({break_block: saida, continue_block: incr_b, handler_depth: ctx.handler_depth})
+    esse.stmts(ctx, st.corpo)
+    ctx.loops.estourar()
+    ctx.jump(incr_b)
+    ctx.switch(incr_b)
+    declarar ca = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: ca, slot: cur_slot})
+    declarar cb = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: cb, slot: step_slot})
+    declarar cc = ctx.fresh()
+    ctx.emit({t: "Binary", dst: cc, op: "+", l: ca, r: cb, pos: st})
+    ctx.emit({t: "StoreLocal", slot: cur_slot, src: cc})
+    ctx.jump(h_entry)
+    ctx.switch(saida)
+  fim
+
+  função cmp_passos(ctx, step_slot, cur_slot, end_slot, zero_b, h_entry, h_pos, h_neg, corpo_b, saida, st)
+    declarar a = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: a, slot: step_slot})
+    declarar b = ctx.fresh()
+    ctx.emit({t: "ConstInt", dst: b, val: 0})
+    declarar c = ctx.fresh()
+    ctx.emit({t: "Binary", dst: c, op: "==", l: a, r: b, pos: st})
+    ctx.bloco_atual().term = {t: "Branch", cond: c, then_b: zero_b, else_b: h_entry}
+  fim
+
+  função cmp_passo_ge(ctx, step_slot, h_pos, h_neg, st)
+    declarar a = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: a, slot: step_slot})
+    declarar b = ctx.fresh()
+    ctx.emit({t: "ConstInt", dst: b, val: 0})
+    declarar c = ctx.fresh()
+    ctx.emit({t: "Binary", dst: c, op: ">=", l: a, r: b, pos: st})
+    ctx.bloco_atual().term = {t: "Branch", cond: c, then_b: h_pos, else_b: h_neg}
+  fim
+
+  função cmp_cur_end(ctx, cur_slot, end_slot, op, corpo_b, saida, st)
+    declarar a = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: a, slot: cur_slot})
+    declarar b = ctx.fresh()
+    ctx.emit({t: "LoadLocal", dst: b, slot: end_slot})
+    declarar c = ctx.fresh()
+    declarar opsim = "<="
+    se op == "GtEq" entao
+      opsim = ">="
+    fim
+    ctx.emit({t: "Binary", dst: c, op: opsim, l: a, r: b, pos: st})
+    ctx.bloco_atual().term = {t: "Branch", cond: c, then_b: corpo_b, else_b: saida}
+  fim
+
+  função stmt_conferir(ctx, st)
+    declarar cr = esse.expr(ctx, st.cond)
+    declarar ok_b = ctx.new_block()
+    declarar falha_b = ctx.new_block()
+    declarar fim_b = ctx.new_block()
+    ctx.bloco_atual().term = {t: "Branch", cond: cr, then_b: ok_b, else_b: falha_b}
+    ctx.switch(ok_b)
+    ctx.jump(fim_b)
+    ctx.switch(falha_b)
+    declarar nr = nulo
+    se st.nome != nulo entao
+      nr = esse.expr(ctx, st.nome)
+    senao
+      nr = ctx.fresh()
+      ctx.emit({t: "ConstStr", dst: nr, val: "Erro em Tempo de Execução"})
+    fim
+    declarar mr = nulo
+    se st.msg != nulo entao
+      mr = esse.expr(ctx, st.msg)
+    senao
+      mr = ctx.fresh()
+      ctx.emit({t: "ConstStr", dst: mr, val: "Conferência falhou"})
+    fim
+    ctx.emit({t: "RaiseErr", name_reg: nr, details_reg: mr, l: st.l, c: st.c})
+    ctx.jump(fim_b)
+    ctx.switch(fim_b)
+  fim
+
+  função stmt_try(ctx, st)
+    declarar fim_b = ctx.new_block()
+    declarar captura_b = ctx.new_block()
+    declarar err_reg = ctx.fresh()
+    ctx.emit({t: "PushHandler", catch_block: captura_b, err_reg: err_reg})
+    ctx.handler_depth += 1
+    declarar depth_at_try = ctx.handler_depth - 1
+    esse.stmts(ctx, st.corpo)
+    se ctx.handler_depth > depth_at_try entao
+      ctx.open_block()
+      ctx.emit({t: "PopHandler"})
+      ctx.handler_depth -= 1
+    fim
+    ctx.jump(fim_b)
+    ctx.switch(captura_b)
+    declarar chave = chave_pos_no(st)
+    se contem(chaves(esse.res.catch_vars), chave) entao
+      ctx.emit({t: "DeclLocal", slot: esse.res.catch_vars[chave], src: err_reg})
+    fim
+    esse.stmts(ctx, st.bloco_capturar)
+    ctx.jump(fim_b)
+    ctx.switch(fim_b)
+  fim
+
+  função stmt_switch(ctx, st)
+    declarar vr = esse.expr(ctx, st.expr)
+    declarar fim_b = ctx.new_block()
+    para cada par_caso em st.casos faca
+      declarar caso_b = ctx.new_block()
+      declarar prox_b = ctx.new_block()
+      declarar cver = esse.expr(ctx, par_caso[0])
+      declarar dst = ctx.fresh()
+      declarar cv_no = par_caso[0]
+      ctx.emit({t: "Binary", dst: dst, op: "==", l: vr, r: cver, pos: cv_no})
+      ctx.bloco_atual().term = {t: "Branch", cond: dst, then_b: caso_b, else_b: prox_b}
+      ctx.switch(caso_b)
+      esse.stmts(ctx, par_caso[1])
+      ctx.jump(fim_b)
+      ctx.switch(prox_b)
+    fim
+    se st.padrao != nulo entao
+      esse.stmts(ctx, st.padrao)
+    fim
+    ctx.jump(fim_b)
+    ctx.switch(fim_b)
+  fim
+
+  função stmt_break(ctx, st, eh_continuar)
+    se tamanho(ctx.loops) == 0 entao
+      declarar det = "'continuar' fora de laço"
+      se nao eh_continuar entao
+        det = "'quebrar' fora de laço"
+      fim
+      ctx.emit({t: "FlowErr", details: det, l: st.l, c: st.c, has_pos: verdadeiro})
+      retornar
+    fim
+    declarar lac = ctx.loops[tamanho(ctx.loops) - 1]
+    declarar alvo = lac.break_block
+    se eh_continuar entao
+      alvo = lac.continue_block
+    fim
+    declarar pops = ctx.handler_depth - lac.handler_depth
+    se pops > 0 entao
+      ctx.emit({t: "PopHandlers", count: pops})
+      ctx.handler_depth -= pops
+    fim
+    ctx.bloco_atual().term = {t: "Jump", b: alvo}
+  fim
+
+  função expr(ctx, no)
+    declarar t = no.t
+    se t == "int" entao
+      declarar d1 = ctx.fresh()
+      ctx.emit({t: "ConstInt", dst: d1, val: no.v})
+      retornar d1
+    fim
+    se t == "float" entao
+      declarar d2 = ctx.fresh()
+      ctx.emit({t: "ConstFloat", dst: d2, val: no.v})
+      retornar d2
+    fim
+    se t == "str" entao
+      declarar d3 = ctx.fresh()
+      ctx.emit({t: "ConstStr", dst: d3, val: no.v})
+      retornar d3
+    fim
+    se t == "bool" entao
+      declarar d4 = ctx.fresh()
+      ctx.emit({t: "ConstBool", dst: d4, val: no.v})
+      retornar d4
+    fim
+    se t == "nulo" entao
+      declarar d5 = ctx.fresh()
+      ctx.emit({t: "ConstNull", dst: d5})
+      retornar d5
+    fim
+    se t == "var" entao
+      declarar resv = esse.decl_de(no, esse.res.vars)
+      retornar esse.load_res(ctx, resv, no.nome, no)
+    fim
+    se t == "super" entao
+      declarar src = {t: "None"}
+      se ctx.has_esse entao
+        src = {t: "Local0"}
+      senao
+        declarar idxe = -1
+        declarar ii2 = 0
+        enquanto ii2 < tamanho(ctx.captures) faca
+          se ctx.captures[ii2] == "esse" entao
+            idxe = ii2
+            quebrar
+          fim
+          ii2 += 1
+        fim
+        se idxe >= 0 entao
+          src = {t: "Capture", idx: idxe}
+        fim
+      fim
+      declarar d6 = ctx.fresh()
+      ctx.emit({t: "LoadSuper", dst: d6, src: src, l: no.l, c: no.c})
+      retornar d6
+    fim
+    se t == "un" entao
+      declarar ru = esse.expr(ctx, no.expr)
+      declarar du = ctx.fresh()
+      ctx.emit({t: "Unary", dst: du, op: no.op, src: ru, l: no.l, c: no.c})
+      retornar du
+    fim
+    se t == "bin" entao
+      retornar esse.expr_bin(ctx, no)
+    fim
+    se t == "assign" entao
+      declarar rav = esse.expr(ctx, no.valor)
+      declarar resa2 = esse.decl_de(no, esse.res.assigns)
+      esse.store_res(ctx, resa2, no.nome, rav, no)
+      declarar da = ctx.fresh()
+      ctx.emit({t: "Copy", dst: da, src: rav})
+      retornar da
+    fim
+    se t == "call" entao
+      retornar esse.expr_call(ctx, no)
+    fim
+    se t == "list" entao
+      declarar regs = []
+      para cada it em no.itens faca
+        regs.colocar(esse.expr(ctx, it))
+      fim
+      declarar dl = ctx.fresh()
+      ctx.emit({t: "MakeList", dst: dl, items: regs})
+      retornar dl
+    fim
+    se t == "dict" entao
+      declarar pares_r = []
+      para cada par em no.pares faca
+        declarar kr = esse.expr(ctx, par[0])
+        declarar vr3 = esse.expr(ctx, par[1])
+        pares_r.colocar([kr, vr3])
+      fim
+      declarar dd = ctx.fresh()
+      ctx.emit({t: "MakeDict", dst: dd, pairs: pares_r, l: no.l, c: no.c})
+      retornar dd
+    fim
+    se t == "index" entao
+      declarar tr3 = esse.expr(ctx, no.alvo)
+      declarar ir3 = esse.expr(ctx, no.indice)
+      declarar di = ctx.fresh()
+      ctx.emit({t: "IndexGet", dst: di, target: tr3, index: ir3, l: no.l, c: no.c})
+      retornar di
+    fim
+    se t == "member" entao
+      declarar tr4 = esse.expr(ctx, no.alvo)
+      declarar dm = ctx.fresh()
+      ctx.emit({t: "MemberGet", dst: dm, target: tr4, name: no.nome, l: no.l, c: no.c})
+      retornar dm
+    fim
+    se t == "lambda" entao
+      declarar info_l = esse.info_de(no)
+      declarar par_l = esse.lower_callable("<lambda>", no.params, no.padroes, no.tipos, no, info_l, falso, no.corpo, verdadeiro)
+      retornar esse.make_func_instr(ctx, par_l[0], info_l.srcs, par_l[1], "<lambda>")
+    fim
+    declarar dx = ctx.fresh()
+    ctx.emit({t: "ConstNull", dst: dx})
+    retornar dx
+  fim
+
+  função expr_bin(ctx, no)
+    se no.op == "e" entao
+      declarar l = esse.expr(ctx, no.esq)
+      declarar resultado = ctx.fresh()
+      declarar rhs_b = ctx.new_block()
+      declarar falso_b = ctx.new_block()
+      declarar fim_b = ctx.new_block()
+      ctx.bloco_atual().term = {t: "Branch", cond: l, then_b: rhs_b, else_b: falso_b}
+      ctx.switch(falso_b)
+      ctx.emit({t: "Copy", dst: resultado, src: l})
+      ctx.jump(fim_b)
+      ctx.switch(rhs_b)
+      declarar r = esse.expr(ctx, no.dir)
+      ctx.emit({t: "Copy", dst: resultado, src: r})
+      ctx.jump(fim_b)
+      ctx.switch(fim_b)
+      retornar resultado
+    fim
+    se no.op == "ou" entao
+      declarar l2 = esse.expr(ctx, no.esq)
+      declarar resultado2 = ctx.fresh()
+      declarar verdade_b = ctx.new_block()
+      declarar rhs_b2 = ctx.new_block()
+      declarar fim_b2 = ctx.new_block()
+      ctx.bloco_atual().term = {t: "Branch", cond: l2, then_b: verdade_b, else_b: rhs_b2}
+      ctx.switch(verdade_b)
+      ctx.emit({t: "Copy", dst: resultado2, src: l2})
+      ctx.jump(fim_b2)
+      ctx.switch(rhs_b2)
+      declarar r2 = esse.expr(ctx, no.dir)
+      ctx.emit({t: "Copy", dst: resultado2, src: r2})
+      ctx.jump(fim_b2)
+      ctx.switch(fim_b2)
+      retornar resultado2
+    fim
+    declarar lb = esse.expr(ctx, no.esq)
+    declarar rb = esse.expr(ctx, no.dir)
+    declarar db = ctx.fresh()
+    ctx.emit({t: "Binary", dst: db, op: no.op, l: lb, r: rb, pos: no})
+    retornar db
+  fim
+
+  função expr_call(ctx, no)
+    se no.f.t == "member" entao
+      declarar alvo_m = no.f
+      declarar nome_m = alvo_m.nome
+      declarar eh_map = nome_m == "map" ou nome_m == "mapear"
+      declarar eh_filtro = nome_m == "filtrar" ou nome_m == "filter"
+      se (eh_map ou eh_filtro) e tamanho(no.args) != 0 entao
+        declarar trm = esse.expr(ctx, alvo_m.alvo)
+        declarar frm = esse.expr(ctx, no.args[0])
+        declarar dm2 = ctx.fresh()
+        ctx.emit({t: "MapCall", dst: dm2, target: trm, name: nome_m, func_arg: frm, filter: eh_filtro, l: no.l, c: no.c})
+        retornar dm2
+      fim
+      declarar trm2 = esse.expr(ctx, alvo_m.alvo)
+      declarar crm = ctx.fresh()
+      ctx.emit({t: "MemberGet", dst: crm, target: trm2, name: nome_m, l: alvo_m.l, c: alvo_m.c})
+      declarar arg_regs = []
+      para cada a em no.args faca
+        arg_regs.colocar(esse.expr(ctx, a))
+      fim
+      declarar dcm = ctx.fresh()
+      ctx.emit({t: "Call", dst: dcm, callee: crm, args: arg_regs, l: no.l, c: no.c})
+      retornar dcm
+    fim
+    declarar crc = esse.expr(ctx, no.f)
+    declarar arg_regs2 = []
+    para cada a2 em no.args faca
+      arg_regs2.colocar(esse.expr(ctx, a2))
+    fim
+    declarar dcc = ctx.fresh()
+    ctx.emit({t: "Call", dst: dcc, callee: crc, args: arg_regs2, l: no.l, c: no.c})
+    retornar dcc
+  fim
+fim
+
+funcao compilar_ast(stmts, arquivo)
+  declarar res = resolver_programa(stmts)
+  declarar lw = Lowerer(res)
+  lw.funcs.colocar(func_padrao())
+  declarar ctx0 = FnCtx(res.main_slots, falso, [])
+  lw.stmts(ctx0, stmts)
+  declarar ret = lw.finish_func(ctx0)
+  lw.funcs[0] = {name: "<main>", file: "", param_count: 0, param_is_int: [], shared_slots: computed_shared(ctx0.blocks), has_esse: falso, num_slots: ret[0], num_regs: ret[1], captures: [], blocks: ctx0.blocks}
+  retornar {file: arquivo, functions: lw.funcs, res: res}
+fim
