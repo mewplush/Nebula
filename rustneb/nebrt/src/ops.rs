@@ -208,6 +208,31 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                     _ => Err(NebError::runtime(format!("String não tem membro '{}'", name), file, Some(pos)))
                 }
             }
+            Value::Class(class) => {
+                // Método estático: chamado na classe (`Arquivo.ler(...)`).
+                // Sem `esse` como 1º parâmetro é estático; com `esse`, é de instância.
+                let mut cur: Option<Rc<Class>> = Some(class.clone());
+                while let Some(c) = cur {
+                    if let Some(m) = c.methods.get(name) {
+                        if m.params.first().map(|s| s.as_str()) == Some("esse") {
+                            return Err(NebError::runtime(format!("O método '{}' de '{}' é de instância: chame-o numa instância (método estático não declara 'esse')", name, c.name), file, Some(pos)));
+                        }
+                        return Ok(Value::Func(m.clone()));
+                    }
+                    if let Some(m) = c.ir_methods.get(name) {
+                        return Ok(Value::IRClosure(Rc::new(IRClosure {
+                            name: name.to_string(), module: m.module, func: m.func,
+                            captures: m.captures.clone(), default_closures: m.default_closures.clone(),
+                            bound: None, globals: m.globals.clone(),
+                        })));
+                    }
+                    if let Some(m) = c.native_methods.get(name) {
+                        return Ok(Value::NativeClosure(m.clone()));
+                    }
+                    cur = c.parent.clone();
+                }
+                Err(NebError::runtime(format!("A classe '{}' não tem o método estático '{}'", class.name, name), file, Some(pos)))
+            }
             _ => Err(NebError::runtime(format!("Valor não possui membro '{}'", name), file, Some(pos))),
         }
     }

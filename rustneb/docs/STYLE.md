@@ -136,3 +136,16 @@ Não há tipo opcional na linguagem: ausência é `nulo`. Convenções:
   `depreciado em favor de f()` na doc — remoção só em major.
 - Mudança de semântica em função existente exige entrada em
   `stdlib/STATUS.md` (bugs/diferenças) **antes** do merge, com teste novo.
+
+# 10. Author Comments
+- Priorizar grandemente a utilização de classes para criação dessas livrarias,
+  para isso, precisamos de Static Classes and Methods. Por exemplo, ao invés de `ler_arquivo` e `escrever_arquivo`, cria-se `arquivo.ler(), arquivo.escrever()`;
+  Isso gera simplicidade e organização. Isso conta para Nativos e Nebula. Tenda a querer criar mais em Nebula, pois isso serve como Benchmark das suas proprias capacidades.
+- Implementação (2026-12-08): método **sem `esse` como 1º parâmetro é
+  estático** — chamado na classe (`Texto.dividir(s, ",")`, `Arquivo.ler(p)`),
+  nos três motores e no nebforge. Método com `esse` continua de instância;
+  chamá-lo pela classe é erro em tempo de execução (mensagem clara no
+  interpretador; nos demais motores, `esse` fica `nulo` e o erro aparece ao
+  usar o `esse`). Não há palavra-chave `estatico` (ainda). Os globais
+  antigos (`ler_arquivo` etc.) seguem como núcleo/compatibilidade; a API
+  pública nova das bibliotecas é a classe.

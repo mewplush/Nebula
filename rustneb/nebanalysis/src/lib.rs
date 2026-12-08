@@ -102,6 +102,9 @@ pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Opt
     if let Ok(val) = std::env::var("NEB_STDLIB") {
         for d in std::env::split_paths(&val) { dirs.push(d); }
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() { dirs.push(dir.join("stdlib")); }
+    }
     for base in &dirs {
         for ext in ["neb", "modneb"] {
             let cand = base.join(format!("{}.{}", module, ext));

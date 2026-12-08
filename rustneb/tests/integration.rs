@@ -60,6 +60,8 @@ fn check_all(mode: &str) -> (usize, Vec<String>) {
             };
 
             let mut cmd = Command::new(NEB_BIN);
+            // Módulos da stdlib (rustneb/stdlib) resolvem via NEB_STDLIB nos testes.
+            cmd.env("NEB_STDLIB", Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"));
             cmd.arg("run");
             match mode {
                 "ir" => { cmd.arg("--ir"); }

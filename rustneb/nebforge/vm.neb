@@ -831,6 +831,13 @@ classe VM
   fim
 
   função membro_get(alvo, name, l, c)
+    se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "classe" entao
+      declarar achado_cls = esse.achar_metodo(alvo, name)
+      se achado_cls != nulo entao
+        retornar esse.closure_metodo(achado_cls[0], achado_cls[1], nulo)
+      fim
+      falha_rt("A classe '" + alvo.name + "' não tem o método estático '" + name + "'", l, c)
+    fim
     se eh_dict_vm(alvo) e alvo.__vm_tipo__ == "super" entao
       declarar achado = esse.achar_metodo(alvo.klass_pai, name)
       se achado != nulo entao

@@ -1,0 +1,347 @@
+# valores.neb — coleções e valores opcionais/restritos em Nebula
+# Observação: "outro" é palavra reservada, por isso os parâmetros se chamam "alvo".
+
+função eh_opcional(x)
+    retornar tipo(x) em ["ValorOpcional", "NúmeroOpcional", "TextoOpcional", "BooleanoOpcional", "ListaOpcional"]
+fim
+
+# ---------------------------------------------------------------
+# Mesa: coleção sem repetidos (preserva a ordem de inserção)
+# ---------------------------------------------------------------
+classe Mesa
+    declarar __valores: lista = []
+
+    construtor(esse, valores: lista[qualquer] = [])
+        esse.__valores = []
+        para cada x em valores
+            esse.add(x)
+        fim
+    fim
+
+    função add usando (esse, val)
+        se val em esse.__valores
+            retornar
+        fim
+        esse.__valores.colocar(val)
+    fim
+
+    função remover_valor usando (esse, val)
+        retornar esse.__valores.remover(val)
+    fim
+
+    função contem usando (esse, val)
+        retornar val em esse.__valores
+    fim
+
+    função tamanho usando (esse)
+        retornar tamanho(esse.__valores)
+    fim
+
+    função vazia usando (esse)
+        retornar tamanho(esse.__valores) == 0
+    fim
+
+    função str usando (esse) => str(esse.__valores)
+
+    função igual_a usando (esse, alvo)
+        retornar esse.__valores == alvo.__valores
+    fim
+
+    função somar usando (esse, alvo)
+        se tipo(alvo) == tipo(esse)
+            para cada x em alvo.__valores
+                esse.add(x)
+            fim
+        senão
+            esse.add(alvo)
+        fim
+        retornar esse
+    fim
+
+    função paraLista usando (esse)
+        declarar copia = []
+        para cada x em esse.__valores
+            copia.colocar(x)
+        fim
+        retornar copia
+    fim
+
+    função ordenar usando (esse)
+        esse.__valores = esse.__valores.ordenar()
+        retornar esse.__valores
+    fim
+
+    função map usando (esse, fun: função) -> Mesa
+        declarar saida = []
+        para cada x em esse.__valores
+            saida.colocar(fun(x))
+        fim
+        retornar Mesa(saida)
+    fim
+
+    função filtrar usando (esse, fun: função) -> Mesa
+        declarar saida = []
+        para cada x em esse.__valores
+            se fun(x)
+                saida.colocar(x)
+            fim
+        fim
+        retornar Mesa(saida)
+    fim
+
+    função editarTodos usando (esse, fun: função)
+        esse.__valores = esse.map(fun).paraLista()
+        retornar esse
+    fim
+fim
+
+# ---------------------------------------------------------------
+# ValorOpcional: valor de um tipo ou nulo
+# ---------------------------------------------------------------
+classe ValorOpcional
+    construtor(esse, type: string, x = nulo)
+        conferir tipo(x) == type ou tipo(x) == "nulo" usando "Erro de Valor" detalhes "Esperava-se ${type} ou nulo"
+        esse.__val = x
+    fim
+
+    função existe usando (esse) -> booleano => esse.__val != nulo
+
+    função valor usando (esse) => esse.__val
+
+    função valor_ou usando (esse, padrao)
+        se esse.existe()
+            retornar esse.__val
+        fim
+        retornar padrao
+    fim
+
+    função definir usando (esse, x)
+        se x != nulo e tipo(x) != tipo(esse.__val) e esse.__val != nulo
+            levantar "Erro de Valor", "Tipo incompatível: ${tipo(x)}"
+        fim
+        esse.__val = x
+        retornar esse
+    fim
+
+    função limpar_valor usando (esse)
+        esse.__val = nulo
+        retornar esse
+    fim
+
+    # Operação binária com tratamento de ausência.
+    #  op: "+", "*" ou "/"
+    função __operar usando (esse, alvo, op)
+        declarar a_existe = esse.existe()
+        declarar b = alvo
+        declarar b_existe = alvo != nulo
+        se eh_opcional(alvo)
+            b_existe = alvo.existe()
+            b = alvo.valor()
+        fim
+
+        se não a_existe
+            se op == "/"
+                retornar 0
+            fim
+            se b_existe
+                retornar b
+            fim
+            retornar 0
+        fim
+
+        se não b_existe
+            retornar esse.__val
+        fim
+
+        comparar op
+            caso "+"
+                retornar esse.__val + b
+            caso "*"
+                retornar esse.__val * b
+            outro
+                retornar esse.__val / b
+        fim
+    fim
+
+    função somar usando (esse, alvo)
+        retornar esse.__operar(alvo, "+")
+    fim
+
+    função multiplicar usando (esse, alvo)
+        retornar esse.__operar(alvo, "*")
+    fim
+
+    função dividir usando (esse, alvo)
+        retornar esse.__operar(alvo, "/")
+    fim
+fim
+
+classe NúmeroOpcional extende ValorOpcional
+    declarar __val: número ou nulo = nulo
+
+    construtor(esse, x = nulo)
+        super.construtor("número", x)
+    fim
+
+    função existe usando (esse)
+        retornar tipo(esse.__val) == "número"
+    fim
+
+    função texto usando (esse) => str(esse.__val)
+fim
+
+# ---------------------------------------------------------------
+# NOVOS VALORES
+# ---------------------------------------------------------------
+classe TextoOpcional extende ValorOpcional
+    construtor(esse, x = nulo)
+        super.construtor("string", x)
+    fim
+
+    função tamanho usando (esse)
+        se esse.existe()
+            retornar tamanho(esse.__val)
+        fim
+        retornar 0
+    fim
+
+    função maiusculo usando (esse)
+        se esse.existe()
+            retornar maiusculo(esse.__val)
+        fim
+        retornar ""
+    fim
+
+    função minusculo usando (esse)
+        se esse.existe()
+            retornar minusculo(esse.__val)
+        fim
+        retornar ""
+    fim
+
+    função multiplicar usando (esse, alvo)
+        levantar "Erro de Operação", "TextoOpcional não suporta multiplicar"
+    fim
+
+    função dividir usando (esse, alvo)
+        levantar "Erro de Operação", "TextoOpcional não suporta dividir"
+    fim
+
+    função texto usando (esse) => esse.valor_ou("")
+fim
+
+classe BooleanoOpcional extende ValorOpcional
+    construtor(esse, x = nulo)
+        super.construtor("booleano", x)
+    fim
+
+    função negar usando (esse)
+        se esse.existe()
+            retornar BooleanoOpcional(não esse.__val)
+        fim
+        retornar BooleanoOpcional()
+    fim
+
+    função verdadeiro_ou usando (esse, padrao)
+        retornar esse.valor_ou(padrao)
+    fim
+
+    função somar usando (esse, alvo)
+        levantar "Erro de Operação", "BooleanoOpcional não suporta somar"
+    fim
+
+    função multiplicar usando (esse, alvo)
+        levantar "Erro de Operação", "BooleanoOpcional não suporta multiplicar"
+    fim
+
+    função dividir usando (esse, alvo)
+        levantar "Erro de Operação", "BooleanoOpcional não suporta dividir"
+    fim
+
+    função texto usando (esse) => str(esse.__val)
+fim
+
+classe ListaOpcional extende ValorOpcional
+    construtor(esse, x = nulo)
+        super.construtor("lista", x)
+    fim
+
+    função tamanho usando (esse)
+        se esse.existe()
+            retornar tamanho(esse.__val)
+        fim
+        retornar 0
+    fim
+
+    função adicionar_item usando (esse, item)
+        se não esse.existe()
+            esse.__val = []
+        fim
+        esse.__val.colocar(item)
+        retornar esse
+    fim
+
+    função multiplicar usando (esse, alvo)
+        levantar "Erro de Operação", "ListaOpcional não suporta multiplicar"
+    fim
+
+    função dividir usando (esse, alvo)
+        levantar "Erro de Operação", "ListaOpcional não suporta dividir"
+    fim
+
+    função texto usando (esse) => str(esse.valor_ou([]))
+fim
+# ---------------------------------------------------------------
+# Valores restritos
+# ---------------------------------------------------------------
+classe StringLiteral
+    construtor(esse, opções)
+        conferir tipo(opções) == "lista" detalhes "Opções precisa ser uma lista"
+        esse.opções = opções
+        esse.lit = nulo
+    fim
+
+    função definir usando (esse, stringLit)
+        conferir esse.opções.procurar(stringLit) >= 0 detalhes "String não faz parte das opções disponíveis do String Literal"
+        esse.lit = stringLit
+        retornar esse
+    fim
+
+    função valor usando (esse)
+        retornar esse.lit
+    fim
+
+    função texto usando (esse) => str(esse.lit)
+fim
+
+classe IntervaloNumérico
+    construtor(esse, minimo, maximo)
+        conferir minimo <= maximo detalhes "O mínimo não pode ser maior que o máximo"
+        esse.minimo = minimo
+        esse.maximo = maximo
+        esse.atual = minimo
+    fim
+
+    função definir usando (esse, x)
+        conferir x >= esse.minimo e x <= esse.maximo detalhes "Valor fora do intervalo ${esse.minimo}..${esse.maximo}"
+        esse.atual = x
+        retornar esse
+    fim
+
+    função ajustar usando (esse, x)
+        se x < esse.minimo
+            esse.atual = esse.minimo
+        senão se x > esse.maximo
+            esse.atual = esse.maximo
+        senão
+            esse.atual = x
+        fim
+        retornar esse
+    fim
+
+    função valor usando (esse)
+        retornar esse.atual
+    fim
+
+    função texto usando (esse) => str(esse.atual)
+fim

@@ -4,11 +4,13 @@ Estado em 2026-12-08. Auditoria completa: `../docs/STDLIB_AUDIT.md`.
 Regras de estilo: `../docs/STYLE.md`. Desenho nativo: `../docs/NATIVE_MODULES.md`.
 Concorrência: `../docs/CONCURRENCY.md`.
 
-- **Sub-estágio atual:** 10.0 (auditoria + desenhos) — aguardando aprovação
-  dos desenhos e das questões Q1–Q8 antes de escrever qualquer biblioteca.
-- **Ainda não existe** pasta `stdlib/` com código; a "stdlib" atual são os
-  nativos em `nebrt/src/builtins.rs` + membros em `nebrt/src/ops.rs`
-  (63 nomes globais; ver auditoria §1).
+- **Sub-estágio atual:** 10.1 em andamento — desenho aprovado em 2026-12-08
+  (com a nota do autor no `STYLE.md` §10: bibliotecas como classes
+  utilitárias, métodos estáticos, núcleo em Nebula quando der).
+- **Existe** `stdlib/` com código: `texto.neb` (classe `Texto`). O restante
+  da superfície atual continua sendo os nativos em `nebrt/src/builtins.rs`
+  + membros em `nebrt/src/ops.rs` (63 nomes globais; ver auditoria §1),
+  que viram núcleo/compatibilidade sob as classes.
 
 ## Ordem de tiers (dependência permitida: só do mesmo tier ou inferior)
 
@@ -30,16 +32,23 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
   `docs/CONCURRENCY.md`, este `STATUS.md`.
 - Baseline prévia: suíte completa verde em 2026-12-08 (antes dos docs) e
   bootstrap S2 == S3 verificado no Stage 9; re-verificação na entrega do 10.0.
+- Métodos estáticos por convenção (sem `esse` = estático, chamado na
+  classe) nos três motores + nebforge (`vm.neb`); ver `STYLE.md` §10.
+- `texto` (10.1): classe `Texto` em `stdlib/texto.neb` sobre os nativos
+  existentes + `repetir`/`preencher`/`preencher_esquerda`/`contar` novos.
+  Golden `tests/test_stdlib_texto.*` nos três motores.
+- Distribuição: `build.rs` copia `stdlib/*.neb` ao lado do executável;
+  instalador inclui `stdlib\`; harness de testes usa `NEB_STDLIB`.
 
 ## Próximo trabalho
 
-1. Aprovação de Q1–Q8 (abaixo).
-2. Infraestrutura pré-10.1 (decidida no desenho nativo): registro único de
-   specs (`NativeSpec`) consumido pelos motores e pelo LSP, fim das listas
-   manuais de built-ins. **Não** é biblioteca nova — é pré-requisito.
-3. 10.1 uma biblioteca por vez (`texto` primeiro, por ter mais superfície
-   já existente), cada uma com API/erros/divisão apresentados e aprovados
-   antes da implementação.
+1. 10.1 continua: `matematica`, depois `colecoes` (com a versão completa do
+   esboço `docs/valores.neb`: `Mesa`/opcionais como classes — Q4 decide-se
+   lá), `erros`, `bytes`. Uma por vez, com golden nos três motores.
+2. Infraestrutura adiada (não bloqueia Nebula): registro único de specs
+   (`NativeSpec`) do desenho nativo — vira pré-requisito dos módulos
+   nativos do Tier 2/3. Q1–Q8 seguem como registro; as decisões tomadas
+   até aqui estão anotadas junto de cada uma.
 
 ## Questões abertas (bloqueiam o item indicado)
 
