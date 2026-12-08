@@ -8,3 +8,7 @@ name = "nebrt"
 path = "src/lib.rs"
 
 [dependencies]
+# regex: motor de expressões regulares puro-Rust (sem C), multiplataforma.
+regex = "1"
+# flate2: DEFLATE/zlib puro-Rust (backend miniz_oxide), sem C.
+flate2 = "1"

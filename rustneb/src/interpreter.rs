@@ -407,7 +407,7 @@ impl Interpreter {
     fn call_value(&mut self, cal: Value, argv: Vec<Value>, pos: Pos) -> IResult {
         match cal {
             Value::Func(func) => self.call_func(&func, argv, None, pos),
-            Value::Native(f) => f(argv).map_err(|msg| NebError::runtime(msg, &self.file, Some(pos))),
+            Value::Native(f) => f(argv).map_err(|e| e.to_neb_error(&self.file, Some(pos))),
             Value::Class(class) => {
                 let inst = Rc::new(RefCell::new(Instance { class: class.clone(), fields: HashMap::new() }));
                 // valores padrão dos campos: da classe mais antiga para a mais nova

@@ -484,9 +484,10 @@ pub unsafe extern "C" fn rt_call(callee: *const TValue, args: *const TValue, len
             }
             match f(argv) {
             Ok(v) => write_out(out, v),
-            Err(m) => {
+            Err(e) => {
                 let pos = cur_pos();
-                with_file(|fl| set_last_error_parts("Erro em Tempo de Execução", &m, fl, pos.line as i64, pos.col as i64));
+                let (ename, edetails) = e.parts();
+                with_file(|fl| set_last_error_parts(&ename, &edetails, fl, pos.line as i64, pos.col as i64));
                 RT_ERR
             }
             }

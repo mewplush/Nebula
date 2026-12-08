@@ -136,11 +136,11 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                     }))) }
                     "estourar" | "pop" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |args| {
                         let mut items = list.borrow_mut();
-                        if items.is_empty() { return Err("estourar() de lista vazia".to_string()); }
+                        if items.is_empty() { return Err(NativeError::Msg("estourar() de lista vazia".to_string())); }
                         let idx = if args.is_empty() { items.len() - 1 } else {
                             let i = a_int(&args, 0)?; let n = items.len() as i64;
                             let ix = if i < 0 { i + n } else { i };
-                            if ix < 0 || ix >= n { return Err("Índice fora do intervalo".to_string()); }
+                            if ix < 0 || ix >= n { return Err(NativeError::Msg("Índice fora do intervalo".to_string())); }
                             ix as usize
                         };
                         Ok(items.remove(idx))

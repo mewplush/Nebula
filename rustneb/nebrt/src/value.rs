@@ -3,6 +3,42 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use crate::ast::{Expr, Stmt};
+use crate::error::{NebError, Pos};
+
+/// Erro devolvido por funções nativas: simples (`Msg`, vira o erro de
+/// runtime genérico de sempre) ou nomeado (`Typed`, o campo `tipo` do
+/// dict do `capturar` recebe o nome — ex.: "Erro de Arquivo").
+#[derive(Debug, Clone)]
+pub enum NativeError {
+    Msg(String),
+    Typed { name: String, details: String },
+}
+
+impl NativeError {
+    pub fn msg(e: impl Into<String>) -> Self { NativeError::Msg(e.into()) }
+    pub fn typed(name: &str, details: impl Into<String>) -> Self {
+        NativeError::Typed { name: name.to_string(), details: details.into() }
+    }
+    /// (nome, detalhes) para a ABI/FFI.
+    pub fn parts(&self) -> (String, String) {
+        match self {
+            NativeError::Msg(m) => ("Erro em Tempo de Execução".to_string(), m.clone()),
+            NativeError::Typed { name, details } => (name.clone(), details.clone()),
+        }
+    }
+    pub fn to_neb_error(&self, file: &str, pos: Option<Pos>) -> NebError {
+        match self {
+            NativeError::Msg(m) => NebError::runtime(m.clone(), file, pos),
+            NativeError::Typed { name, details } => NebError::new(name, details.clone(), file, pos),
+        }
+    }
+}
+
+impl From<String> for NativeError {
+    fn from(s: String) -> Self { NativeError::Msg(s) }
+}
+
+pub type NativeResult = Result<Value, NativeError>;
 
 #[derive(Clone)]
 pub enum Value {
@@ -14,7 +50,7 @@ pub enum Value {
     List(Rc<RefCell<Vec<Value>>>),
     Dict(Rc<RefCell<DictVal>>),
     Func(Rc<Func>),
-    Native(Rc<dyn Fn(Vec<Value>) -> Result<Value, String>>),
+    Native(Rc<dyn Fn(Vec<Value>) -> NativeResult>),
     Instance(Rc<RefCell<Instance>>),
     Class(Rc<Class>),
     SuperInst(Rc<RefCell<Instance>>, Rc<Class>), // (instance, parent_class)

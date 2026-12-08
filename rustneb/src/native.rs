@@ -1736,7 +1736,7 @@ impl NativeInterp {
             Value::NativeClosure(c) => self.exec_native(&c, args, pos),
             Value::Native(f) => {
                 let file = self.program.main_file.to_string();
-                f(args).map_err(|m| NebError::runtime(m, &file, Some(pos)))
+                f(args).map_err(|e| e.to_neb_error(&file, Some(pos)))
             }
             Value::IRClosure(_) | Value::Func(_) => Err(NebError::runtime(
                 "chamada de função não suportada no backend nativo",
