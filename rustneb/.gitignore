@@ -1,3 +1,5 @@
 /target/
 *.exe
 benches/_big.neb
+vscode-nebula/node_modules/
+vscode-nebula/*.vsix

@@ -1,0 +1,56 @@
+{
+  "comments": {
+    "lineComment": "#"
+  },
+  "brackets": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"]
+  ],
+  "autoClosingPairs": [
+    { "open": "(", "close": ")" },
+    { "open": "[", "close": "]" },
+    { "open": "{", "close": "}" },
+    { "open": "\"", "close": "\"", "notIn": ["string"] }
+  ],
+  "surroundingPairs": [
+    ["(", ")"],
+    ["[", "]"],
+    ["{", "}"],
+    ["\"", "\""]
+  ],
+  "indentationRules": {
+    "increaseIndentPattern": "^\\s*(se|enquanto|para|tentar|classe|enum|função|funcao|construtor|caminhando|comparar)\\b.*$",
+    "decreaseIndentPattern": "^\\s*(fim|senão|senao|capturar|capturar\\s|caso|outro)\\b.*$"
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*(se|enquanto|para cada|caminhando|comparar)\\b.*(então|entao|faça|faca)\\s*$",
+      "action": { "indent": "indent" }
+    },
+    {
+      "beforeText": "^\\s*(tentar|classe|enum)\\s*$",
+      "action": { "indent": "indent" }
+    },
+    {
+      "beforeText": "^\\s*(função|funcao|construtor)\\b[^\\n]*\\([^)]*\\)\\s*(->\\s*\\w+)?\\s*$",
+      "action": { "indent": "indent" }
+    },
+    {
+      "beforeText": "^\\s*(senão|senao|capturar|caso|outro)\\b.*$",
+      "action": { "indent": "outdent" }
+    },
+    {
+      "beforeText": "^\\s*fim\\s*$",
+      "afterText": "^\\s*fim\\s*$",
+      "action": { "indent": "none" }
+    }
+  ],
+  "wordPattern": "[\\wÀ-ÿ]+",
+  "folding": {
+    "markers": {
+      "start": "^\\s*(se|enquanto|para|tentar|classe|enum|função|funcao|construtor|caminhando|comparar)\\b",
+      "end": "^\\s*fim\\b"
+    }
+  }
+}

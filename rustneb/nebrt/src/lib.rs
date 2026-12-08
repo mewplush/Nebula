@@ -8,6 +8,7 @@ pub mod ast;
 pub mod builtins;
 pub mod error;
 pub mod ffi;
+pub mod fmt;
 pub mod lexer;
 pub mod ops;
 pub mod parser;
