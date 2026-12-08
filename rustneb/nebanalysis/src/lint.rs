@@ -64,6 +64,12 @@ const BUILTINS: &[&str] = &[
     "maiusculo", "minusculo", "formatar",
     "numero", "real", "piso", "teto", "arredondar", "absoluto", "raiz_quadrada", "raiz",
     "seno", "cosseno", "tangente", "arco_seno", "arco_cosseno", "arco_tangente", "logaritmo", "log10", "exponencial",
+    "anexar_arquivo", "remover_arquivo", "renomear_arquivo", "criar_diretorio", "remover_diretorio",
+    "eh_diretorio", "eh_arquivo", "tamanho_arquivo", "data_modificacao", "definir_variavel_ambiente",
+    "sistema_operacional", "arquitetura", "agora_millis", "monotonico_millis", "esperar_millis",
+    "executar_processo", "comando_existe", "bytes_aleatorios", "escrever",
+    "regex_compilar", "regex_testar", "regex_buscar", "regex_buscar_todas", "regex_substituir",
+    "comprimir_bytes", "descomprimir_bytes", "real_bits_bytes", "real_de_bits",
     "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
     "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
     "chaves", "valores", "apagar",
@@ -306,7 +312,8 @@ impl Linter {
         let existing = self.scopes[scope].symbols.get(&sym.name).cloned();
         if duplicate_check {
             if let Some(ex) = &existing {
-                if (ex.kind == SymKind::Function || ex.kind == SymKind::Class)
+                if !ex.hoisted
+                    && (ex.kind == SymKind::Function || ex.kind == SymKind::Class)
                     && (sym.kind == SymKind::Function || sym.kind == SymKind::Class) {
                     let npos = self.name_pos(pos, &sym.name);
                     let (_, ec) = self.word_range(&npos, &sym.name);
@@ -327,8 +334,58 @@ impl Linter {
         self.scopes[scope].symbols.insert(sym.name.clone(), sym);
     }
 
+    /// Declarações do módulo são visíveis por inteiro (hoisting): uma
+    /// função/classe pode referenciar outra definida mais abaixo no
+    /// arquivo (a resolução é em tempo de chamada). Os símbolos são
+    /// provisórios (`hoisted`) e substituídos na visita normal.
+    fn hoist_module_defs(&mut self, stmts: &[Stmt], scope: usize) {
+        for st in stmts {
+            match st {
+                Stmt::FuncDef { name, params, param_types, defaults, return_type, pos, .. } => {
+                    let params3: Vec<(String, bool, Option<String>)> = params.iter().enumerate().map(|(i, p)| {
+                        (p.clone(), defaults.get(i).map(|d| d.is_some()).unwrap_or(false), param_types.get(i).cloned().unwrap_or(None))
+                    }).collect();
+                    let sym = Sym {
+                        name: name.clone(), kind: SymKind::Function, ty: None, inferred: None,
+                        line: pos.line, col: pos.col, constant: false,
+                        params: params3, return_type: return_type.clone(), is_method: false,
+                        class_name: None, used: false, imported: false,
+                        import_line: None, module: None, hoisted: true,
+                    };
+                    self.scopes[scope].symbols.insert(name.clone(), sym);
+                }
+                Stmt::ClassDef { name, pos, .. } | Stmt::EnumDecl { name, pos, .. } => {
+                    let sym = Sym {
+                        name: name.clone(), kind: SymKind::Class, ty: None, inferred: None,
+                        line: pos.line, col: pos.col, constant: false,
+                        params: Vec::new(), return_type: None, is_method: false,
+                        class_name: Some(name.clone()), used: false, imported: false,
+                        import_line: None, module: None, hoisted: true,
+                    };
+                    self.scopes[scope].symbols.insert(name.clone(), sym);
+                }
+                Stmt::Decl { name, ty, constant, pos, .. } => {
+                    if !self.scopes[scope].symbols.contains_key(name) {
+                        let sym = Sym {
+                            name: name.clone(),
+                            kind: SymKind::Variable,
+                            ty: ty.clone(), inferred: None,
+                            line: pos.line, col: pos.col, constant: *constant,
+                            params: Vec::new(), return_type: None, is_method: false,
+                            class_name: None, used: false, imported: false,
+                            import_line: None, module: None, hoisted: true,
+                        };
+                        self.scopes[scope].symbols.insert(name.clone(), sym);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn lint_stmts(&mut self, stmts: &[Stmt]) {
         let module_scope = self.new_scope("module", None);
+        self.hoist_module_defs(stmts, module_scope);
         self.visit_stmts(stmts, module_scope);
         self.report_unused(module_scope);
         self.diagnostics.sort_by(|a, b| (a.line, a.col, a.code.clone()).cmp(&(b.line, b.col, b.code.clone())));

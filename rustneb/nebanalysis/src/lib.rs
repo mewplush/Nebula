@@ -536,6 +536,19 @@ mod tests {
     }
 
     #[test]
+    fn forward_references_within_module() {
+        // Classe/função definida mais abaixo pode ser referenciada acima
+        // (resolução em tempo de chamada) — sem NEB101 falso.
+        let src = "classe A\n  funcao roda usando (esse)\n    retornar B()\n  fim\nfim\nclasse B\n  construtor(esse)\n  fim\nfim\nfuncao principal usando ()\n  retornar depois()\n fim\nfuncao depois usando ()\n  retornar limite\nfim\ndeclarar limite = 7\n";
+        let a = analyze(src);
+        let bad: Vec<String> = a.diagnostics.iter()
+            .filter(|d| d.code == "NEB101")
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(bad.is_empty(), "forward reference acusada: {:?}", bad);
+    }
+
+    #[test]
     fn loop_vars_declared_implicitly() {
         // `caminhando i até 10` e `para cada item em lista` declaram a
         // variável do laço: nada de NEB101 falso, e há símbolo p/ hover.
