@@ -124,6 +124,28 @@ pub fn install_stdlib_into(g: &Env) {
             std::fs::write(&path, &texto).map(|_| Value::Null).map_err(|e| format!("não consegui escrever '{}': {}", path, e))
         }));
         def("arquivo_existe", Rc::new(|args| Ok(Value::Bool(std::path::Path::new(&a_str(&args, 0)?).exists()))));
+        def("ler_bytes", Rc::new(|args| {
+            let path = a_str(&args, 0)?;
+            std::fs::read(&path)
+                .map(|bs| Value::List(Rc::new(RefCell::new(bs.into_iter().map(|b| Value::Int(b as i64)).collect()))))
+                .map_err(|e| format!("não consegui ler '{}': {}", path, e))
+        }));
+        def("escrever_bytes", Rc::new(|args| {
+            let path = a_str(&args, 0)?;
+            let list = a_list(&args, 1)?;
+            let mut bytes: Vec<u8> = Vec::new();
+            for v in list.borrow().iter() {
+                match v {
+                    Value::Int(n) if *n >= 0 && *n <= 255 => bytes.push(*n as u8),
+                    _ => return Err("escrever_bytes() espera inteiros de 0 a 255".to_string()),
+                }
+            }
+            std::fs::write(&path, &bytes).map(|_| Value::Null).map_err(|e| format!("não consegui escrever '{}': {}", path, e))
+        }));
+        def("escrever_erro", Rc::new(|args| {
+            eprint!("{}", val_to_string(args.get(0).unwrap_or(&Value::Null)));
+            Ok(Value::Null)
+        }));
         def("listar_diretorio", Rc::new(|args| {
             let path = a_str(&args, 0)?;
             let rd = std::fs::read_dir(&path).map_err(|e| format!("não consegui listar '{}': {}", path, e))?;

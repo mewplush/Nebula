@@ -193,8 +193,8 @@ não uma lista de desejos geral da linguagem:
 
 | # | Item | Por que o bootstrap precisa | Proposta mínima | Custo/risco |
 |---|---|---|---|---|
-| F1 | **Bytes** (G1) | emitir bytecode/payload; lexar fonte como bytes é o caminho rápido | `ler_bytes`/`escrever_bytes` (lista de ints 0–255) na stdlib do rustneb, com testes nos 4 engines | Baixo: primitivas sobre `Vec<u8>` existente |
-| F2 | **Stderr** (G4) | paridade byte-a-byte das mensagens do driver | `escrever_erro(texto)` na stdlib | Baixo: um `eprint!` |
+| F1 | **Bytes** (G1) | emitir bytecode/payload; lexar fonte como bytes é o caminho rápido | `ler_bytes`/`escrever_bytes` (lista de ints 0–255) na stdlib do rustneb, com testes nos 4 engines | Baixo: primitivas sobre `Vec<u8>` existente — **feito em 8.1** |
+| F2 | **Stderr** (G4) | paridade byte-a-byte das mensagens do driver | `escrever_erro(texto)` na stdlib (sem quebra de linha) | Baixo: um `eprint!` — **feito em 8.1** |
 | F3 | **Lexer rápido** (G2) | `s[i]` é O(n) por acesso (medido: scan de 430 KB não terminou) | curto prazo: `dividir("")` (lista de chars) ou F1 (bytes); médio prazo só se medir necessidade: cache de chars em `Value::Str` no rustneb (refactor grande — só com bench) | Workaround: zero mudança de linguagem |
 | F4 | **Recursão do parser** (G5) | limite de 2000 frames dos engines vs. aninhamento | medir o aninhamento máximo do corpus em 8.2; parser com precedência-climbing iterativo onde o Rust também é loop (`+`, `*`, comparações já são loops nos dois) | Baixo se o corpus for raso |
 | F5 | **VM em Nebula p/ `run`** (G8/D2) | `nebforge run` precisa executar o que compilou sem depender de um `neb` externo na máquina do usuário | portar um interpretador do bytecode (nosso formato) para Nebula em 8.5 — autossuficiente e valida o formato | Médio: ~600 linhas; dispensa spawn (G3) |

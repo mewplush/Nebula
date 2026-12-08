@@ -163,9 +163,10 @@ pub fn run_tests_in_dir(dir: &str) -> (String, bool) {
             }
             Err(_) => false,
         };
-        // limpeza do temporário usado por test_stdlib_files
+        // limpeza dos temporários usados por test_stdlib_files/test_bytes_*
         if let Some(parent) = f.parent() {
             let _ = std::fs::remove_file(parent.join("_tmp_saida.txt"));
+            let _ = std::fs::remove_file(parent.join("_tmp_bytes.bin"));
         }
         if ok {
             passed += 1;

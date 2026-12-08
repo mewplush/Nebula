@@ -11,7 +11,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NEB = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target" / "debug" / "neb.exe"
-PROGRAMS = ["fib.neb", "loops.neb", "strings.neb", "dicts.neb", "locals.neb", "classes.neb"]
+PROGRAMS = ["fib.neb", "loops.neb", "strings.neb", "dicts.neb", "locals.neb", "classes.neb", "bytescan.neb"]
+
+
+def ensure_big_file():
+    """Gera benches/_big.neb (~430 KB) se não existir (usado por bytescan.neb)."""
+    big = ROOT / "benches" / "_big.neb"
+    if big.exists():
+        return
+    base = (
+        "declarar x1 = 1 + 2 * 3\n"
+        "funcao f1(a, b)\n"
+        "  retornar a * b + x1\n"
+        "fim\n"
+        "se x1 > 0 entao\n"
+        "  falar(f1(2, 3))\n"
+        "senao\n"
+        "  falar(0)\n"
+        "fim\n"
+    )
+    parts = [base.replace("x1", f"x{i}").replace("f1", f"f{i}") for i in range(3000)]
+    big.write_text("".join(parts), encoding="utf-8")
 
 
 def run(args, reps=3):
@@ -29,6 +49,7 @@ def run(args, reps=3):
 
 
 def main():
+    ensure_big_file()
     print(f"binário: {NEB}\n")
     print(f"{'programa':<14} {'VM (s)':>10} {'nativo (s)':>11} {'speedup':>8}  saída")
     for name in PROGRAMS:

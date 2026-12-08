@@ -1,6 +1,6 @@
 # nebforge — STATUS
 
-- **Sub-estágio atual:** 8.0 (auditoria e plano) — aguardando aprovação
+- **Sub-estágio atual:** 8.1 concluído — aguardando aprovação p/ 8.2
 - **Branch:** `RustNeb` (rustneb) · commits até Stage 7: `da2e0cc`
 
 ## Feito
@@ -11,6 +11,10 @@
 - Medições: corpus de 430 KB — parse+resolve 0,22 s, +lowering/dump 0,33 s
   (release). Scan em Nebula via `s[i]` é quadrático (não terminou) — achado
   que motiva bytes no lexer (F1/F3).
+- **8.1**: `ler_bytes`/`escrever_bytes`/`escrever_erro` no rustneb
+  (testes `test_bytes_*`, `test_escrever_erro` + captura de stderr,
+  bench `bytescan.neb`). Antes: scan via `s[i]` não terminou em minutos;
+  depois: ver bench.py.
 
 ## Próximo
 

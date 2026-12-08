@@ -96,6 +96,15 @@ in `integration.rs` using `prog_argumentos.neb`/`prog_sair.neb`.
   (`entrada` is not covered by the harness — it needs stdin)
 - Entrypoint: `test_principal_entrypoint`
 
+## Stdlib additions (Stage 8.1)
+
+- `ler_bytes(caminho) -> lista[inteiro]`: lê o arquivo como bytes
+  (inteiros de 0 a 255). Erro se não conseguir ler.
+- `escrever_bytes(caminho, lista)`: grava os inteiros (0–255) como bytes;
+  erro `escrever_bytes() espera inteiros de 0 a 255` para outros valores.
+- `escrever_erro(valor)`: escreve o valor convertido em texto na saída de
+  erro (stderr), **sem** quebra de linha; retorna `nulo`.
+
 ## Bugs found while writing Stage 0 (all fixed before Stage 3)
 
 1. ~~String comparisons ignore the operator~~ — fixed (`cmp_bin` takes a

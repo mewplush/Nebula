@@ -1,0 +1,4 @@
+Erro em Tempo de Execução: não consegui ler 'tests/nao_existe_xyz.bin': O sistema não pode encontrar o arquivo especificado. (os error 2)
+  Arquivo tests/test_bytes_missing.neb, linha 1, coluna 16
+  falar(ler_bytes("tests/nao_existe_xyz.bin"))
+                 ^

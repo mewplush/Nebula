@@ -71,8 +71,9 @@ fn check_all(mode: &str) -> (usize, Vec<String>) {
                 .arg(&path)
                 .output()
                 .expect("run neb");
-            // test_stdlib_files escreve um arquivo temporário: limpa depois
+            // testes de arquivo escrevem temporários: limpa depois
             let _ = fs::remove_file(test_dir.join("_tmp_saida.txt"));
+            let _ = fs::remove_file(test_dir.join("_tmp_bytes.bin"));
 
             let stdout = String::from_utf8_lossy(&output.stdout).to_string();
             let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -230,6 +231,19 @@ fn neb_test_command() {
     let report2 = String::from_utf8_lossy(&out2.stdout).to_string();
     assert!(report2.contains("1 passaram, 1 falharam"), "report2: {}", report2);
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn escrever_erro_goes_to_stderr() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let out = Command::new(NEB_BIN)
+        .args(["run"])
+        .arg(dir.join("test_escrever_erro.neb"))
+        .output()
+        .expect("run neb");
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "erro de teste");
 }
 
 #[test]
