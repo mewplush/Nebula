@@ -1,7 +1,7 @@
 # LSP — STATUS
 
-- **Sub-estágio atual:** 9.0 concluído (matriz em `docs/LSP_PARITY.md`);
-  seguindo p/ 9.1 conforme autorização (sem esperar aprovação).
+- **Sub-estágio atual:** Stage 9 concluído (9.0–9.9). Próximo: Stage 10
+  (stdlib) quando as instruções forem confirmadas / iniciadas.
 - **Branch:** `nebforge`
 
 ## Feito
@@ -12,6 +12,23 @@
   ranges serão derivados (Pos + comprimento do lexema).
 - Pasta `VSNeb/vsneb` (extensão 1.5.0 do usuário): só gramática,
   ícones e tema — sem cliente LSP. Base visual reaproveitável em 9.7.
+
+## Feito (resumo)
+
+- 9.1 recovery no parser (AST parcial + NEB001 múltiplos; válidos
+  inalterados 122/122; fuzz 1200 sem hangs).
+- 9.2 crate `nebanalysis` (escopos/símbolos/outline/refs/overlay/.neblint).
+- 9.3 linter 28 códigos + `neb check` (códigos/JSON/exit codes);
+  diferencial vs pyneb 21/26 exatos (resto documentado).
+- 9.4 `neb lsp` (transporte/lifecycle/diagnósticos).
+- 9.5 paridade: documentSymbol/hover/definition/completion/codeAction.
+- 9.6 além: references, rename, signatureHelp, formatting (mesmo
+  código do `neb fmt`), semanticTokens, highlight, folding, workspace symbols.
+- 9.7 extensão VS Code (cliente `neb lsp`, gramática gerada da tabela
+  do lexer com drift test, `.vsix` empacotado; run em VS Code real
+  **não** executado aqui — checklist manual no README da extensão).
+- 9.8 docs EDITORS.md (Neovim/Helix/Sublime) + `neb_installer.iss`.
+- 9.9 `docs/LANGUAGE_CHANGE_CHECKLIST.md` + CI com drift/bootstrap.
 
 ## Próximo
 
