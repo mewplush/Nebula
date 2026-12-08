@@ -553,7 +553,7 @@ impl<'a> Lowerer<'a> {
                 match ctx.loops.last() {
                     None => {
                         let _ = pos;
-                        ctx.emit(Instr::FlowErr { details: "'quebrar' fora de laço".to_string(), pos: None });
+                        ctx.emit(Instr::FlowErr { details: "'quebrar' fora de laço".to_string(), pos: Some(*pos) });
                     }
                     Some(l) => {
                         let (t, hd) = (l.break_block, l.handler_depth);
@@ -563,10 +563,10 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
-            Stmt::Continue(_) => {
+            Stmt::Continue(pos) => {
                 match ctx.loops.last() {
                     None => {
-                        ctx.emit(Instr::FlowErr { details: "'continuar' fora de laço".to_string(), pos: None });
+                        ctx.emit(Instr::FlowErr { details: "'continuar' fora de laço".to_string(), pos: Some(*pos) });
                     }
                     Some(l) => {
                         let (t, hd) = (l.continue_block, l.handler_depth);

@@ -64,19 +64,19 @@ in `integration.rs` using `prog_argumentos.neb`/`prog_sair.neb`.
   (`entrada` is not covered by the harness — it needs stdin)
 - Entrypoint: `test_principal_entrypoint`
 
-## Bugs found while writing Stage 0 (NOT fixed here — behavior pinned)
+## Bugs found while writing Stage 0 (all fixed before Stage 3)
 
-1. **String comparisons ignore the operator** (`interpreter.rs`, `cmp_bin`):
-   the `Str, Str` arm always computes `a < b`. So `"b" > "a"` and
-   `"b" >= "a"` print `falso`. Pinned by `test_string_comparison`.
-2. **Float modulo unsupported**: `10.5 % 3.0` → `Operação inteira inválida`.
-   Pinned by `test_float_modulo`.
-3. **Block lambda via `função` expression doesn't parse**:
-   `funcao(x) => { retornar x }` fails (`Expressão inesperada: Kw("retornar")`);
-   `(x) => { ... }` works. Pinned by `test_lambda_funcao_block`.
-4. **`quebrar` outside a loop loses the position**: the error has no
-   line/column (`run()` converts `Flow::Break` with `pos: None`).
-   Pinned by `test_break_outside_loop`.
+1. ~~String comparisons ignore the operator~~ — fixed (`cmp_bin` takes a
+   string closure per operator). `test_string_comparison` updated.
+2. ~~Float modulo unsupported~~ — fixed (float `%`, divisor-zero errors
+   like float division). `test_float_modulo` updated.
+3. ~~Block lambda via `função` expression doesn't parse~~ — fixed
+   (`funcao(x) => { ... }` now parses a block). `test_lambda_funcao_block`
+   updated.
+4. ~~`quebrar` outside a loop loses the position~~ — fixed
+   (`FlowError::Break/Continue` carry the statement `Pos`; IR `FlowErr`
+   instrs keep it too). `test_break_outside_loop` updated,
+   `test_continue_outside_loop` added.
 5. ~~Duplicate dict keys kept twice~~ — **resolved in Stage 1**: the
    ordered hash map updates in place (`{a: 1, a: 2}` is `{a: 2}`),
    pinned by `test_dict_duplicate_key` (golden updated).

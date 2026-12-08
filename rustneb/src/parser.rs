@@ -501,6 +501,18 @@ impl Parser {
                 let (params, defaults, param_types, _return_type) = self.param_list()?;
                 if matches!(self.peek(), TokKind::Arrow) {
                     self.advance();
+                    if matches!(self.peek(), TokKind::LBrace) {
+                        self.advance(); // {
+                        let mut body = Vec::new();
+                        self.eat_newlines();
+                        while !matches!(self.peek(), TokKind::RBrace | TokKind::Eof) {
+                            body.push(self.statement()?);
+                            self.eat_newlines();
+                        }
+                        if !matches!(self.peek(), TokKind::RBrace) { return Err(self.err("Esperava-se '}' na lambda")); }
+                        self.advance();
+                        return Ok(Expr::Lambda { params, param_types, defaults, body: Box::new(Stmt::Block(body)), is_expr: false, pos: p });
+                    }
                     let e = self.expr()?;
                     return Ok(Expr::Lambda { params, param_types, defaults, body: Box::new(Stmt::Return(Some(e), p)), is_expr: true, pos: p });
                 }

@@ -23,7 +23,7 @@ type IResult = Result<Value, NebError>;
 type SResult = Result<(), FlowError>;
 
 #[derive(Debug)]
-enum FlowError { Err(NebError), Return(Value), Break, Continue }
+enum FlowError { Err(NebError), Return(Value), Break(Pos), Continue(Pos) }
 
 impl From<NebError> for FlowError { fn from(e: NebError) -> Self { FlowError::Err(e) } }
 
@@ -318,8 +318,8 @@ impl Interpreter {
             },
             Err(FlowError::Return(v)) => Ok(v),
             Err(FlowError::Err(e)) => Err(e),
-            Err(FlowError::Break) => Err(NebError::runtime("'quebrar' fora de laço", &self.file, None)),
-            Err(FlowError::Continue) => Err(NebError::runtime("'continuar' fora de laço", &self.file, None)),
+            Err(FlowError::Break(lp)) => Err(NebError::runtime("'quebrar' fora de laço", &self.file, Some(lp))),
+            Err(FlowError::Continue(lp)) => Err(NebError::runtime("'continuar' fora de laço", &self.file, Some(lp))),
         }
     }
 
@@ -383,8 +383,8 @@ impl Interpreter {
                     if !c.truthy() { break; }
                     match self.exec_block(body, &Env::child(env)) {
                         Ok(()) => {}
-                        Err(FlowError::Break) => break,
-                        Err(FlowError::Continue) => continue,
+                        Err(FlowError::Break(_)) => break,
+                        Err(FlowError::Continue(_)) => continue,
                         Err(e) => return Err(e),
                     }
                 }
@@ -403,8 +403,8 @@ impl Interpreter {
                     local.define(var, item);
                     match self.exec_block(body, &local) {
                         Ok(()) => {}
-                        Err(FlowError::Break) => break,
-                        Err(FlowError::Continue) => continue,
+                        Err(FlowError::Break(_)) => break,
+                        Err(FlowError::Continue(_)) => continue,
                         Err(e) => return Err(e),
                     }
                 }
@@ -475,8 +475,8 @@ impl Interpreter {
                     local.define(var, Value::Int(cur));
                     match self.exec_block(body, &local) {
                         Ok(()) => {}
-                        Err(FlowError::Break) => break,
-                        Err(FlowError::Continue) => { cur += step_i; continue; }
+                        Err(FlowError::Break(_)) => break,
+                        Err(FlowError::Continue(_)) => { cur += step_i; continue; }
                         Err(e) => return Err(e),
                     }
                     cur += step_i;
@@ -524,8 +524,8 @@ impl Interpreter {
                 let d = format!("{}", self.eval(details, env)?);
                 Err(FlowError::Err(NebError::new(&n, d, &self.file, Some(*pos))))
             }
-            Stmt::Break(_) => Err(FlowError::Break),
-            Stmt::Continue(_) => Err(FlowError::Continue),
+            Stmt::Break(lp) => Err(FlowError::Break(*lp)),
+            Stmt::Continue(lp) => Err(FlowError::Continue(*lp)),
         }
     }
 
@@ -684,7 +684,12 @@ pub(crate) fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) 
                 (Value::Float(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a / b as f64)) },
                 _=>Err(NebError::runtime("Operação '/' inválida", file, Some(pos)))
             },
-            BinOp::Mod => num_bin_int(l,r,pos,file,|a,b| if b==0 { None } else { Some(a.wrapping_rem(b)) }),
+            BinOp::Mod => match (l, r) {
+                (Value::Float(a), Value::Float(b)) => if b == 0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a % b)) },
+                (Value::Int(a), Value::Float(b)) => if b == 0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a as f64 % b)) },
+                (Value::Float(a), Value::Int(b)) => if b == 0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a % b as f64)) },
+                (l, r) => num_bin_int(l, r, pos, file, |a, b| if b == 0 { None } else { Some(a.wrapping_rem(b)) }),
+            },
             BinOp::Pow => match (l,r) {
                 (Value::Int(a),Value::Int(b))=> if b>=0 {
                     u32::try_from(b).ok().and_then(|e| a.checked_pow(e)).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos)))
@@ -696,10 +701,10 @@ pub(crate) fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) 
             },
             BinOp::Eq => Ok(Value::Bool(eq_val(&l,&r))),
             BinOp::Ne => Ok(Value::Bool(!eq_val(&l,&r))),
-            BinOp::Lt => cmp_bin(l,r,pos,file,|a,b|a<b,|a,b|a<b),
-            BinOp::Gt => cmp_bin(l,r,pos,file,|a,b|a>b,|a,b|a>b),
-            BinOp::LtEq => cmp_bin(l,r,pos,file,|a,b|a<=b,|a,b|a<=b),
-            BinOp::GtEq => cmp_bin(l,r,pos,file,|a,b|a>=b,|a,b|a>=b),
+            BinOp::Lt => cmp_bin(l,r,pos,file,|a,b|a<b,|a,b|a<b,|a:&str,b:&str|a<b),
+            BinOp::Gt => cmp_bin(l,r,pos,file,|a,b|a>b,|a,b|a>b,|a:&str,b:&str|a>b),
+            BinOp::LtEq => cmp_bin(l,r,pos,file,|a,b|a<=b,|a,b|a<=b,|a:&str,b:&str|a<=b),
+            BinOp::GtEq => cmp_bin(l,r,pos,file,|a,b|a>=b,|a,b|a>=b,|a:&str,b:&str|a>=b),
             BinOp::In => {
                 let result = match &r {
                     Value::List(list) => list.borrow().iter().any(|x| eq_val(x, &l)),
@@ -782,8 +787,8 @@ impl Interpreter {
             Ok(()) => Ok(Value::Null),
             Err(FlowError::Return(v)) => Ok(v),
             Err(FlowError::Err(e)) => Err(e),
-            Err(FlowError::Break) => Err(NebError::runtime("'quebrar' fora de laço", &self.file, Some(pos))),
-            Err(FlowError::Continue) => Err(NebError::runtime("'continuar' fora de laço", &self.file, Some(pos))),
+            Err(FlowError::Break(lp)) => Err(NebError::runtime("'quebrar' fora de laço", &self.file, Some(lp))),
+            Err(FlowError::Continue(lp)) => Err(NebError::runtime("'continuar' fora de laço", &self.file, Some(lp))),
         }
     }
 
@@ -1004,8 +1009,8 @@ fn num_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->i64,ff:fn(f64,f64)-
 fn num_bin_int(l:Value,r:Value,pos:Pos,file:&str,f:fn(i64,i64)->Option<i64>)->IResult{
     match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero",file,Some(pos))), _=>Err(NebError::runtime("Operação inteira inválida",file,Some(pos))) }
 }
-fn cmp_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(a<b)), _=>Err(NebError::runtime("Comparação inválida",file,Some(pos))) }
+fn cmp_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool,fs:fn(&str,&str)->bool)->IResult{
+    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(fs(&a,&b))), _=>Err(NebError::runtime("Comparação inválida",file,Some(pos))) }
 }
 fn as_int(v: Option<&Value>) -> Result<i64, String> { match v { Some(Value::Int(n))=>Ok(*n), _=>Err("esperava número inteiro".to_string()) } }
 fn a_str(args: &[Value], i: usize) -> Result<String, String> {
