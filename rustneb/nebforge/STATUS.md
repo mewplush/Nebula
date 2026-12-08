@@ -1,7 +1,8 @@
 # nebforge — STATUS
 
-- **Sub-estágio atual:** 8.1 concluído — aguardando aprovação p/ 8.2
-- **Branch:** `RustNeb` (rustneb) · commits até Stage 7: `da2e0cc`
+- **Sub-estágio atual:** 8.2 concluído — seguindo p/ 8.3 (autorizado sem
+  aprovações intermediárias)
+- **Branch:** `nebforge` · último commit 8.2: `9db0520`
 
 ## Feito
 
@@ -16,13 +17,24 @@
   bench `bytescan.neb`). Antes: scan via `s[i]` não terminou em minutos;
   depois: ver bench.py.
 
+- **8.2**: `neb dump-ast` no S0 + lexer/parser/astfmt em Nebula
+  (`lexer.neb`, `parser.neb`, `astfmt.neb`, driver `dumpast.neb`;
+  classes `Token`/`Lexer`/`Parser`, enum `TipoToken`, nós = dicts).
+  Diferencial: 121/121 arquivos do corpus byte-idênticos; fuzz de
+  1.200 mutações: mesmo aceite/rejeição e mesma posição de erro.
+  Tempos (release): maior arquivo (parser.neb, 42 KB) S0 0,30 s vs
+  nebforge 2,78 s (~10× mais lento).
+- **Corretivos no S0 durante 8.2** (semântica preservada):
+  - `enum` visível entre módulos (filtros de módulo no IR e no
+    interpretador + pré-declaração no resolver).
+  - Correção de bug: interpolações múltiplas `"${a}:${b}:${c}"`
+    avaliavam sempre a 1ª variável no VM/nativo (posições do sub-parse
+    colidiam na chave `Pos` do resolver). Agora as posições internas
+    são deslocadas pela coluna na string. Golden `test_interp_multi`.
+
 ## Próximo
 
-1. **8.1** (após aprovação): só F1 (`ler_bytes`/`escrever_bytes`) e F2
-   (`escrever_erro`) no rustneb, com testes + bench se aplicar.
-2. **8.2**: lexer/parser/dump em Nebula + `neb dump-ast` no S0;
-   diferencial no corpus + fuzz de 1.000 mutações.
-3. **8.3**: resolver + lowering em Nebula, dumps de IR idênticos.
+1. **8.3**: resolver + lowering em Nebula, dumps de IR idênticos.
 4. **8.4**: emissor de bytecode byte-idêntico; decisão sua sobre nativo
    (a/b/c) antes de continuar.
 5. **8.5**: driver (`build/run/check/ir/tokens`), VM em Nebula p/ `run`.
