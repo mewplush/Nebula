@@ -62,6 +62,16 @@ fn check_all(mode: &str) -> (usize, Vec<String>) {
             let mut cmd = Command::new(NEB_BIN);
             // Módulos da stdlib (rustneb/stdlib) resolvem via NEB_STDLIB nos testes.
             cmd.env("NEB_STDLIB", Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib"));
+            // `neb` resolvel no PATH dos filhos (testes de Processo).
+            if let Some(exe_dir) = Path::new(NEB_BIN).parent() {
+                let mut partes: Vec<std::path::PathBuf> = vec![exe_dir.to_path_buf()];
+                if let Some(atual) = std::env::var_os("PATH") {
+                    partes.extend(std::env::split_paths(&atual));
+                }
+                if let Ok(novo_path) = std::env::join_paths(partes) {
+                    cmd.env("PATH", novo_path);
+                }
+            }
             cmd.arg("run");
             match mode {
                 "ir" => { cmd.arg("--ir"); }

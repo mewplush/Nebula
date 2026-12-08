@@ -1,0 +1,243 @@
+# neblib 0.1.0 — toml: subconjunto de TOML (Tier 4, desde 0.1.0)
+# Suporta: comentarios #, chaves = valores, secoes [a] e [a.b], strings
+# basicas e literais, inteiros, reais, booleanos, listas e dicts inline
+# (um nivel de aninhamento prático). Datas ficam como texto.
+
+funcao _toml_cortar_comentario usando (s)
+  declarar em_str = falso
+  declarar aspas = ""
+  declarar i = 0
+  enquanto i < tamanho(s) faca
+    declarar c = subtexto(s, i, i + 1)
+    se em_str então
+      se c == aspas então
+        em_str = falso
+      senão se c == "\\" e aspas == "\"" então
+        i = i + 1
+      fim
+    senão se c == "\"" ou c == "'" então
+      em_str = verdadeiro
+      aspas = c
+    senão se c == "#" então
+      retornar limpar(subtexto(s, 0, i))
+    fim
+    i = i + 1
+  fim
+  retornar s
+fim
+
+funcao _toml_dividir_topo usando (s)
+  declarar partes = []
+  declarar atual = ""
+  declarar prof = 0
+  declarar em_str = falso
+  declarar aspas = ""
+  declarar i = 0
+  enquanto i < tamanho(s) faca
+    declarar c = subtexto(s, i, i + 1)
+    se em_str então
+      atual = atual + c
+      se c == aspas então
+        em_str = falso
+      senão se c == "\\" e aspas == "\"" e i + 1 < tamanho(s) então
+        atual = atual + subtexto(s, i + 1, i + 2)
+        i = i + 1
+      fim
+    senão se c == "\"" ou c == "'" então
+      em_str = verdadeiro
+      aspas = c
+      atual = atual + c
+    senão se c == "[" ou c == "{" então
+      prof = prof + 1
+      atual = atual + c
+    senão se c == "]" ou c == "}" então
+      prof = prof - 1
+      atual = atual + c
+    senão se c == "," e prof == 0 então
+      partes.colocar(limpar(atual))
+      atual = ""
+    senão
+      atual = atual + c
+    fim
+    i = i + 1
+  fim
+  se limpar(atual) != "" então
+    partes.colocar(limpar(atual))
+  fim
+  retornar partes
+fim
+
+funcao _toml_valor usando (s)
+  declarar t = limpar(s)
+  se subtexto(t, 0, 1) == "\"" então
+    declarar r = ""
+    declarar i = 1
+    enquanto i < tamanho(t) - 1 faca
+      declarar c = subtexto(t, i, i + 1)
+      se c == "\\" e i + 1 < tamanho(t) então
+        declarar e2 = subtexto(t, i + 1, i + 2)
+        se e2 == "n" então
+          r = r + "\n"
+        senão se e2 == "t" então
+          r = r + "\t"
+        senão se e2 == "r" então
+          r = r + "\r"
+        senão
+          r = r + e2
+        fim
+        i = i + 1
+      senão
+        r = r + c
+      fim
+      i = i + 1
+    fim
+    retornar r
+  fim
+  se subtexto(t, 0, 1) == "'" então
+    conferir subtexto(t, tamanho(t) - 1) == "'" usando "Erro de Valor" detalhes "Toml: string literal não fechada"
+    retornar subtexto(t, 1, tamanho(t) - 1)
+  fim
+  se t == "verdadeiro" ou t == "true" então
+    retornar verdadeiro
+  fim
+  se t == "falso" ou t == "false" então
+    retornar falso
+  fim
+  se subtexto(t, 0, 1) == "[" então
+    conferir subtexto(t, tamanho(t) - 1) == "]" usando "Erro de Valor" detalhes "Toml: lista não fechada"
+    declarar dentro = limpar(subtexto(t, 1, tamanho(t) - 1))
+    se dentro == "" então
+      retornar []
+    fim
+    declarar r2 = []
+    para cada parte em _toml_dividir_topo(dentro) faca
+      r2.colocar(_toml_valor(parte))
+    fim
+    retornar r2
+  fim
+  se subtexto(t, 0, 1) == "{" então
+    conferir subtexto(t, tamanho(t) - 1) == "}" usando "Erro de Valor" detalhes "Toml: dict inline não fechado"
+    declarar dentro2 = limpar(subtexto(t, 1, tamanho(t) - 1))
+    declarar d = {}
+    se dentro2 != "" então
+      para cada par em _toml_dividir_topo(dentro2) faca
+        declarar eq = encontrar(par, "=")
+        conferir eq > 0 usando "Erro de Valor" detalhes "Toml: esperado chave = valor em dict inline"
+        d[limpar(subtexto(par, 0, eq))] = _toml_valor(subtexto(par, eq + 1))
+      fim
+    fim
+    retornar d
+  fim
+  se encontrar(t, ".") >= 0 ou encontrar(t, "e") >= 0 ou encontrar(t, "E") >= 0 então
+    retornar real(t)
+  fim
+  retornar inteiro(t)
+fim
+
+funcao _toml_navegar usando (raiz, caminho)
+  declarar atual = raiz
+  para cada parte em dividir(caminho, ".") faca
+    declarar chave = limpar(parte)
+    se nao atual.tem(chave) então
+      atual[chave] = {}
+    fim
+    atual = atual[chave]
+  fim
+  retornar atual
+fim
+
+funcao _toml_escrever_valor usando (v)
+  declarar t = tipo(v)
+  se t == "string" então
+    declarar r = "\""
+    para cada c em v faca
+      se c == "\"" então
+        r = r + "\\\""
+      senão se c == "\\" então
+        r = r + "\\\\"
+      senão se codigo_char(c) == 10 então
+        r = r + "\\n"
+      senão
+        r = r + c
+      fim
+    fim
+    retornar r + "\""
+  fim
+  se t == "booleano" então
+    se v então
+      retornar "verdadeiro"
+    fim
+    retornar "falso"
+  fim
+  se t == "número" então
+    retornar texto(v)
+  fim
+  se t == "lista" então
+    declarar partes = []
+    para cada item em v faca
+      partes.colocar(_toml_escrever_valor(item))
+    fim
+    retornar "[" + juntar(partes, ", ") + "]"
+  fim
+  se t == "dicionário" então
+    declarar partes2 = []
+    para cada chave em chaves(v) faca
+      partes2.colocar(texto(chave) + " = " + _toml_escrever_valor(v[chave]))
+    fim
+    retornar "{" + juntar(partes2, ", ") + "}"
+  fim
+  retornar texto(v)
+fim
+
+funcao _toml_escrever_secao usando (dict, prefixo, linhas)
+  para cada chave em chaves(dict) faca
+    declarar v = dict[chave]
+    se tipo(v) != "dicionário" então
+      linhas.colocar(texto(chave) + " = " + _toml_escrever_valor(v))
+    fim
+  fim
+  para cada chave em chaves(dict) faca
+    declarar v2 = dict[chave]
+    se tipo(v2) == "dicionário" então
+      declarar nome = texto(chave)
+      se prefixo != "" então
+        nome = prefixo + "." + nome
+      fim
+      linhas.colocar("[" + nome + "]")
+      _toml_escrever_secao(v2, nome, linhas)
+    fim
+  fim
+fim
+
+classe Toml
+  estatico funcao analisar usando (s)
+    declarar raiz = {}
+    declarar atual = raiz
+    para cada linha0 em dividir(s, "\n") faca
+      declarar linha = limpar(_toml_cortar_comentario(linha0))
+      se linha != "" então
+        se subtexto(linha, 0, 1) == "[" então
+          conferir subtexto(linha, tamanho(linha) - 1) == "]" usando "Erro de Valor" detalhes "Toml: seção não fechada em '${linha}'"
+          declarar caminho = limpar(subtexto(linha, 1, tamanho(linha) - 1))
+          atual = _toml_navegar(raiz, caminho)
+        senão
+          declarar eq = encontrar(linha, "=")
+          conferir eq > 0 usando "Erro de Valor" detalhes "Toml: esperado chave = valor em '${linha}'"
+          declarar chave = limpar(subtexto(linha, 0, eq))
+          se subtexto(chave, 0, 1) == "\"" então
+            chave = _toml_valor(chave)
+          fim
+          atual[chave] = _toml_valor(subtexto(linha, eq + 1))
+        fim
+      fim
+    fim
+    retornar raiz
+  fim
+
+  estatico funcao texto_de usando (d)
+    conferir tipo(d) == "dicionário" usando "Erro de Valor" detalhes "Toml.texto_de: esperado dicionário"
+    declarar linhas = []
+    _toml_escrever_secao(d, "", linhas)
+    retornar juntar(linhas, "\n")
+  fim
+fim

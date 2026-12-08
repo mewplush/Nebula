@@ -1,0 +1,120 @@
+# neblib 0.1.0 — tempo: instantes, duracoes e datas (Tier 2, desde 0.1.0)
+# O relogio e nativo (agora_millis/monotonico_millis); datas sao UTC.
+
+classe Duracao
+  construtor(esse, millis)
+    esse.__ms = inteiro(millis)
+  fim
+
+  estatico funcao de_segundos usando (s) => Duracao(inteiro(s * 1000))
+  estatico funcao de_minutos usando (s) => Duracao(inteiro(s * 60000))
+  estatico funcao de_horas usando (h) => Duracao(inteiro(h * 3600000))
+
+  funcao millis usando (esse) => esse.__ms
+  funcao segundos usando (esse) => esse.__ms / 1000
+
+  funcao somar usando (esse, outra) => Duracao(esse.__ms + outra.millis())
+
+  funcao texto usando (esse) => texto(esse.__ms) + "ms"
+fim
+
+classe Instante
+  construtor(esse, millis)
+    esse.__ms = inteiro(millis)
+  fim
+
+  estatico funcao agora usando () => Instante(agora_millis())
+
+  funcao millis usando (esse) => esse.__ms
+
+  funcao adicionar usando (esse, duracao) => Instante(esse.__ms + duracao.millis())
+
+  funcao diferenca usando (esse, alvo) => Duracao(esse.__ms - alvo.millis())
+
+  funcao antes_de usando (esse, alvo) => esse.__ms < alvo.millis()
+  funcao depois_de usando (esse, alvo) => esse.__ms > alvo.millis()
+  funcao igual_a usando (esse, alvo) => esse.__ms == alvo.millis()
+
+  funcao data_hora usando (esse) => DataHora.de_millis(esse.__ms)
+
+  funcao texto usando (esse) => esse.data_hora().texto()
+fim
+
+funcao _pad2 usando (n)
+  se n < 10 então
+    retornar "0" + texto(n)
+  fim
+  retornar texto(n)
+fim
+
+# Data/hora civil (UTC) derivada de millis desde a epoca Unix.
+classe DataHora
+  construtor(esse, ano, mes, dia, hora, minuto, segundo)
+    esse.ano = ano
+    esse.mes = mes
+    esse.dia = dia
+    esse.hora = hora
+    esse.minuto = minuto
+    esse.segundo = segundo
+  fim
+
+  estatico funcao agora usando () => Instante.agora().data_hora()
+
+  estatico funcao de_millis usando (ms)
+    conferir ms >= 0 usando "Erro de Valor" detalhes "DataHora: millis negativo"
+    declarar total_s = inteiro(ms / 1000)
+    declarar hora = inteiro(total_s / 3600) % 24
+    declarar minuto = inteiro(total_s / 60) % 60
+    declarar segundo = total_s % 60
+    declarar dias = inteiro(total_s / 86400)
+    # Dias desde 1970-01-01 → civil (algoritmo de Hinnant).
+    declarar z = dias + 719468
+    declarar era = inteiro(z / 146097)
+    declarar doe = z - era * 146097
+    declarar yoe = inteiro((doe - inteiro(doe / 1460) + inteiro(doe / 36524) - inteiro(doe / 146096)) / 365)
+    declarar y = yoe + era * 400
+    declarar doy = doe - (365 * yoe + inteiro(yoe / 4) - inteiro(yoe / 100))
+    declarar mp = inteiro((5 * doy + 2) / 153)
+    declarar dia = doy - inteiro((153 * mp + 2) / 5) + 1
+    declarar mes = mp + 3
+    se mes > 12 então
+      mes = mes - 12
+    fim
+    declarar ano = y
+    se mes <= 2 então
+      ano = y + 1
+    fim
+    retornar DataHora(ano, mes, dia, hora, minuto, segundo)
+  fim
+
+  funcao para_millis usando (esse)
+    declarar y = esse.ano
+    se esse.mes <= 2 então
+      y = y - 1
+    fim
+    declarar era = inteiro(y / 400)
+    se y < 0 e y % 400 != 0 então
+      era = era - 1
+    fim
+    declarar yoe = y - era * 400
+    declarar mp = esse.mes - 3
+    se esse.mes <= 2 então
+      mp = esse.mes + 9
+    fim
+    declarar doy = inteiro((153 * mp + 2) / 5) + esse.dia - 1
+    declarar doe = yoe * 365 + inteiro(yoe / 4) - inteiro(yoe / 100) + doy
+    declarar dias = era * 146097 + doe - 719468
+    retornar ((dias * 24 + esse.hora) * 60 + esse.minuto) * 60000 + esse.segundo * 1000
+  fim
+
+  funcao texto usando (esse)
+    retornar texto(esse.ano) + "-" + _pad2(esse.mes) + "-" + _pad2(esse.dia) + " " + _pad2(esse.hora) + ":" + _pad2(esse.minuto) + ":" + _pad2(esse.segundo)
+  fim
+fim
+
+classe Tempo
+  estatico funcao agora usando () => Instante.agora()
+  estatico funcao monotonico usando () => monotonico_millis()
+  estatico funcao esperar usando (ms) => esperar_millis(ms)
+  estatico funcao dormir usando (duracao) => esperar_millis(duracao.millis())
+fim

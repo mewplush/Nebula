@@ -1,0 +1,40 @@
+[AVISO] cuidado
+[ERRO] falhou
+INFO
+9090
+verdadeiro
+nebula
+["arquivo.txt", "extra"]
+1000
+verdadeiro
+1000
+  a
+- b
++ x
+  c
++ d
+falso
+123-45
+123
+45
+a#b#
+3
+https
+example.com
+8080
+/caminho
+dois
+https://example.com:8080/caminho?x=1&y=dois#topo
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+811c9dc5
+e40c292c
+verdadeiro
+nome,valor
+"a,b","disse ""oi"""
+simples,42
+
+["nome", "valor"]
+[["a,b", "disse "oi""], ["simples", "42"]]
+1,2
+b

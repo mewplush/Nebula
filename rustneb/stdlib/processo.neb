@@ -1,0 +1,26 @@
+# neblib 0.1.0 — processo: rodar comandos externos sem shell (Tier 2, desde 0.1.0)
+# O executor nativo roda o programa direto (sem interprete de comandos);
+# falha de spawn levanta "Erro de Processo".
+
+classe ResultadoProcesso
+  construtor(esse, codigo, saida, erro_texto)
+    esse.codigo = codigo
+    esse.saida = saida
+    esse.erro_texto = erro_texto
+  fim
+
+  funcao sucesso usando (esse) => esse.codigo == 0
+
+  funcao texto usando (esse)
+    retornar "ResultadoProcesso(codigo=" + texto(esse.codigo) + ")"
+  fim
+fim
+
+classe Processo
+  estatico funcao executar usando (comando, args = [])
+    declarar r = executar_processo(comando, args)
+    retornar ResultadoProcesso(r["codigo"], r["saida"], r["erro_texto"])
+  fim
+
+  estatico funcao existe usando (comando) => comando_existe(comando)
+fim

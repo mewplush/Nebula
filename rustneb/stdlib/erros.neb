@@ -1,0 +1,26 @@
+# neblib 0.1.0 — erros: tipos nomeados e leitura do dict de erro (Tier 1, desde 0.1.0)
+# Os tipos nomeados nascem dos nativos (NativeError::Typed em nebrt);
+# este modulo le o dict entregue ao `capturar` e expoe os nomes.
+
+classe Erros
+  estatico funcao nomes usando ()
+    retornar ["Erro de Arquivo", "Erro de Valor", "Erro de Tipo", "Erro de Índice", "Erro de Conversão", "Erro de Tempo", "Erro de Processo", "Erro em Tempo de Execução"]
+  fim
+
+  estatico funcao tipo_de usando (erro) => erro["tipo"]
+
+  estatico funcao mensagem_de usando (erro) => erro["mensagem"]
+
+  estatico funcao eh_tipo usando (erro, nome)
+    retornar tipo(erro) == "dicionário" e erro["tipo"] == nome
+  fim
+
+  # Chama f(); se levantar qualquer erro, devolve `padrao`.
+  estatico funcao tentar_ou usando (f, padrao)
+    tentar
+      retornar f()
+    capturar erro
+      retornar padrao
+    fim
+  fim
+fim

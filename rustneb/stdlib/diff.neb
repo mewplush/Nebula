@@ -1,0 +1,76 @@
+# neblib 0.1.0 — diff: diferenca de linhas via LCS (Tier 3, desde 0.1.0)
+# Listas de linhas (textos); para arquivos grandes o O(n*m) pesa — v1 simples.
+
+classe Diferenca
+  estatico funcao comparar_linhas usando (antes, depois)
+    declarar n = tamanho(antes)
+    declarar m = tamanho(depois)
+    # lcs[i][j] = LCS de antes[i:] e depois[j:]
+    declarar lcs = []
+    declarar i0 = 0
+    enquanto i0 <= n faca
+      declarar linha0 = []
+      declarar j0 = 0
+      enquanto j0 <= m faca
+        linha0.colocar(0)
+        j0 = j0 + 1
+      fim
+      lcs.colocar(linha0)
+      i0 = i0 + 1
+    fim
+    declarar i = n - 1
+    enquanto i >= 0 faca
+      declarar j = m - 1
+      enquanto j >= 0 faca
+        se antes[i] == depois[j] então
+          lcs[i][j] = lcs[i + 1][j + 1] + 1
+        senão se lcs[i + 1][j] >= lcs[i][j + 1] então
+          lcs[i][j] = lcs[i + 1][j]
+        senão
+          lcs[i][j] = lcs[i][j + 1]
+        fim
+        j = j - 1
+      fim
+      i = i - 1
+    fim
+    declarar hunks = []
+    declarar a = 0
+    declarar b = 0
+    enquanto a < n e b < m faca
+      se antes[a] == depois[b] então
+        hunks.colocar({tipo: "igual", linha_antes: a, linha_depois: b, texto: antes[a]})
+        a = a + 1
+        b = b + 1
+      senão se lcs[a + 1][b] >= lcs[a][b + 1] então
+        hunks.colocar({tipo: "removido", linha_antes: a, linha_depois: nulo, texto: antes[a]})
+        a = a + 1
+      senão
+        hunks.colocar({tipo: "adicionado", linha_antes: nulo, linha_depois: b, texto: depois[b]})
+        b = b + 1
+      fim
+    fim
+    enquanto a < n faca
+      hunks.colocar({tipo: "removido", linha_antes: a, linha_depois: nulo, texto: antes[a]})
+      a = a + 1
+    fim
+    enquanto b < m faca
+      hunks.colocar({tipo: "adicionado", linha_antes: nulo, linha_depois: b, texto: depois[b]})
+      b = b + 1
+    fim
+    retornar hunks
+  fim
+
+  estatico funcao formatar usando (hunks)
+    declarar linhas = []
+    para cada h em hunks faca
+      se h["tipo"] == "removido" então
+        linhas.colocar("- " + h["texto"])
+      senão se h["tipo"] == "adicionado" então
+        linhas.colocar("+ " + h["texto"])
+      senão
+        linhas.colocar("  " + h["texto"])
+      fim
+    fim
+    retornar juntar(linhas, "\n")
+  fim
+fim

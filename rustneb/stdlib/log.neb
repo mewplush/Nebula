@@ -1,0 +1,46 @@
+# neblib 0.1.0 — log: registro por nivel (Tier 3, desde 0.1.0)
+
+enum NivelDeLog
+  DEBUG
+  INFO
+  AVISO
+  ERRO
+fim
+
+funcao _valor_nivel usando (nivel)
+  se nivel == NivelDeLog.DEBUG então
+    retornar 0
+  fim
+  se nivel == NivelDeLog.INFO então
+    retornar 1
+  fim
+  se nivel == NivelDeLog.AVISO então
+    retornar 2
+  fim
+  retornar 3
+fim
+
+classe Logger
+  construtor(esse, nivel_minimo = NivelDeLog.INFO, destino = "saida")
+    esse.__minimo = _valor_nivel(nivel_minimo)
+    esse.destino = destino
+  fim
+
+  funcao logar usando (esse, nivel, mensagem)
+    se _valor_nivel(nivel) < esse.__minimo então
+      retornar esse
+    fim
+    declarar linha = "[" + nivel.nome + "] " + texto(mensagem)
+    se esse.destino == "erro" então
+      escrever_erro(linha + "\n")
+    senão
+      falar(linha)
+    fim
+    retornar esse
+  fim
+
+  funcao debug usando (esse, mensagem) => esse.logar(NivelDeLog.DEBUG, mensagem)
+  funcao info usando (esse, mensagem) => esse.logar(NivelDeLog.INFO, mensagem)
+  funcao aviso usando (esse, mensagem) => esse.logar(NivelDeLog.AVISO, mensagem)
+  funcao erro usando (esse, mensagem) => esse.logar(NivelDeLog.ERRO, mensagem)
+fim

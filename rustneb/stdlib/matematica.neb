@@ -112,3 +112,369 @@ classe Matematica
     fim
   fim
 fim
+
+# Fração reduzida (denominador sempre positivo).
+classe Fracao
+  construtor(esse, numerador, denominador = 1)
+    conferir denominador != 0 usando "Erro de Valor" detalhes "Fracao: denominador não pode ser zero"
+    declarar n = numerador
+    declarar d = denominador
+    se d < 0 então
+      n = -n
+      d = -d
+    fim
+    declarar g = Matematica.mdc(n, d)
+    esse.__num = inteiro(n / g)
+    esse.__den = inteiro(d / g)
+  fim
+
+  funcao numerador usando (esse) => esse.__num
+  funcao denominador usando (esse) => esse.__den
+
+  funcao somar usando (esse, outra)
+    retornar Fracao(esse.__num * outra.__den + outra.__num * esse.__den, esse.__den * outra.__den)
+  fim
+
+  funcao subtrair usando (esse, outra)
+    retornar Fracao(esse.__num * outra.__den - outra.__num * esse.__den, esse.__den * outra.__den)
+  fim
+
+  funcao multiplicar usando (esse, outra)
+    retornar Fracao(esse.__num * outra.__num, esse.__den * outra.__den)
+  fim
+
+  funcao dividir usando (esse, outra)
+    retornar Fracao(esse.__num * outra.__den, esse.__den * outra.__num)
+  fim
+
+  funcao igual_a usando (esse, outra)
+    retornar esse.__num * outra.__den == outra.__num * esse.__den
+  fim
+
+  funcao comparar_com usando (esse, outra)
+    declarar esq = esse.__num * outra.__den
+    declarar dir = outra.__num * esse.__den
+    se esq < dir então
+      retornar -1
+    fim
+    se esq > dir então
+      retornar 1
+    fim
+    retornar 0
+  fim
+
+  funcao para_real usando (esse) => esse.__num / esse.__den
+
+  funcao texto usando (esse)
+    se esse.__den == 1 então
+      retornar texto(esse.__num)
+    fim
+    retornar texto(esse.__num) + "/" + texto(esse.__den)
+  fim
+fim
+
+# Número complexo (parte real + imaginária).
+classe Complexo
+  construtor(esse, real = 0, imag = 0)
+    esse.re = real
+    esse.im = imag
+  fim
+
+  funcao somar usando (esse, alvo)
+    retornar Complexo(esse.re + alvo.re, esse.im + alvo.im)
+  fim
+
+  funcao subtrair usando (esse, alvo)
+    retornar Complexo(esse.re - alvo.re, esse.im - alvo.im)
+  fim
+
+  funcao multiplicar usando (esse, alvo)
+    retornar Complexo(esse.re * alvo.re - esse.im * alvo.im, esse.re * alvo.im + esse.im * alvo.re)
+  fim
+
+  funcao dividir usando (esse, alvo)
+    declarar den = alvo.re * alvo.re + alvo.im * alvo.im
+    conferir den != 0 usando "Erro de Valor" detalhes "Complexo: divisão por zero"
+    retornar Complexo((esse.re * alvo.re + esse.im * alvo.im) / den, (esse.im * alvo.re - esse.re * alvo.im) / den)
+  fim
+
+  funcao conjugado usando (esse) => Complexo(esse.re, -esse.im)
+
+  funcao modulo usando (esse) => raiz_quadrada(esse.re * esse.re + esse.im * esse.im)
+
+  funcao igual_a usando (esse, alvo)
+    retornar esse.re == alvo.re e esse.im == alvo.im
+  fim
+
+  funcao texto usando (esse)
+    se esse.im >= 0 então
+      retornar texto(esse.re) + " + " + texto(esse.im) + "i"
+    fim
+    retornar texto(esse.re) + " - " + texto(-esse.im) + "i"
+  fim
+fim
+
+# Inteiro arbitrário (sinal + dígitos em base 1000, little-endian).
+# Soma, subtração, multiplicação e comparação; divisão fica para depois.
+classe GrandeInteiro
+  construtor(esse, valor = 0)
+    esse.__sinal = 0
+    esse.__dig = []
+    se tipo(valor) == "string" então
+      esse._de_texto(valor)
+    senão se tipo(valor) == "GrandeInteiro" então
+      esse.__sinal = valor.__sinal
+      esse.__dig = fatiar(valor.__dig, 0)
+    senão
+      declarar n = inteiro(valor)
+      se n == 0 então
+        retornar
+      fim
+      se n < 0 então
+        esse.__sinal = -1
+        n = -n
+      senão
+        esse.__sinal = 1
+      fim
+      enquanto n > 0 faca
+        esse.__dig.colocar(n % 1000)
+        n = inteiro(n / 1000)
+      fim
+    fim
+  fim
+
+  funcao _de_texto usando (esse, s)
+    declarar t = limpar(s)
+    declarar sinal = 1
+    se subtexto(t, 0, 1) == "-" então
+      sinal = -1
+      t = subtexto(t, 1)
+    fim
+    conferir tamanho(t) > 0 e encontrar(t, " ") < 0 usando "Erro de Valor" detalhes "GrandeInteiro: texto inválido"
+    declarar i = tamanho(t)
+    enquanto i > 0 faca
+      declarar ini = i - 3
+      se ini < 0 então
+        ini = 0
+      fim
+      esse.__dig.colocar(inteiro(subtexto(t, ini, i)))
+      i = ini
+    fim
+    esse.__sinal = sinal
+    esse._aparar()
+  fim
+
+  funcao _aparar usando (esse)
+    enquanto tamanho(esse.__dig) > 0 e esse.__dig[tamanho(esse.__dig) - 1] == 0 faca
+      esse.__dig.estourar()
+    fim
+    se tamanho(esse.__dig) == 0 então
+      esse.__sinal = 0
+    fim
+  fim
+
+  estatico funcao de_inteiro usando (n) => GrandeInteiro(n)
+  estatico funcao de_texto usando (s) => GrandeInteiro(s)
+
+  funcao _para_grande usando (esse, alvo)
+    se tipo(alvo) == "número" então
+      retornar GrandeInteiro(alvo)
+    fim
+    retornar alvo
+  fim
+
+  funcao _cmp_mag usando (esse, alvo)
+    se tamanho(esse.__dig) != tamanho(alvo.__dig) então
+      se tamanho(esse.__dig) < tamanho(alvo.__dig) então
+        retornar -1
+      fim
+      retornar 1
+    fim
+    declarar i = tamanho(esse.__dig) - 1
+    enquanto i >= 0 faca
+      se esse.__dig[i] != alvo.__dig[i] então
+        se esse.__dig[i] < alvo.__dig[i] então
+          retornar -1
+        fim
+        retornar 1
+      fim
+      i = i - 1
+    fim
+    retornar 0
+  fim
+
+  funcao comparar_com usando (esse, alvo)
+    declarar o = esse._para_grande(alvo)
+    se esse.__sinal != o.__sinal então
+      se esse.__sinal < o.__sinal então
+        retornar -1
+      fim
+      retornar 1
+    fim
+    se esse.__sinal == 0 então
+      retornar 0
+    fim
+    declarar c = esse._cmp_mag(o)
+    se esse.__sinal > 0 então
+      retornar c
+    fim
+    retornar -c
+  fim
+
+  funcao igual_a usando (esse, alvo) => esse.comparar_com(alvo) == 0
+
+  funcao _somar_mag usando (esse, alvo)
+    declarar r = GrandeInteiro(0)
+    declarar vai = 0
+    declarar i = 0
+    enquanto i < tamanho(esse.__dig) ou i < tamanho(alvo.__dig) ou vai != 0 faca
+      declarar soma = vai
+      se i < tamanho(esse.__dig) então
+        soma = soma + esse.__dig[i]
+      fim
+      se i < tamanho(alvo.__dig) então
+        soma = soma + alvo.__dig[i]
+      fim
+      r.__dig.colocar(soma % 1000)
+      vai = inteiro(soma / 1000)
+      i = i + 1
+    fim
+    r.__sinal = 1
+    r._aparar()
+    retornar r
+  fim
+
+  funcao _sub_mag usando (esse, alvo)
+    declarar r = GrandeInteiro(0)
+    declarar empresta = 0
+    declarar i = 0
+    enquanto i < tamanho(esse.__dig) faca
+      declarar d = esse.__dig[i] - empresta
+      se i < tamanho(alvo.__dig) então
+        d = d - alvo.__dig[i]
+      fim
+      se d < 0 então
+        d = d + 1000
+        empresta = 1
+      senão
+        empresta = 0
+      fim
+      r.__dig.colocar(d)
+      i = i + 1
+    fim
+    r.__sinal = 1
+    r._aparar()
+    retornar r
+  fim
+
+  funcao somar usando (esse, alvo)
+    declarar o = esse._para_grande(alvo)
+    se esse.__sinal == 0 então
+      retornar o
+    fim
+    se o.__sinal == 0 então
+      retornar esse
+    fim
+    se esse.__sinal == o.__sinal então
+      declarar r1 = esse._somar_mag(o)
+      r1.__sinal = esse.__sinal
+      retornar r1
+    fim
+    declarar c = esse._cmp_mag(o)
+    se c == 0 então
+      retornar GrandeInteiro(0)
+    fim
+    se c > 0 então
+      declarar r2 = esse._sub_mag(o)
+      se r2.__sinal != 0 então
+        r2.__sinal = esse.__sinal
+      fim
+      retornar r2
+    fim
+    declarar r3 = o._sub_mag(esse)
+    se r3.__sinal != 0 então
+      r3.__sinal = o.__sinal
+    fim
+    retornar r3
+  fim
+
+  funcao subtrair usando (esse, alvo)
+    declarar o = esse._para_grande(alvo)
+    declarar neg = GrandeInteiro(0)
+    neg.__dig = o.__dig
+    neg.__sinal = -o.__sinal
+    retornar esse.somar(neg)
+  fim
+
+  funcao multiplicar usando (esse, alvo)
+    declarar o = esse._para_grande(alvo)
+    se esse.__sinal == 0 ou o.__sinal == 0 então
+      retornar GrandeInteiro(0)
+    fim
+    declarar r = GrandeInteiro(0)
+    declarar i = 0
+    enquanto i < tamanho(esse.__dig) faca
+      declarar vai = 0
+      declarar j = 0
+      enquanto j < tamanho(o.__dig) faca
+        declarar k = i + j
+        enquanto tamanho(r.__dig) <= k faca
+          r.__dig.colocar(0)
+        fim
+        declarar soma = esse.__dig[i] * o.__dig[j] + r.__dig[k] + vai
+        r.__dig[k] = soma % 1000
+        vai = inteiro(soma / 1000)
+        j = j + 1
+      fim
+      declarar k2 = i + tamanho(o.__dig)
+      enquanto vai != 0 faca
+        enquanto tamanho(r.__dig) <= k2 faca
+          r.__dig.colocar(0)
+        fim
+        declarar soma2 = r.__dig[k2] + vai
+        r.__dig[k2] = soma2 % 1000
+        vai = inteiro(soma2 / 1000)
+        k2 = k2 + 1
+      fim
+      i = i + 1
+    fim
+    r.__sinal = esse.__sinal * o.__sinal
+    r._aparar()
+    retornar r
+  fim
+
+  # Converte para inteiro i64; erro (Erro de Valor) se não couber.
+  funcao para_inteiro usando (esse)
+    conferir tamanho(esse.__dig) <= 6 usando "Erro de Valor" detalhes "GrandeInteiro não cabe em inteiro"
+    declarar v = 0
+    declarar i = tamanho(esse.__dig) - 1
+    enquanto i >= 0 faca
+      v = v * 1000 + esse.__dig[i]
+      i = i - 1
+    fim
+    retornar esse.__sinal * v
+  fim
+
+  funcao texto usando (esse)
+    se esse.__sinal == 0 então
+      retornar "0"
+    fim
+    declarar partes = []
+    declarar i = tamanho(esse.__dig) - 1
+    enquanto i >= 0 faca
+      declarar parte = texto(esse.__dig[i])
+      se i != tamanho(esse.__dig) - 1 então
+        enquanto tamanho(parte) < 3 faca
+          parte = "0" + parte
+        fim
+      fim
+      partes.colocar(parte)
+      i = i - 1
+    fim
+    declarar corpo = juntar(partes, "")
+    se esse.__sinal < 0 então
+      retornar "-" + corpo
+    fim
+    retornar corpo
+  fim
+fim

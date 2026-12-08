@@ -2,7 +2,7 @@
   "name": "nebula-language",
   "displayName": "Nebula",
   "description": "Sintaxe, diagnósticos e IntelliSense para a linguagem Nebula (.neb) via `neb lsp`",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "mewplush",
   "engines": {
     "vscode": "^1.82.0"

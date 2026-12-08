@@ -1,0 +1,89 @@
+# neblib 0.1.0 — aleatorio: PRNG com semente e UUID (Tier 2, desde 0.1.0)
+# Gerador: LCG modulo 2^31 (multiplicacao cabe em i64, sem estouro).
+# Qualidade estatistica modesta — para jogos/sorteios, nao para seguranca.
+
+classe Gerador
+  construtor(esse, semente = 0)
+    declarar s = inteiro(semente)
+    se s == 0 então
+      s = inteiro(agora_millis() % 2147483647) + 1
+    fim
+    s = s % 2147483648
+    se s < 0 então
+      s = s + 2147483648
+    fim
+    esse.__estado = s
+  fim
+
+  funcao _proximo usando (esse)
+    esse.__estado = (1103515245 * esse.__estado + 12345) % 2147483648
+    retornar esse.__estado
+  fim
+
+  funcao inteiro_ate usando (esse, limite)
+    conferir limite > 0 usando "Erro de Valor" detalhes "Gerador.inteiro_ate: limite precisa ser positivo"
+    retornar esse._proximo() % limite
+  fim
+
+  funcao inteiro_entre usando (esse, a, b)
+    conferir b >= a usando "Erro de Valor" detalhes "Gerador.inteiro_entre: máximo menor que o mínimo"
+    retornar a + esse.inteiro_ate(b - a + 1)
+  fim
+
+  funcao real usando (esse) => esse._proximo() / 2147483648
+
+  funcao numero usando (esse, a, b) => a + esse.real() * (b - a)
+
+  funcao escolher usando (esse, lista)
+    conferir tamanho(lista) > 0 usando "Erro de Valor" detalhes "Gerador.escolher: lista vazia"
+    retornar lista[esse.inteiro_ate(tamanho(lista))]
+  fim
+
+  funcao embaralhar usando (esse, lista)
+    declarar r = fatiar(lista, 0)
+    declarar i = tamanho(r) - 1
+    enquanto i > 0 faca
+      declarar j = esse.inteiro_ate(i + 1)
+      declarar tmp = r[i]
+      r[i] = r[j]
+      r[j] = tmp
+      i = i - 1
+    fim
+    retornar r
+  fim
+fim
+
+classe Uuid
+  construtor(esse, texto_uuid)
+    conferir tamanho(texto_uuid) == 36 e subtexto(texto_uuid, 8, 9) == "-" e subtexto(texto_uuid, 13, 14) == "-" e subtexto(texto_uuid, 18, 19) == "-" e subtexto(texto_uuid, 23, 24) == "-" usando "Erro de Valor" detalhes "Uuid: formato inválido"
+    esse.__texto = texto_uuid
+  fim
+
+  estatico funcao novo usando (gerador = nulo)
+    declarar bs = []
+    se gerador == nulo então
+      bs = bytes_aleatorios(16)
+    senão
+      declarar i = 0
+      enquanto i < 16 faca
+        bs.colocar(gerador.inteiro_ate(256))
+        i = i + 1
+      fim
+    fim
+    bs[6] = (bs[6] % 16) + 64
+    bs[8] = (bs[8] % 64) + 128
+    declarar digitos = "0123456789abcdef"
+    declarar hex = ""
+    para cada b em bs faca
+      hex = hex + subtexto(digitos, inteiro(b / 16), inteiro(b / 16) + 1) + subtexto(digitos, b % 16, b % 16 + 1)
+    fim
+    declarar t = subtexto(hex, 0, 8) + "-" + subtexto(hex, 8, 12) + "-" + subtexto(hex, 12, 16) + "-" + subtexto(hex, 16, 20) + "-" + subtexto(hex, 20, 32)
+    retornar Uuid(t)
+  fim
+
+  funcao texto usando (esse) => esse.__texto
+
+  funcao igual_a usando (esse, alvo)
+    retornar tipo(alvo) == "Uuid" e esse.__texto == alvo.__texto
+  fim
+fim

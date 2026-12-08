@@ -1,0 +1,30 @@
+importar Bytes de bytes
+
+# neblib 0.1.0 — compressao: zlib sobre Bytes (Tier 4, desde 0.1.0)
+# O nucleo DEFLATE e nativo (flate2 puro-Rust); aqui so a fachada.
+
+classe Compressao
+  estatico funcao comprimir_bytes usando (entrada)
+    declarar lista = entrada
+    se tipo(entrada) == "Bytes" então
+      lista = entrada.para_lista()
+    fim
+    retornar Bytes(comprimir_bytes(lista))
+  fim
+
+  estatico funcao descomprimir_bytes usando (entrada)
+    declarar lista = entrada
+    se tipo(entrada) == "Bytes" então
+      lista = entrada.para_lista()
+    fim
+    retornar Bytes(descomprimir_bytes(lista))
+  fim
+
+  estatico funcao comprimir_texto usando (s)
+    retornar Compressao.comprimir_bytes(Bytes.de_texto(s))
+  fim
+
+  estatico funcao descomprimir_texto usando (entrada)
+    retornar Compressao.descomprimir_bytes(entrada).para_texto()
+  fim
+fim

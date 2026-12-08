@@ -1,0 +1,44 @@
+# neblib 0.1.0 — regex: expressoes regulares sobre o nucleo nativo (Tier 4, desde 0.1.0)
+# Padrao invalido levanta "Erro de Valor" na construcao.
+
+classe Casamento
+  construtor(esse, dados)
+    esse.inicio = dados["inicio"]
+    esse.fim = dados["fim"]
+    esse.texto = dados["texto"]
+    esse.__grupos = dados["grupos"]
+  fim
+
+  funcao grupo usando (esse, n = 0) => esse.__grupos[n]
+
+  funcao todos_grupos usando (esse) => fatiar(esse.__grupos, 0)
+fim
+
+classe Regex
+  construtor(esse, padrao)
+    regex_compilar(padrao)
+    esse.padrao = padrao
+  fim
+
+  funcao testar usando (esse, texto) => regex_testar(esse.padrao, texto)
+
+  funcao buscar usando (esse, texto)
+    declarar d = regex_buscar(esse.padrao, texto)
+    se d == nulo então
+      retornar nulo
+    fim
+    retornar Casamento(d)
+  fim
+
+  funcao buscar_todas usando (esse, texto)
+    declarar r = []
+    para cada d em regex_buscar_todas(esse.padrao, texto) faca
+      r.colocar(Casamento(d))
+    fim
+    retornar r
+  fim
+
+  funcao substituir usando (esse, texto, reposicao)
+    retornar regex_substituir(esse.padrao, texto, reposicao)
+  fim
+fim

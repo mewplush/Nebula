@@ -4,13 +4,10 @@ Estado em 2026-12-08. Auditoria completa: `../docs/STDLIB_AUDIT.md`.
 Regras de estilo: `../docs/STYLE.md`. Desenho nativo: `../docs/NATIVE_MODULES.md`.
 Concorrência: `../docs/CONCURRENCY.md`.
 
-- **Sub-estágio atual:** 10.1 em andamento — desenho aprovado em 2026-12-08
-  (com a nota do autor no `STYLE.md` §10: bibliotecas como classes
-  utilitárias, métodos estáticos, núcleo em Nebula quando der).
-- **Existe** `stdlib/` com código: `texto.neb` (classe `Texto`). O restante
-  da superfície atual continua sendo os nativos em `nebrt/src/builtins.rs`
-  + membros em `nebrt/src/ops.rs` (63 nomes globais; ver auditoria §1),
-  que viram núcleo/compatibilidade sob as classes.
+- **Sub-estágio atual:** Stage 10 completo; **11.0 (desenho) pronto em
+  `docs/STAGE11_DESIGN.md`, aguardando decisões D1–D8**.
+- `stdlib/` tem 20+ módulos (ver Concluído). Os globais nativos seguem
+  como núcleo/compatibilidade sob as classes utilitárias.
 
 ## Ordem de tiers (dependência permitida: só do mesmo tier ou inferior)
 
@@ -44,16 +41,25 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
   (`seno`, `cosseno`, `tangente`, `arco_*`, `logaritmo`, `log10`,
   `exponencial` — listas do LSP/resolver/nebforge atualizadas junto).
   Golden `tests/test_stdlib_matematica.*`.
+- **Stage 10 completo (10.1–10.4):** `colecoes`, `valores`, `erros`,
+  `bytes`, Tier 2 (`es`, `arquivo`, `caminho`, `diretorio`, `sistema`,
+  `processo`, `tempo`, `aleatorio`), Tier 3 (`log`, `cli`, `bench`,
+  `diff`) e Tier 4 (`regex` nativo via crate `regex`, `url`, `hash`
+  SHA-256/FNV em Nebula, `csv`, `json`, `toml`, `compressao` via
+  `flate2`, `serializacao` binária). Erros nomeados via
+  `NativeError::Typed` (arquivo/processo). Goldens por módulo nos três
+  motores; suíte completa e bootstrap S2==S3 verdes na entrega.
 
 ## Próximo trabalho
 
-1. 10.1 continua: `colecoes` (com a versão completa do esboço
-   `docs/valores.neb`: `Mesa`/opcionais como classes — Q4 decide-se lá),
-   depois `erros`, `bytes`. Uma por vez, com golden nos três motores.
-2. Infraestrutura adiada (não bloqueia Nebula): registro único de specs
-   (`NativeSpec`) do desenho nativo — vira pré-requisito dos módulos
-   nativos do Tier 2/3. Q1–Q8 seguem como registro; as decisões tomadas
-   até aqui estão anotadas junto de cada uma.
+1. **Stage 11.0 aguardando decisões D1–D8** (`docs/STAGE11_DESIGN.md`):
+   `matrizd`, `janela`, `jogo` — desenho pronto, nenhum código.
+2. Projetos finais de aceitação (física 2D, pong, wordle-like com GUI)
+   dependem de `janela`/`jogo` (11.2/11.3) — ver §5 do desenho.
+3. Infraestrutura adiada (não bloqueia Nebula): registro único de specs
+   (`NativeSpec`) do desenho nativo; objetos opacos nativos de verdade
+   (`Bytes`/`Processo` hoje são Nebula/dict com a mesma API). Q1–Q8
+   seguem como registro; decisões tomadas anotadas junto de cada uma.
 
 ## Questões abertas (bloqueiam o item indicado)
 

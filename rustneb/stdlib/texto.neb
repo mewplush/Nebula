@@ -70,3 +70,29 @@ classe Texto
     retornar tamanho(s.dividir(sub)) - 1
   fim
 fim
+
+# Construtor de texto (builder): acumula pedaços e junta no fim.
+classe ConstrutorDeTexto
+  construtor(esse)
+    esse.partes = []
+  fim
+
+  funcao adicionar usando (esse, s)
+    esse.partes.colocar(texto(s))
+    retornar esse
+  fim
+
+  funcao adicionar_linha usando (esse, s)
+    esse.partes.colocar(texto(s) + "\n")
+    retornar esse
+  fim
+
+  funcao construir usando (esse) => juntar(esse.partes, "")
+
+  funcao limpar usando (esse)
+    esse.partes = []
+    retornar esse
+  fim
+
+  funcao tamanho usando (esse) => tamanho(esse.construir())
+fim

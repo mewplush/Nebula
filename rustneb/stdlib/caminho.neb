@@ -1,0 +1,104 @@
+# neblib 0.1.0 — caminho: manipulacao de caminhos como texto (Tier 2, desde 0.1.0)
+# Separadores '/' e '\' sao aceitos; a saida usa '/'.
+
+funcao _ultimo_sep usando (s)
+  declarar i = tamanho(s) - 1
+  enquanto i >= 0 faca
+    declarar c = subtexto(s, i, i + 1)
+    se c == "/" ou c == "\\" então
+      retornar i
+    fim
+    i = i - 1
+  fim
+  retornar -1
+fim
+
+classe Caminho
+  construtor(esse, texto_caminho)
+    esse.__texto = texto_caminho
+  fim
+
+  estatico funcao juntar usando (a, b)
+    retornar Caminho(a).com(b)
+  fim
+
+  funcao texto usando (esse) => esse.__texto
+
+  funcao eh_absoluto usando (esse)
+    se subtexto(esse.__texto, 0, 1) == "/" então
+      retornar verdadeiro
+    fim
+    se tamanho(esse.__texto) >= 3 e subtexto(esse.__texto, 1, 2) == ":" então
+      retornar verdadeiro
+    fim
+    retornar falso
+  fim
+
+  funcao absoluto usando (esse)
+    se esse.eh_absoluto() então
+      retornar esse.__texto
+    fim
+    se esse.__texto == "" então
+      retornar diretorio_atual()
+    fim
+    retornar diretorio_atual() + "/" + esse.__texto
+  fim
+
+  funcao com usando (esse, alvo)
+    declarar b = alvo
+    se tipo(alvo) == "Caminho" então
+      b = alvo.texto()
+    fim
+    se esse.__texto == "" então
+      retornar Caminho(b)
+    fim
+    se b == "" então
+      retornar Caminho(esse.__texto)
+    fim
+    declarar a = esse.__texto
+    enquanto subtexto(a, tamanho(a) - 1) == "/" ou subtexto(a, tamanho(a) - 1) == "\\" faca
+      a = subtexto(a, 0, tamanho(a) - 1)
+    fim
+    enquanto subtexto(b, 0, 1) == "/" ou subtexto(b, 0, 1) == "\\" faca
+      b = subtexto(b, 1)
+    fim
+    retornar Caminho(a + "/" + b)
+  fim
+
+  funcao diretorio usando (esse)
+    declarar i = _ultimo_sep(esse.__texto)
+    se i < 0 então
+      retornar ""
+    fim
+    se i == 0 então
+      retornar subtexto(esse.__texto, 0, 1)
+    fim
+    retornar subtexto(esse.__texto, 0, i)
+  fim
+
+  funcao nome usando (esse)
+    declarar i = _ultimo_sep(esse.__texto)
+    retornar subtexto(esse.__texto, i + 1)
+  fim
+
+  funcao extensao usando (esse)
+    declarar base = esse.nome()
+    declarar i = tamanho(base) - 1
+    enquanto i >= 0 faca
+      se subtexto(base, i, i + 1) == "." então
+        retornar subtexto(base, i + 1)
+      fim
+      i = i - 1
+    fim
+    retornar ""
+  fim
+
+  funcao nome_sem_extensao usando (esse)
+    declarar base = esse.nome()
+    declarar ext = esse.extensao()
+    se ext == "" então
+      retornar base
+    fim
+    retornar subtexto(base, 0, tamanho(base) - tamanho(ext) - 1)
+  fim
+fim

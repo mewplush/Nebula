@@ -1,0 +1,18 @@
+nebula
+[1, 2.5, verdadeiro, nulo]
+42
+{"a":1,"b":[true,"x"]}
+[1, 2, 3]
+olá
+nebula
+[1, 2, 3]
+8080
+nome = "nebula"
+[servidor]
+porta = 8080
+verdadeiro
+verdadeiro
+olá
+[1, -5, 2.5, verdadeiro, nulo]
+7
+-123456

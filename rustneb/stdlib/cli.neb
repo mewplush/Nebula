@@ -1,0 +1,71 @@
+# neblib 0.1.0 — cli: analise de argumentos de linha de comando (Tier 3, desde 0.1.0)
+# Formas aceitas: --nome valor, --nome=valor, --flag (sem valor).
+
+classe Opcao
+  construtor(esse, nome, eh_flag = falso, padrao = nulo)
+    esse.nome = nome
+    esse.eh_flag = eh_flag
+    esse.padrao = padrao
+  fim
+fim
+
+classe ParserDeArgumentos
+  construtor(esse, opcoes)
+    esse.__opcoes = opcoes
+    esse.__valores = {}
+    esse.posicionais = []
+  fim
+
+  funcao _achar usando (esse, nome)
+    para cada op em esse.__opcoes faca
+      se op.nome == nome então
+        retornar op
+      fim
+    fim
+    retornar nulo
+  fim
+
+  funcao analisar usando (esse, args)
+    esse.__valores = {}
+    esse.posicionais = []
+    declarar i = 0
+    enquanto i < tamanho(args) faca
+      declarar arg = args[i]
+      se subtexto(arg, 0, 2) == "--" e tamanho(arg) > 2 então
+        declarar resto = subtexto(arg, 2)
+        declarar nome = resto
+        declarar embutido = nulo
+        declarar eq = encontrar(resto, "=")
+        se eq >= 0 então
+          nome = subtexto(resto, 0, eq)
+          embutido = subtexto(resto, eq + 1)
+        fim
+        declarar op = esse._achar(nome)
+        conferir op != nulo usando "Erro de Valor" detalhes "ParserDeArgumentos: opção desconhecida '--${nome}'"
+        se op.eh_flag então
+          conferir embutido == nulo usando "Erro de Valor" detalhes "ParserDeArgumentos: '--${nome}' é uma flag (sem valor)"
+          esse.__valores[nome] = verdadeiro
+        senão se embutido != nulo então
+          esse.__valores[nome] = embutido
+        senão
+          conferir i + 1 < tamanho(args) usando "Erro de Valor" detalhes "ParserDeArgumentos: '--${nome}' espera um valor"
+          esse.__valores[nome] = args[i + 1]
+          i = i + 1
+        fim
+      senão
+        esse.posicionais.colocar(arg)
+      fim
+      i = i + 1
+    fim
+    para cada op em esse.__opcoes faca
+      se nao esse.__valores.tem(op.nome) então
+        esse.__valores[op.nome] = op.padrao
+      fim
+    fim
+    retornar esse
+  fim
+
+  funcao valor usando (esse, nome) => esse.__valores[nome]
+
+  funcao tem usando (esse, nome) => esse.__valores.tem(nome)
+fim

@@ -1,0 +1,236 @@
+importar Bytes de bytes
+
+# neblib 0.1.0 — serializacao: formato binario de valores (Tier 4, desde 0.1.0)
+# Tags: 0 nulo, 1 falso, 2 verdadeiro, 3 inteiro (zigzag+varint),
+# 4 real (8 bytes IEEE754 bits), 5 texto (varint len + utf8),
+# 6 lista (varint n + itens), 7 dicionario (varint n + pares chave/valor).
+
+funcao _ser_utf8_bytes usando (s)
+  declarar r = []
+  para cada c em s faca
+    declarar cp = codigo_char(c)
+    se cp < 128 então
+      r.colocar(cp)
+    senão se cp < 2048 então
+      r.colocar(192 + inteiro(cp / 64))
+      r.colocar(128 + cp % 64)
+    senão se cp < 65536 então
+      r.colocar(224 + inteiro(cp / 4096))
+      r.colocar(128 + inteiro(cp / 64) % 64)
+      r.colocar(128 + cp % 64)
+    senão
+      r.colocar(240 + inteiro(cp / 262144))
+      r.colocar(128 + inteiro(cp / 4096) % 64)
+      r.colocar(128 + inteiro(cp / 64) % 64)
+      r.colocar(128 + cp % 64)
+    fim
+  fim
+  retornar r
+fim
+
+funcao _ser_varint usando (lista, v)
+  declarar x = v
+  enquanto x >= 128 faca
+    lista.colocar(x % 128 + 128)
+    x = deslocar_direita(x, 7)
+  fim
+  lista.colocar(x)
+fim
+
+funcao _ser_valor usando (lista, v)
+  declarar t = tipo(v)
+  se t == "nulo" então
+    lista.colocar(0)
+  senão se t == "booleano" então
+    se v então
+      lista.colocar(2)
+    senão
+      lista.colocar(1)
+    fim
+  senão se t == "número" então
+    se inteiro(v) == v então
+      conferir v > -4611686018427387904 e v < 4611686018427387904 usando "Erro de Valor" detalhes "Serializacao: inteiro grande demais"
+      lista.colocar(3)
+      declarar zz = 0
+      se v >= 0 então
+        zz = v * 2
+      senão
+        zz = -v * 2 - 1
+      fim
+      _ser_varint(lista, zz)
+    senão
+      lista.colocar(4)
+      para cada b em real_bits_bytes(v) faca
+        lista.colocar(b)
+      fim
+    fim
+  senão se t == "string" então
+    declarar bs = _ser_utf8_bytes(v)
+    lista.colocar(5)
+    _ser_varint(lista, tamanho(bs))
+    para cada b em bs faca
+      lista.colocar(b)
+    fim
+  senão se t == "lista" então
+    lista.colocar(6)
+    _ser_varint(lista, tamanho(v))
+    para cada item em v faca
+      _ser_valor(lista, item)
+    fim
+  senão se t == "dicionário" então
+    lista.colocar(7)
+    _ser_varint(lista, tamanho(v))
+    para cada chave em chaves(v) faca
+      _ser_valor(lista, chave)
+      _ser_valor(lista, v[chave])
+    fim
+  senão
+    levantar "Erro de Valor", "Serializacao: tipo não suportado '${t}'"
+  fim
+fim
+
+funcao _pow2_local usando (n)
+  declarar r = 1
+  declarar i = 0
+  enquanto i < n faca
+    r = r * 2
+    i = i + 1
+  fim
+  retornar r
+fim
+
+funcao _utf8_texto usando (bs)
+  declarar r = ""
+  declarar i = 0
+  enquanto i < tamanho(bs) faca
+    declarar b0 = bs[i]
+    declarar cp = 0
+    se b0 < 128 então
+      cp = b0
+    senão se b0 < 224 então
+      cp = (b0 % 32) * 64 + (bs[i + 1] % 64)
+      i = i + 1
+    senão se b0 < 240 então
+      cp = (b0 % 16) * 4096 + (bs[i + 1] % 64) * 64 + (bs[i + 2] % 64)
+      i = i + 2
+    senão
+      cp = (b0 % 8) * 262144 + (bs[i + 1] % 64) * 4096 + (bs[i + 2] % 64) * 64 + (bs[i + 3] % 64)
+      i = i + 3
+    fim
+    r = r + caractere(cp)
+    i = i + 1
+  fim
+  retornar r
+fim
+
+classe _LeitorSerializacao
+  construtor(esse, bytes)
+    esse.__bytes = bytes
+    esse.__pos = 0
+  fim
+
+  funcao _byte usando (esse)
+    conferir esse.__pos < tamanho(esse.__bytes) usando "Erro de Valor" detalhes "Serializacao: fim inesperado"
+    declarar b = esse.__bytes[esse.__pos]
+    esse.__pos = esse.__pos + 1
+    retornar b
+  fim
+
+  funcao _varint usando (esse)
+    declarar r = 0
+    declarar shift = 0
+    enquanto verdadeiro faca
+      declarar b = esse._byte()
+      conferir shift < 63 usando "Erro de Valor" detalhes "Serializacao: varint grande demais"
+      r = r + (b % 128) * _pow2_local(shift)
+      se b < 128 então
+        quebrar
+      fim
+      shift = shift + 7
+    fim
+    retornar r
+  fim
+
+  funcao _valor usando (esse)
+    declarar tag = esse._byte()
+    se tag == 0 então
+      retornar nulo
+    fim
+    se tag == 1 então
+      retornar falso
+    fim
+    se tag == 2 então
+      retornar verdadeiro
+    fim
+    se tag == 3 então
+      declarar zz = esse._varint()
+      se zz % 2 == 0 então
+        retornar inteiro(zz / 2)
+      fim
+      retornar -inteiro((zz + 1) / 2)
+    fim
+    se tag == 4 então
+      declarar bs = []
+      declarar i = 0
+      enquanto i < 8 faca
+        bs.colocar(esse._byte())
+        i = i + 1
+      fim
+      retornar real_de_bits(bs)
+    fim
+    se tag == 5 então
+      declarar n = esse._varint()
+      declarar r = Bytes()
+      declarar i2 = 0
+      enquanto i2 < n faca
+        r.adicionar(esse._byte())
+        i2 = i2 + 1
+      fim
+      retornar _utf8_texto(r.para_lista())
+    fim
+    se tag == 6 então
+      declarar total = esse._varint()
+      declarar lista = []
+      declarar j = 0
+      enquanto j < total faca
+        lista.colocar(esse._valor())
+        j = j + 1
+      fim
+      retornar lista
+    fim
+    se tag == 7 então
+      declarar pares = esse._varint()
+      declarar d = {}
+      declarar k = 0
+      enquanto k < pares faca
+        declarar chave = esse._valor()
+        d[chave] = esse._valor()
+        k = k + 1
+      fim
+      retornar d
+    fim
+    levantar "Erro de Valor", "Serializacao: tag desconhecida ${tag}"
+  fim
+
+  funcao ler_tudo usando (esse)
+    declarar v = esse._valor()
+    conferir esse.__pos == tamanho(esse.__bytes) usando "Erro de Valor" detalhes "Serializacao: bytes extras ao final"
+    retornar v
+  fim
+fim
+
+classe Serializacao
+  estatico funcao serializar usando (valor)
+    declarar lista = []
+    _ser_valor(lista, valor)
+    retornar Bytes(lista)
+  fim
+
+  estatico funcao desserializar usando (entrada)
+    declarar lista = entrada
+    se tipo(entrada) == "Bytes" então
+      lista = entrada.para_lista()
+    fim
+    retornar _LeitorSerializacao(lista).ler_tudo()
+  fim
+fim
