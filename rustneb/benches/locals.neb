@@ -1,0 +1,8 @@
+funcao soma(n: inteiro)
+  declarar s = 0
+  caminhando i de 1 ate n faca
+    s += i
+  fim
+  retornar s
+fim
+falar(soma(1000000))

@@ -161,6 +161,7 @@ impl DictVal {
 pub struct Func {
     pub name: String,
     pub params: Vec<String>,
+    pub param_is_int: Vec<bool>,
     /// Expressões de valor padrão, avaliadas a cada chamada (na env. de definição).
     pub defaults: Vec<Option<Expr>>,
     pub body: Vec<Stmt>,
@@ -170,7 +171,8 @@ pub struct Func {
 impl Func {
     pub fn simple(name: &str, params: Vec<String>, body: Vec<Stmt>, closure: Env) -> Self {
         let defaults = vec![None; params.len()];
-        Func { name: name.to_string(), params, defaults, body, closure }
+        let n = params.len();
+        Func { name: name.to_string(), params, param_is_int: vec![false; n], defaults, body, closure }
     }
     /// Versão da função ligada a uma instância: define `esse` e remove um eventual parâmetro `esse` explícito.
     pub fn bind(&self, inst: Rc<RefCell<Instance>>) -> Func {
@@ -180,6 +182,7 @@ impl Func {
         Func {
             name: self.name.clone(),
             params: self.params[skip..].to_vec(),
+            param_is_int: self.param_is_int.get(skip..).map(|s| s.to_vec()).unwrap_or_default(),
             defaults: self.defaults[skip..].to_vec(),
             body: self.body.clone(),
             closure: bound_env,

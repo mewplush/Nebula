@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 NEB = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "target" / "debug" / "neb.exe"
-PROGRAMS = ["fib.neb", "loops.neb", "strings.neb", "dicts.neb"]
+PROGRAMS = ["fib.neb", "loops.neb", "strings.neb", "dicts.neb", "locals.neb", "classes.neb"]
 
 
 def run(args, reps=3):

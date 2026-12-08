@@ -30,6 +30,11 @@ pub struct IRFunction {
     /// Arquivo de origem (preenchido na decodificação do bytecode; vazio na IR em memória).
     pub file: Rc<str>,
     pub param_count: usize,
+    /// Anotação `inteiro` por parâmetro efetivo (verificada em tempo de execução).
+    pub param_is_int: Vec<bool>,
+    /// Slots capturados por fechamentos desta função (Stage 6: DeclLocal pode
+    /// reutilizar a célula dos demais em vez de realocar por iteração).
+    pub shared_slots: Vec<u32>,
     pub has_esse: bool,
     pub num_slots: usize,
     pub num_regs: usize,
@@ -39,7 +44,7 @@ pub struct IRFunction {
 
 impl Default for IRFunction {
     fn default() -> Self {
-        Self { name: String::new(), file: Rc::from(""), param_count: 0, has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
+        Self { name: String::new(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: Vec::new(), has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
     }
 }
 
@@ -128,7 +133,7 @@ pub fn compile_ast(stmts: &[Stmt], file: &str) -> Result<IRModule, NebError> {
     lw.stmts(&mut ctx, stmts);
     let ret = lw.finish_func(&mut ctx);
     lw.funcs[0] = IRFunction {
-        name: "<main>".to_string(), file: Rc::from(""), param_count: 0, has_esse: false,
+        name: "<main>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: false,
         num_slots: ret.0, num_regs: ret.1, captures: Vec::new(), blocks: ctx.blocks,
     };
     Ok(IRModule { file: Rc::from(file), functions: lw.funcs })
@@ -209,9 +214,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// Baixa uma função/lambda/método. Devolve (id, padrões por parâmetro efetivo).
-    fn lower_callable(&mut self, name: &str, params: &[String], defaults: &[Option<Expr>], pos: Pos, info: &crate::resolver::FuncInfo, is_method: bool, body: CallableBody) -> (usize, Vec<Option<(usize, Vec<CaptureSrc>)>>) {
+    fn lower_callable(&mut self, name: &str, params: &[String], defaults: &[Option<Expr>], param_types: &[Option<String>], pos: Pos, info: &crate::resolver::FuncInfo, is_method: bool, body: CallableBody) -> (usize, Vec<Option<(usize, Vec<CaptureSrc>)>>) {
         let skip_esse = is_method && params.first().map(|s| s.as_str()) == Some("esse");
         let effective: Vec<usize> = (0..params.len()).filter(|&i| !(skip_esse && i == 0)).collect();
+        let param_is_int: Vec<bool> = effective.iter().map(|&i| param_types.get(i).and_then(|t| t.as_deref()) == Some("inteiro")).collect();
         // padrões primeiro (funções separadas), alinhados aos parâmetros efetivos
         let mut defs_aligned: Vec<Option<(usize, Vec<CaptureSrc>)>> = Vec::new();
         for &orig_i in &effective {
@@ -238,6 +244,8 @@ impl<'a> Lowerer<'a> {
         self.funcs[id] = IRFunction {
             name: name.to_string(), file: Rc::from(""),
             param_count: effective.len(),
+            param_is_int,
+            shared_slots: computed_shared(&ctx.blocks),
             has_esse: is_method,
             num_slots, num_regs,
             captures: info.captures.clone(),
@@ -256,7 +264,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = (ctx.num_slots, ctx.next_reg);
         self.funcs[id] = IRFunction {
-            name: "<padrao>".to_string(), file: Rc::from(""), param_count: 0, has_esse: false,
+            name: "<padrao>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: false,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -345,9 +353,9 @@ impl<'a> Lowerer<'a> {
                 ctx.jump(header);
                 ctx.switch(exit_b);
             }
-            Stmt::FuncDef { name, params, defaults, body, pos, .. } => {
+            Stmt::FuncDef { name, params, defaults, param_types, body, pos, .. } => {
                 let info = self.res.funcs.get(pos).cloned().unwrap_or_default();
-                let (fid, defs) = self.lower_callable(name, params, defaults, *pos, &info, false, CallableBody::Stmts(body));
+                let (fid, defs) = self.lower_callable(name, params, defaults, param_types, *pos, &info, false, CallableBody::Stmts(body));
                 let r = self.make_func_instr(ctx, fid, info.capture_srcs.clone(), defs, name);
                 let res = self.res.decls.get(pos).copied().unwrap_or(DeclRes::Global);
                 self.store_decl(ctx, res, name, r, false);
@@ -371,9 +379,9 @@ impl<'a> Lowerer<'a> {
                 let mut make_methods: Vec<MakeMethod> = Vec::new();
                 let mut defaults: Option<(usize, Vec<CaptureSrc>)> = None;
                 for m in methods {
-                    if let Stmt::FuncDef { name: mn, params, defaults: mdefs, body, pos: mp, .. } = m {
+                    if let Stmt::FuncDef { name: mn, params, defaults: mdefs, param_types: mtypes, body, pos: mp, .. } = m {
                         let info = self.res.funcs.get(mp).cloned().unwrap_or_default();
-                        let (fid, defs) = self.lower_callable(mn, params, mdefs, *mp, &info, true, CallableBody::Stmts(body));
+                        let (fid, defs) = self.lower_callable(mn, params, mdefs, mtypes, *mp, &info, true, CallableBody::Stmts(body));
                         make_methods.push(MakeMethod { name: mn.clone(), func: fid, capture_srcs: info.capture_srcs.clone(), defaults: defs });
                     }
                 }
@@ -595,7 +603,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = self.finish_func(&mut ctx);
         self.funcs[id] = IRFunction {
-            name: "<campos>".to_string(), file: Rc::from(""), param_count: 0, has_esse: true,
+            name: "<campos>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: true,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -737,9 +745,9 @@ impl<'a> Lowerer<'a> {
                 ctx.emit(Instr::MemberGet { dst: d, target: tr, name: name.clone(), pos: *pos });
                 d
             }
-            Expr::Lambda { params, defaults, body, pos, .. } => {
+            Expr::Lambda { params, defaults, param_types, body, pos, .. } => {
                 let info = self.res.funcs.get(pos).cloned().unwrap_or_default();
-                let (fid, defs) = self.lower_callable("<lambda>", params, defaults, *pos, &info, false, CallableBody::LambdaStmt(body));
+                let (fid, defs) = self.lower_callable("<lambda>", params, defaults, param_types, *pos, &info, false, CallableBody::LambdaStmt(body));
                 self.make_func_instr(ctx, fid, info.capture_srcs.clone(), defs, "<lambda>")
             }
             Expr::IfExpr { cond, then_b, else_b, .. } => {
@@ -764,6 +772,41 @@ impl<'a> Lowerer<'a> {
     }
 }
 
+/// Slots capturados por MakeFunc/MakeClass dentro das próprias instruções.
+pub fn computed_shared(blocks: &[IRBlock]) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let mut push_src = |s: &CaptureSrc, out: &mut Vec<u32>| {
+        if let CaptureSrc::Local(slot) = s {
+            if !out.contains(&(*slot as u32)) { out.push(*slot as u32); }
+        }
+    };
+    for b in blocks {
+        for i in &b.instrs {
+            match i {
+                Instr::MakeFunc { capture_srcs, defaults, .. } => {
+                    for s in capture_srcs { push_src(s, &mut out); }
+                    for d in defaults.iter().flatten() {
+                        for s in &d.1 { push_src(s, &mut out); }
+                    }
+                }
+                Instr::MakeClass { methods, defaults, .. } => {
+                    for m in methods {
+                        for s in &m.capture_srcs { push_src(s, &mut out); }
+                        for d in m.defaults.iter().flatten() {
+                            for s in &d.1 { push_src(s, &mut out); }
+                        }
+                    }
+                    if let Some((_, srcs)) = defaults {
+                        for s in srcs { push_src(s, &mut out); }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 fn expr_pos(e: &Expr) -> Pos {
     match e {
         Expr::Int(_, p) | Expr::Float(_, p) | Expr::Str(_, p) | Expr::Bool(_, p)
@@ -786,6 +829,8 @@ pub struct IRInterp {
     depth: usize,
     /// Modo bytecode (VM): nome do módulo -> id global da função principal.
     vm_modules: Option<HashMap<String, usize>>,
+    /// Cache de membros (Stage 6): (instância, nome, classe) -> método ligado.
+    member_cache: HashMap<(usize, usize, usize), Value>,
     regs_pool: Vec<Vec<Value>>,
 }
 
@@ -801,6 +846,7 @@ struct Frame {
     /// (mesma semântica do interpretador de referência).
     overlay: HashMap<String, Value>,
     is_module_main: bool,
+    shared_slots: Vec<u32>,
 }
 
 impl Frame {
@@ -823,7 +869,7 @@ pub fn builtins_globals() -> Rc<RefCell<Globals>> {
 
 impl IRInterp {
     pub fn new(bundle: HashMap<String, String>) -> Self {
-        Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0, vm_modules: None, regs_pool: Vec::new() }
+        Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0, vm_modules: None, regs_pool: Vec::new(), member_cache: HashMap::new() }
     }
 
     pub fn run_compiled(&mut self, module: IRModule) -> Result<(), String> {
@@ -905,6 +951,9 @@ impl IRInterp {
             } else {
                 Value::Null
             };
+            if func.param_is_int.get(i) == Some(&true) && !matches!(v, Value::Int(_)) {
+                return Err(NebError::runtime(format!("argumento {} de '{}' esperado inteiro", i + 1, func.name), file, Some(pos)));
+            }
             *slots[slot].borrow_mut() = v;
         }
         let mut regs = self.regs_pool.pop().unwrap_or_default();
@@ -919,6 +968,7 @@ impl IRInterp {
             file: file.clone(),
             overlay: HashMap::new(),
             is_module_main: func.name == "<main>",
+            shared_slots: func.shared_slots.clone(),
         };
         let result = self.exec_loop(&mut fr, func, file);
         self.regs_pool.push(fr.regs);
@@ -1027,18 +1077,26 @@ impl IRInterp {
     fn ir_member_get(&mut self, target: Value, name: &str, pos: Pos, file: &str) -> IResult {
         match &target {
             Value::SuperInst(inst, parent) => {
+                let key = (Rc::as_ptr(&inst) as usize, name.as_ptr() as usize, Rc::as_ptr(parent) as usize);
+                if let Some(v) = self.member_cache.get(&key) { return Ok(v.clone()); }
                 if let Some((mname, m)) = self.find_ir_method(parent, name) {
                     let clos = self.method_closure(&mname, &m, Some(Value::Instance(inst.clone())));
-                    return Ok(Value::IRClosure(clos));
+                    let v = Value::IRClosure(clos);
+                    self.member_cache.insert(key, v.clone());
+                    return Ok(v);
                 }
                 member_get_value(target, name, pos, file)
             }
             Value::Instance(inst) => {
                 if let Some(v) = inst.borrow().fields.get(name).cloned() { return Ok(v); }
                 let class = inst.borrow().class.clone();
+                let key = (Rc::as_ptr(&inst) as usize, name.as_ptr() as usize, Rc::as_ptr(&class) as usize);
+                if let Some(v) = self.member_cache.get(&key) { return Ok(v.clone()); }
                 if let Some((mname, m)) = self.find_ir_method(&class, name) {
                     let clos = self.method_closure(&mname, &m, Some(Value::Instance(inst.clone())));
-                    return Ok(Value::IRClosure(clos));
+                    let v = Value::IRClosure(clos);
+                    self.member_cache.insert(key, v.clone());
+                    return Ok(v);
                 }
                 member_get_value(target, name, pos, file)
             }
@@ -1162,7 +1220,13 @@ impl IRInterp {
             Instr::StoreLocal { slot, src } => { let v = fr.get(*src); if *slot < fr.slots.len() { *fr.slots[*slot].borrow_mut() = v; } }
             Instr::DeclLocal { slot, src } => {
                 let v = fr.get(*src);
-                if *slot < fr.slots.len() { fr.slots[*slot] = Rc::new(RefCell::new(v)); }
+                if *slot < fr.slots.len() {
+                    if fr.shared_slots.contains(&(*slot as u32)) {
+                        fr.slots[*slot] = Rc::new(RefCell::new(v));
+                    } else if let Some(cell) = fr.slots.get(*slot) {
+                        *cell.borrow_mut() = v;
+                    }
+                }
             }
             Instr::LoadCapture { dst, idx } => {
                 let v = fr.captures.get(*idx).map(|c| c.borrow().clone()).unwrap_or(Value::Null);
@@ -1215,7 +1279,25 @@ impl IRInterp {
             }
             Instr::Binary { dst, op, l, r, pos } => {
                 let lv = fr.get(*l); let rv = fr.get(*r);
-                let v = binop_values(*op, lv, rv, *pos, &file)?;
+                // Caminho rápido inteiro (Stage 6): mesmo comportamento de binop_values.
+                let fast: Option<IResult> = match (op, &lv, &rv) {
+                    (BinOp::Add, Value::Int(a), Value::Int(b)) => Some(a.checked_add(*b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(*pos)))),
+                    (BinOp::Sub, Value::Int(a), Value::Int(b)) => Some(a.checked_sub(*b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(*pos)))),
+                    (BinOp::Mul, Value::Int(a), Value::Int(b)) => Some(a.checked_mul(*b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(*pos)))),
+                    (BinOp::Div, Value::Int(a), Value::Int(b)) => Some(if *b == 0 { Err(NebError::runtime("Divisão por zero", file, Some(*pos))) } else { Ok(Value::Float(*a as f64 / *b as f64)) }),
+                    (BinOp::Mod, Value::Int(a), Value::Int(b)) => Some(if *b == 0 { Err(NebError::runtime("Divisão por zero", file, Some(*pos))) } else { Ok(Value::Int(a.wrapping_rem(*b))) }),
+                    (BinOp::Eq, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a == b))),
+                    (BinOp::Ne, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a != b))),
+                    (BinOp::Lt, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a < b))),
+                    (BinOp::Gt, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a > b))),
+                    (BinOp::LtEq, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a <= b))),
+                    (BinOp::GtEq, Value::Int(a), Value::Int(b)) => Some(Ok(Value::Bool(a >= b))),
+                    _ => None,
+                };
+                let v = match fast {
+                    Some(r) => r?,
+                    None => binop_values(*op, lv, rv, *pos, file)?,
+                };
                 fr.set(*dst, v);
             }
             Instr::Unary { dst, op, src, pos } => {

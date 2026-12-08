@@ -1,0 +1,14 @@
+classe Contador
+  construtor()
+    esse.n = 0
+  fim
+  funcao inc()
+    esse.n += 1
+    retornar esse.n
+  fim
+fim
+declarar c = Contador()
+caminhando i de 1 ate 200000 faca
+  c.inc()
+fim
+falar(c.n)

@@ -113,6 +113,7 @@ pub struct FuncMeta {
     pub file: Rc<str>,
     pub has_esse: bool,
     pub param_count: usize,
+    pub param_is_int: Vec<bool>,
     pub num_slots: usize,
     pub num_regs: usize,
     pub shared_slots: Vec<u32>,
@@ -277,6 +278,7 @@ struct CG<'a> {
     error_block: Option<Block>,
     catch_blocks: Vec<(i32, Block)>,
     stack_slot: Option<StackSlot>,
+    known_regs: std::collections::HashSet<usize>,
     state: &'a mut CompileState,
     offset: usize,
 }
@@ -512,6 +514,19 @@ impl<'a> CG<'a> {
     fn emit_binary(&mut self, op: &BinOp, dst: usize, l: usize, r: usize, pos: Pos) {
         if matches!(op, BinOp::Pow | BinOp::In | BinOp::And | BinOp::Or) {
             self.emit_binary_slow(op, dst, l, r, pos);
+            return;
+        }
+        if self.known_regs.contains(&l) && self.known_regs.contains(&r) {
+            // ambos inteiros provados: caminho inteiro direto, sem testar tags
+            let slow = self.new_block();
+            let join = self.new_block();
+            let (_ca, ba) = self.load_reg(l);
+            let (_cb, bb) = self.load_reg(r);
+            self.emit_int_binary(op, dst, ba, bb, slow, join);
+            self.switch(slow);
+            self.emit_binary_slow(op, dst, l, r, pos);
+            self.b.ins().jump(join, &[]);
+            self.switch(join);
             return;
         }
         let join = self.new_block();
@@ -1147,6 +1162,65 @@ impl<'a> CG<'a> {
     }
 }
 
+/// Análise de inteiros conhecidos (Stage 6): registradores/slots que são
+/// sempre Int — a partir de constantes, parâmetros anotados `inteiro` e
+/// propagação pelas atribuições. Com o checked de anotação na fronteira,
+/// a suposição é sólida.
+fn analyze_ints(f: &IRFunction) -> std::collections::HashSet<usize> {
+    use std::collections::HashSet;
+    let offset = if f.has_esse { 1usize } else { 0usize };
+    let param_slots: HashSet<usize> = (0..f.param_count)
+        .filter(|&i| f.param_is_int.get(i) == Some(&true))
+        .map(|i| offset + i)
+        .collect();
+    let mut slot_sources: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut known_slots: HashSet<usize> = param_slots.clone();
+    let mut known_regs: HashSet<usize> = HashSet::new();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        // slots: anotados (sem atribuição desconhecida) ou todas as fontes conhecidas
+        let mut new_slots: HashSet<usize> = HashSet::new();
+        for (slot, srcs) in &slot_sources {
+            if srcs.iter().all(|r| known_regs.contains(r)) {
+                new_slots.insert(*slot);
+            }
+        }
+        for slot in &param_slots {
+            let bad = slot_sources.get(slot).map(|srcs| srcs.iter().any(|r| !known_regs.contains(r) && *r != usize::MAX)).unwrap_or(false);
+            if !bad { new_slots.insert(*slot); }
+        }
+        if new_slots != known_slots { known_slots = new_slots; changed = true; }
+        for blk in &f.blocks {
+            for i in &blk.instrs {
+                match i {
+                    Instr::ConstInt { dst, .. } => { if known_regs.insert(*dst) { changed = true; } }
+                    Instr::Copy { dst, src } => { if known_regs.contains(src) && known_regs.insert(*dst) { changed = true; } }
+                    Instr::LoadLocal { dst, slot } => { if known_slots.contains(slot) && known_regs.insert(*dst) { changed = true; } }
+                    Instr::Binary { dst, op, l, r, .. } => {
+                        if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Mod)
+                            && known_regs.contains(l) && known_regs.contains(r)
+                            && known_regs.insert(*dst) { changed = true; }
+                    }
+                    Instr::Unary { op: UnOp::Neg, dst, src, .. } => {
+                        if known_regs.contains(src) && known_regs.insert(*dst) { changed = true; }
+                    }
+                    Instr::DeclLocal { slot, src } | Instr::StoreLocal { slot, src } => {
+                        let v = slot_sources.entry(*slot).or_default();
+                        if !v.contains(src) { v.push(*src); changed = true; }
+                    }
+                    Instr::IterAdvance { item_slot, .. } => {
+                        let v = slot_sources.entry(*item_slot).or_default();
+                        if !v.contains(&usize::MAX) { v.push(usize::MAX); changed = true; }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    known_regs
+}
+
 fn compile_one_func(
     state: &mut CompileState,
     isa: &dyn cranelift::codegen::isa::TargetIsa,
@@ -1203,7 +1277,9 @@ fn compile_one_func(
         b, blocks, ctx_v, frame_v, regs_base, slots_base, captures_base,
         scratch_base, scratch_cells_base, consts_base, host_base, rt_base,
         sigs: HashMap::new(), error_block: None, catch_blocks,
-        stack_slot: None, state, offset,
+        stack_slot: None,
+        known_regs: analyze_ints(f),
+        state, offset,
     };
     // bloco de despacho de erros criado agora, preenchido no fim
     let err_blk = cg.b.create_block();
@@ -1294,6 +1370,7 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
                 file: module.file.clone(),
                 has_esse: f.has_esse,
                 param_count: f.param_count,
+                param_is_int: f.param_is_int.clone(),
                 num_slots: f.num_slots,
                 num_regs: f.num_regs,
                 shared_slots: shared_slots_of(f),
@@ -1311,6 +1388,8 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
         w.s(&m.file);
         w.u8(if m.has_esse { 1 } else { 0 });
         w.u32(m.param_count as u32);
+        w.u32(m.param_is_int.len() as u32);
+        for b in &m.param_is_int { w.u8(if *b { 1 } else { 0 }); }
         w.u32(m.num_slots as u32);
         w.u32(m.num_regs as u32);
         w.u32(m.scratch_needed as u32);
@@ -1384,6 +1463,9 @@ fn decode_native_section(section: &[u8]) -> Result<(NativeProgram, Vec<Vec<u8>>)
         let file = r.s()?;
         let has_esse = r.u8()? != 0;
         let param_count = r.u32()? as usize;
+        let npint = r.u32()?;
+        let mut param_is_int = Vec::new();
+        for _ in 0..npint { param_is_int.push(r.u8()? != 0); }
         let num_slots = r.u32()? as usize;
         let num_regs = r.u32()? as usize;
         let scratch_needed = r.u32()? as usize;
@@ -1393,7 +1475,7 @@ fn decode_native_section(section: &[u8]) -> Result<(NativeProgram, Vec<Vec<u8>>)
         let clen = r.u32()? as usize;
         let code = r.take(clen)?.to_vec();
         metas.push(FuncMeta {
-            name, file: Rc::from(file.as_str()), has_esse, param_count,
+            name, file: Rc::from(file.as_str()), has_esse, param_count, param_is_int,
             num_slots, num_regs, shared_slots, scratch_needed,
         });
         codes.push(code);
@@ -1598,6 +1680,7 @@ pub struct NativeInterp {
     inline_pool: Vec<Vec<TValue>>,
     cells_pool: Vec<Vec<Option<Box<TValue>>>>,
     owner_pool: Vec<Box<FrameOwner>>,
+    member_cache: HashMap<(usize, usize, usize), Value>,
 }
 
 thread_local! {
@@ -1688,6 +1771,12 @@ impl NativeInterp {
                 param_vals.push(v);
             } else {
                 param_vals.push(Value::Null);
+            }
+            if meta.param_is_int.get(i) == Some(&true) {
+                let v = param_vals.last().unwrap();
+                if !matches!(v, Value::Int(_)) {
+                    return Err(NebError::runtime(format!("argumento {} de '{}' esperado inteiro", i + 1, meta.name), &meta.file, Some(pos)));
+                }
             }
         }
         self.depth += 1;
@@ -1999,27 +2088,45 @@ fn make_bound(template: &Rc<NativeClosure>, bound: Value) -> Value {
 extern "C" fn h_member_get_op(ctx: i64, frame: i64, target_reg: i64, name_idx: i64, dst_reg: i64, line: i64, col: i64) -> i32 {
     let interp = interp_of(ctx);
     let owner = owner_of(frame);
-    let name = interp.program.const_strings[name_idx as usize].clone();
+    let name: &str = &interp.program.const_strings[name_idx as usize];
     let t = reg_value(owner, target_reg as usize);
     let r: IResult = match &t {
         Value::Instance(inst) => {
-            if let Some(v) = inst.borrow().fields.get(&name).cloned() {
+            if let Some(v) = inst.borrow().fields.get(name).cloned() {
                 Ok(v)
             } else {
                 let class = inst.borrow().class.clone();
-                match find_native_method(interp, &class, &name) {
-                    Some(m) => Ok(make_bound(&m, Value::Instance(inst.clone()))),
-                    None => nebrt::ops::member_get_value(t.clone(), &name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
+                let key = (Rc::as_ptr(&inst) as usize, name.as_ptr() as usize, Rc::as_ptr(&class) as usize);
+                if let Some(v) = interp.member_cache.get(&key) {
+                    Ok(v.clone())
+                } else {
+                    match find_native_method(interp, &class, &name) {
+                        Some(m) => {
+                            let v = make_bound(&m, Value::Instance(inst.clone()));
+                            interp.member_cache.insert(key, v.clone());
+                            Ok(v)
+                        }
+                        None => nebrt::ops::member_get_value(t.clone(), name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
+                    }
                 }
             }
         }
         Value::SuperInst(inst, parent) => {
-            match find_native_method(interp, parent, &name) {
-                Some(m) => Ok(make_bound(&m, Value::Instance(inst.clone()))),
-                None => nebrt::ops::member_get_value(t.clone(), &name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
+            let key = (Rc::as_ptr(&inst) as usize, name.as_ptr() as usize, Rc::as_ptr(parent) as usize);
+            if let Some(v) = interp.member_cache.get(&key) {
+                Ok(v.clone())
+            } else {
+                match find_native_method(interp, parent, name) {
+                    Some(m) => {
+                        let v = make_bound(&m, Value::Instance(inst.clone()));
+                        interp.member_cache.insert(key, v.clone());
+                        Ok(v)
+                    }
+                    None => nebrt::ops::member_get_value(t.clone(), name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
+                }
             }
         }
-        _ => nebrt::ops::member_get_value(t.clone(), &name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
+        _ => nebrt::ops::member_get_value(t.clone(), name, Pos::new(line as usize, col as usize), &cur_file(interp, owner)),
     };
     match r {
         Ok(v) => { set_reg(owner, dst_reg as usize, v); 0 }
@@ -2479,6 +2586,7 @@ pub fn execute_native_section(section: &[u8]) -> NativeRun {
         inline_pool: Vec::new(),
         cells_pool: Vec::new(),
         owner_pool: Vec::new(),
+        member_cache: HashMap::new(),
     });
     interp.ctx.interp = &mut *interp as *mut NativeInterp as *mut std::ffi::c_void;
     CURRENT.with(|c| c.set(&mut *interp as *mut NativeInterp));

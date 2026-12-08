@@ -177,6 +177,10 @@ pub fn encode_program(modules: &[(String, IRModule)]) -> Vec<u8> {
             w.s(&f.name);
             w.u8(if f.has_esse { 1 } else { 0 });
             w.u32(f.param_count as u32);
+            w.u32(f.param_is_int.len() as u32);
+            for b in &f.param_is_int { w.u8(if *b { 1 } else { 0 }); }
+            w.u32(f.shared_slots.len() as u32);
+            for sslot in &f.shared_slots { w.u32(*sslot); }
             w.u32(f.num_slots as u32);
             w.u32(f.num_regs as u32);
             w.u32(f.captures.len() as u32);
@@ -421,6 +425,12 @@ pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
             let fname = r.s()?;
             let has_esse = r.u8()? != 0;
             let param_count = r.u32()? as usize;
+            let npint = r.u32()?;
+            let mut param_is_int = Vec::new();
+            for _ in 0..npint { param_is_int.push(r.u8()? != 0); }
+            let nshared = r.u32()?;
+            let mut shared_slots = Vec::new();
+            for _ in 0..nshared { shared_slots.push(r.u32()?); }
             let num_slots = r.u32()? as usize;
             let num_regs = r.u32()? as usize;
             let nc = r.u32()?;
@@ -441,7 +451,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
                 blocks.push(crate::ir::IRBlock { instrs, term });
             }
             funcs.push(IRFunction {
-                name: fname, file: std::rc::Rc::from(file.as_str()), param_count, has_esse,
+                name: fname, file: std::rc::Rc::from(file.as_str()), param_count, param_is_int, shared_slots, has_esse,
                 num_slots, num_regs, captures, blocks,
             });
         }

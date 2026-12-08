@@ -146,8 +146,8 @@ impl Interpreter {
                 }
                 Ok(())
             }
-            Stmt::FuncDef { name, params, defaults, body, .. } => {
-                let f = self.make_func(name, params, defaults, body, env)?;
+            Stmt::FuncDef { name, params, defaults, param_types, body, .. } => {
+                let f = self.make_func(name, params, defaults, param_types, body, env)?;
                 env.define(name, Value::Func(Rc::new(f)));
                 Ok(())
             }
@@ -167,8 +167,8 @@ impl Interpreter {
                 let mut defaults: Vec<(String, Expr)> = Vec::new();
                 for meth in methods {
                     match meth {
-                        Stmt::FuncDef { name: mn, params, defaults: pdefs, body, .. } => {
-                            let f = self.make_func(mn, params, pdefs, body, env)?;
+                        Stmt::FuncDef { name: mn, params, defaults: pdefs, param_types: ptypes, body, .. } => {
+                            let f = self.make_func(mn, params, pdefs, ptypes, body, env)?;
                             m.insert(mn.clone(), Rc::new(f));
                         }
                         Stmt::Decl { name: dn, value, .. } => {
@@ -366,12 +366,14 @@ impl Interpreter {
                     _ => Err(NebError::runtime("Índice inválido", &self.file, Some(*pos)))
                 }
             }
-            Expr::Lambda { params, defaults, body, .. } => {
+            Expr::Lambda { params, defaults, param_types, body, .. } => {
                 let mut dv = defaults.clone();
                 while dv.len() < params.len() { dv.push(None); }
+                let param_is_int: Vec<bool> = params.iter().enumerate().map(|(i, _)| param_types.get(i).and_then(|t| t.as_deref()) == Some("inteiro")).collect();
                 Ok(Value::Func(Rc::new(Func {
                     name: "<lambda>".to_string(),
                     params: params.clone(),
+                    param_is_int,
                     defaults: dv,
                     body: match &**body { Stmt::Block(stmts)=>stmts.clone(), other=>vec![other.clone()] },
                     closure: env.clone(),
@@ -418,12 +420,13 @@ impl Interpreter {
         }
     }
 
-    fn make_func(&mut self, name: &str, params: &[String], defaults: &[Option<Expr>], body: &[Stmt], env: &Env) -> Result<Func, NebError> {
+    fn make_func(&mut self, name: &str, params: &[String], defaults: &[Option<Expr>], param_types: &[Option<String>], body: &[Stmt], env: &Env) -> Result<Func, NebError> {
         // Os valores padrão são expressões guardadas e avaliadas a cada chamada
         // (proposta aprovada no Stage 1) — nada é avaliado na definição.
         let mut dv: Vec<Option<Expr>> = defaults.to_vec();
         while dv.len() < params.len() { dv.push(None); }
-        Ok(Func { name: name.to_string(), params: params.to_vec(), defaults: dv, body: body.to_vec(), closure: env.clone() })
+        let param_is_int: Vec<bool> = params.iter().enumerate().map(|(i, _)| param_types.get(i).and_then(|t| t.as_deref()) == Some("inteiro")).collect();
+        Ok(Func { name: name.to_string(), params: params.to_vec(), param_is_int, defaults: dv, body: body.to_vec(), closure: env.clone() })
     }
 
     fn call_func(&mut self, func: &Func, argv: Vec<Value>, _bound: Option<Rc<RefCell<Instance>>>, pos: Pos) -> IResult {
@@ -447,6 +450,9 @@ impl Interpreter {
             } else {
                 Value::Null
             };
+            if func.param_is_int.get(i) == Some(&true) && !matches!(v, Value::Int(_)) {
+                return Err(NebError::runtime(format!("argumento {} de '{}' esperado inteiro", i + 1, func.name), &self.file, Some(pos)));
+            }
             local.define(p, v);
         }
         self.depth += 1;

@@ -34,7 +34,13 @@ runs the whole suite through the native backend. `neb build` writes a
 v3 payload (native section + embedded bytecode fallback, checksummed,
 no source). See `../bench.py`.
 
-## Current behavior recorded as spec (83 programs)
+Stage 6: performance — `inteiro` annotations are boundary-checked in
+all engines (`test_annotation_check`) and seed native known-int
+inference; VM/IR int fast paths, direct slot access, cell reuse for
+non-captured DeclLocal, and member caches in IR/VM and native.
+Benchmarks in `../benches/` (locals, classes added).
+
+## Current behavior recorded as spec (84 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,
 `test_dict_delete`, `test_dict_reassign_order`, `test_stdlib_files`,
