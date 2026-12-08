@@ -195,6 +195,9 @@ fn main() {
                 }
             }
         }
+        Some("lsp") => {
+            nebanalysis::server::serve();
+        }
         Some("tokens") => {
             let path = arg_or(&mut args, "Uso: neb tokens <arquivo.neb>");
             let src = read_file(&path);

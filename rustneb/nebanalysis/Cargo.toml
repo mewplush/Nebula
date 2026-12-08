@@ -5,3 +5,5 @@ edition = "2021"
 
 [dependencies]
 nebrt = { path = "../nebrt" }
+# JSON-RPC do servidor LSP (puro Rust, sem deps nativas).
+serde_json = "1.0"

@@ -8,6 +8,7 @@
 pub mod config;
 pub mod lint;
 pub mod model;
+pub mod server;
 pub mod walk;
 
 use std::collections::HashMap;
