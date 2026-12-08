@@ -117,6 +117,14 @@ impl Server {
                         "definitionProvider": true,
                         "completionProvider": {"triggerCharacters": ["."], "resolveProvider": false},
                         "codeActionProvider": {"codeActionKinds": ["quickfix", "source.organizeImports"]},
+                        "referencesProvider": true,
+                        "renameProvider": {"prepareProvider": true},
+                        "signatureHelpProvider": {"triggerCharacters": ["(", ","], "retriggerCharacters": []},
+                        "documentFormattingProvider": true,
+                        "documentHighlightProvider": true,
+                        "foldingRangeProvider": true,
+                        "workspaceSymbolProvider": true,
+                        "semanticTokensProvider": {"legend": {"tokenTypes": ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], "tokenModifiers": []}, "range": false, "full": true},
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
                 });
@@ -192,6 +200,42 @@ impl Server {
             }
             "textDocument/codeAction" => {
                 let result = self.on_code_action(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/references" => {
+                let result = self.on_references(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/prepareRename" => {
+                let result = self.on_prepare_rename(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/rename" => {
+                let result = self.on_rename(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/signatureHelp" => {
+                let result = self.on_signature_help(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/formatting" => {
+                let result = self.on_formatting(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/semanticTokens/full" => {
+                let result = self.on_semantic_tokens(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/documentHighlight" => {
+                let result = self.on_document_highlight(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/foldingRange" => {
+                let result = self.on_folding_range(&params);
+                send_result(out, &id, result);
+            }
+            "workspace/symbol" => {
+                let result = self.on_workspace_symbol(&params);
                 send_result(out, &id, result);
             }
             _ => {
@@ -1038,6 +1082,331 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
     }
 }
 
+impl Server {
+    fn word_at_cursor(&self, uri: &str, params: &Value) -> Option<(usize, usize, Vec<String>, String)> {
+        let (line0, col_cp, lines) = self.position_in(uri, params);
+        let line_text = lines.get(line0).cloned().unwrap_or_default();
+        let (word, start) = word_before(&line_text, col_cp);
+        if word.is_empty() { return None; }
+        Some((line0, start, lines, word))
+    }
+
+    fn find_symbol(&self, analysis: &crate::Analysis, word: &str) -> Option<(crate::model::Symbol, Option<String>)> {
+        for sym in &analysis.definitions {
+            if sym.name == word { return Some((sym.clone(), None)); }
+        }
+        for (_mn, idx) in &analysis.modules {
+            if let Some(sym) = idx.symbols.get(word) {
+                return Some((sym.clone(), Some(idx.path.clone())));
+            }
+        }
+        None
+    }
+
+    fn on_references(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some((line0, _start, _lines, word)) = self.word_at_cursor(&uri, params) else { return json!([]) };
+        let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return json!([]) };
+        // definição local?
+        let local_def = analysis.definitions.iter().find(|s| s.name == word).cloned();
+        if local_def.is_none() && self.find_symbol(&analysis, &word).is_none() {
+            return json!([]);
+        }
+        let raw_lines: Vec<&str> = text.split('\n').collect();
+        let mut locs = Vec::new();
+        if let Some(def) = &local_def {
+            let st = lsp_pos(&raw_lines, def.line, def.col);
+            let en = (st.0, st.1 + word.chars().count());
+            locs.push(json!({"uri": uri, "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}}}));
+        }
+        if let Some(refs) = analysis.references.get(&word) {
+            for r in refs {
+                let st = lsp_pos(&raw_lines, r.line, r.col);
+                let en = (st.0, st.1 + word.chars().count());
+                locs.push(json!({"uri": uri, "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}}}));
+            }
+        }
+        json!(locs)
+    }
+
+    fn prepare_range(&self, uri: &str, params: &Value) -> Option<(String, usize, usize, Vec<String>)> {
+        let (line0, start, lines, word) = self.word_at_cursor(uri, params)?;
+        if BUILTIN_NAMES_LSP.contains(&word.as_str()) { return None; }
+        let (_text, analysis) = self.analysis_usable(uri, line0)?;
+        if self.find_symbol(&analysis, &word).is_none() { return None; }
+        Some((word, line0, start, lines))
+    }
+
+    fn on_prepare_rename(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some((word, line0, start, lines)) = self.prepare_range(&uri, params) else { return Value::Null };
+        let raw: Vec<&str> = lines.iter().map(|s| s.as_str()).collect();
+        let st = lsp_pos(&raw, line0 + 1, start + 1);
+        let en = (st.0, st.1 + word.chars().count());
+        json!({"range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}}, "placeholder": word})
+    }
+
+    fn on_rename(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let new_name = params.get("newName").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if new_name.is_empty() || !new_name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Value::Null;
+        }
+        let Some((word, line0, _start, _lines)) = self.prepare_range(&uri, params) else { return Value::Null };
+        let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
+        let raw_lines: Vec<&str> = text.split('\n').collect();
+        let mut changes: std::collections::HashMap<String, Vec<Value>> = std::collections::HashMap::new();
+        let mut push_edit = |uri_s: &str, lines: &[&str], line: usize, col: usize| {
+            let st = lsp_pos(lines, line, col);
+            let en = (st.0, st.1 + word.chars().count());
+            changes.entry(uri_s.to_string()).or_default().push(json!({
+                "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}},
+                "newText": new_name,
+            }));
+        };
+        // definição local + usos neste arquivo
+        let mut cross_file: Option<String> = None;
+        if let Some(def) = analysis.definitions.iter().find(|s| s.name == word).cloned() {
+            push_edit(&uri, &raw_lines, def.line, def.col);
+        } else if let Some((_sym, file)) = self.find_symbol(&analysis, &word) {
+            cross_file = file;
+        }
+        if let Some(refs) = analysis.references.get(&word) {
+            for r in refs { push_edit(&uri, &raw_lines, r.line, r.col); }
+        }
+        if let Some(path) = &cross_file {
+            let other_text = self.text_of_file(path);
+            let other_uri = path_to_uri(path);
+            let overlay = self.overlay();
+            let other = analyze_text(path, &other_text, &overlay);
+            let olines: Vec<&str> = other_text.split('\n').collect();
+            if let Some(def) = other.definitions.iter().find(|s| s.name == word).cloned() {
+                let st = lsp_pos(&olines, def.line, def.col);
+                let en = (st.0, st.1 + word.chars().count());
+                changes.entry(other_uri.clone()).or_default().push(json!({
+                    "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}},
+                    "newText": new_name,
+                }));
+            }
+            if let Some(refs) = other.references.get(&word) {
+                for r in refs {
+                    let st = lsp_pos(&olines, r.line, r.col);
+                    let en = (st.0, st.1 + word.chars().count());
+                    changes.entry(other_uri.clone()).or_default().push(json!({
+                        "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}},
+                        "newText": new_name,
+                    }));
+                }
+            }
+        }
+        json!({"changes": changes})
+    }
+
+    fn on_signature_help(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (line0, col_cp, lines) = self.position_in(&uri, params);
+        let line_text = lines.get(line0).cloned().unwrap_or_default();
+        let chars: Vec<char> = line_text.chars().collect();
+        let mut depth = 0i32;
+        let mut open_idx: Option<usize> = None;
+        let mut i = col_cp.min(chars.len());
+        while i > 0 {
+            i -= 1;
+            match chars[i] {
+                ')' | ']' | '}' => depth += 1,
+                '(' | '[' | '{' => {
+                    if depth == 0 { open_idx = Some(i); break; }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+        let Some(open) = open_idx else { return Value::Null };
+        let before: String = chars[..open].iter().collect();
+        let fname = word_before(&before, before.chars().count()).0;
+        if fname.is_empty() { return Value::Null; }
+        let inner: String = chars[open + 1..col_cp.min(chars.len())].iter().collect();
+        let mut active = 0usize;
+        let mut d2 = 0i32;
+        for c in inner.chars() {
+            match c {
+                '(' | '[' | '{' => d2 += 1,
+                ')' | ']' | '}' => d2 -= 1,
+                ',' if d2 == 0 => active += 1,
+                _ => {}
+            }
+        }
+        let Some((_text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
+        let sym = self.find_symbol(&analysis, &fname).map(|(s, _)| s);
+        let Some(sym) = sym else { return Value::Null };
+        if !matches!(sym.kind, crate::model::SymbolKind::Function | crate::model::SymbolKind::Method) { return Value::Null; }
+        let sig = signature_of(&sym);
+        let mut params_json: Vec<Value> = Vec::new();
+        for pi in 0..sym.params.len() {
+            let mut label = sym.params[pi].clone();
+            if let Some(Some(ty)) = sym.param_types.get(pi) { label += &format!(": {}", ty); }
+            if sym.has_defaults.get(pi).copied().unwrap_or(false) { label += " = …"; }
+            params_json.push(json!({"label": label}));
+        }
+        let active_clamped = if params_json.is_empty() { 0 } else { active.min(params_json.len() - 1) };
+        json!({
+            "signatures": [{"label": format!("{}{}", fname, sig), "parameters": params_json}],
+            "activeSignature": 0,
+            "activeParameter": active_clamped,
+        })
+    }
+
+    fn on_formatting(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
+        let path = uri_to_path(&uri).unwrap_or_else(|| uri.clone());
+        // Mesmo código do `neb fmt` (nebrt::fmt::format_program).
+        let toks = match nebrt::lexer::Lexer::new(&path, &text).tokenize() {
+            Ok(t) => t,
+            Err(_) => return json!([]),
+        };
+        let mut parser = nebrt::parser::Parser::new_with_file(toks, &path);
+        let ast = match parser.parse() {
+            Ok(a) => a,
+            Err(_) => return json!([]),
+        };
+        let formatted = nebrt::fmt::format_program(&ast);
+        if formatted == text { return json!([]); }
+        let lines: Vec<&str> = text.split('\n').collect();
+        let last_line = lines.len().saturating_sub(1);
+        let last_char = lines.last().map(|l| l.trim_end_matches('\r').chars().count()).unwrap_or(0);
+        json!([{
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": last_line, "character": last_char}},
+            "newText": formatted,
+        }])
+    }
+
+
+    fn on_semantic_tokens(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some((_text, analysis)) = self.analysis_usable(&uri, 0) else { return json!({"data": []}) };
+        let text = self.documents.get(&uri).cloned().unwrap_or_default();
+        let raw: Vec<&str> = text.split('\n').collect();
+        // (line0, col_utf16, len_utf16, token_type)
+        // legend: 0 function, 1 method, 2 class, 3 variable, 4 parameter, 5 type, 6 keyword, 7 string, 8 number
+        let mut toks: Vec<(usize, usize, usize, u32)> = Vec::new();
+        let mut push_tok = |line: usize, col: usize, len: usize, ty: u32, toks: &mut Vec<(usize, usize, usize, u32)>| {
+            let (l0, c16) = lsp_pos(&raw, line, col);
+            toks.push((l0, c16, len, ty));
+        };
+        for sym in &analysis.definitions {
+            let ty = match sym.kind {
+                crate::model::SymbolKind::Function => 0,
+                crate::model::SymbolKind::Method => 1,
+                crate::model::SymbolKind::Class | crate::model::SymbolKind::Enum => 2,
+                crate::model::SymbolKind::Parameter => 4,
+                crate::model::SymbolKind::Field => 3,
+                _ => 3,
+            };
+            let len = sym.name.chars().count();
+            push_tok(sym.line, sym.col, len_utf16_of(&sym.name), ty, &mut toks);
+            let _ = len;
+        }
+        // tipos anotados nos símbolos
+        for sym in &analysis.definitions {
+            if let Some(ann) = &sym.annotation {
+                let base = ann.split('[').next().unwrap_or(ann);
+                // coluna do tipo: depois do nome + ':' — aproximação via busca na linha
+                if let Some(line_text) = raw.get(sym.line.saturating_sub(1)) {
+                    if let Some(idx) = line_text.find(base) {
+                        let col_cp = line_text[..idx].chars().count() + 1;
+                        push_tok(sym.line, col_cp, len_utf16_of(base), 5, &mut toks);
+                    }
+                }
+            }
+        }
+        toks.sort();
+        toks.dedup();
+        let mut data: Vec<u32> = Vec::new();
+        let mut prev_line = 0usize;
+        let mut prev_char = 0usize;
+        for (l, c, len, ty) in toks {
+            let d_line = l - prev_line;
+            let d_char = if d_line == 0 { c - prev_char } else { c };
+            data.extend_from_slice(&[d_line as u32, d_char as u32, len as u32, ty, 0]);
+            prev_line = l;
+            prev_char = c;
+        }
+        json!({"data": data})
+    }
+
+    fn on_document_highlight(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some((line0, _s, _l, word)) = self.word_at_cursor(&uri, params) else { return Value::Null };
+        let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
+        if self.find_symbol(&analysis, &word).is_none() { return Value::Null; }
+        let raw: Vec<&str> = text.split('\n').collect();
+        let mut out = Vec::new();
+        let mut push = |line: usize, col: usize, kind: u32, out: &mut Vec<Value>| {
+            let st = lsp_pos(&raw, line, col);
+            let en = (st.0, st.1 + word.chars().count());
+            out.push(json!({"range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}}, "kind": kind}));
+        };
+        if let Some(def) = analysis.definitions.iter().find(|s| s.name == word) {
+            push(def.line, def.col, 2, &mut out);
+        }
+        if let Some(refs) = analysis.references.get(&word) {
+            for r in refs { push(r.line, r.col, 3, &mut out); }
+        }
+        json!(out)
+    }
+
+    fn on_folding_range(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let text = self.documents.get(uri.as_str()).cloned().unwrap_or_default();
+        let lines: Vec<&str> = text.split('\n').collect();
+        // indent-based: bloco abre com linha terminando em então/faça ou sendo
+        // tentar/classe/função; fecha no `fim` correspondente (indent igual).
+        let mut out = Vec::new();
+        let mut stack: Vec<usize> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let t = line.trim_end_matches('\r');
+            let trimmed = t.trim();
+            if trimmed == "fim" {
+                if let Some(start) = stack.pop() {
+                    if i > start + 1 {
+                        out.push(json!({"startLine": start, "endLine": i - 1}));
+                    }
+                }
+                continue;
+            }
+            if opens_block(t) {
+                stack.push(i);
+            }
+        }
+        json!(out)
+    }
+
+    fn on_workspace_symbol(&mut self, params: &Value) -> Value {
+        let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+        let mut out = Vec::new();
+        for (uri, text) in self.documents.clone() {
+            let path = uri_to_path(&uri).unwrap_or_else(|| uri.clone());
+            let overlay = self.overlay();
+            let analysis = analyze_text(&path, &text, &overlay);
+            let raw: Vec<&str> = text.split('\n').collect();
+            for sym in &analysis.definitions {
+                if !query.is_empty() && !sym.name.to_lowercase().contains(&query) { continue; }
+                if matches!(sym.kind, crate::model::SymbolKind::Parameter | crate::model::SymbolKind::ModuleScope) { continue; }
+                let st = lsp_pos(&raw, sym.line, sym.col);
+                let en = (st.0, st.1 + sym.name.chars().count());
+                out.push(json!({
+                    "name": sym.name,
+                    "kind": symbol_lsp_kind(&sym.kind),
+                    "location": {"uri": uri, "range": {"start": {"line": st.0, "character": st.1}, "end": {"line": en.0, "character": en.1}}},
+                }));
+            }
+        }
+        json!(out)
+    }
+
+}
+
 fn method_class_of(analysis: &crate::Analysis, scope: &crate::model::Scope) -> Option<String> {
     // o escopo de função de método guarda owner nos símbolos? walk.rs
     // registra class_name só no escopo da classe; o método tem owner_class.
@@ -1123,6 +1492,23 @@ fn class_member_items(
     }
     items
 }
+
+
+
+fn len_utf16_of(s: &str) -> usize {
+    s.chars().map(|c| if (c as u32) > 0xFFFF { 2 } else { 1 }).sum()
+}
+
+fn opens_block(line: &str) -> bool {
+    let t = line.trim_end();
+    let first = t.trim_start();
+    if t.ends_with("então") || t.ends_with("entao") || t.ends_with("faça") || t.ends_with("faca") { return true; }
+    if first.starts_with("tentar") || first.starts_with("classe") || first.starts_with("enum") { return true; }
+    if (first.starts_with("função") || first.starts_with("funcao")) && !t.contains("=>") { return true; }
+    if first.starts_with("construtor") && !t.contains("=>") { return true; }
+    false
+}
+
 
 fn send_result(out: &mut dyn FnMut(String), id: &Option<Value>, result: Value) {
     let Some(id) = id else { return };
