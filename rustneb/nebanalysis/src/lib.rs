@@ -6,6 +6,7 @@
 //! lexer). A conversão para UTF-16 acontece só na fronteira LSP.
 
 pub mod config;
+pub mod lint;
 pub mod model;
 pub mod walk;
 
@@ -14,7 +15,8 @@ use std::path::{Path, PathBuf};
 
 use nebrt::ast::{Expr, Stmt};
 use nebrt::error::{NebError, Pos};
-use rustneb::{lexer, parser, resolver};
+use nebrt::{lexer, parser};
+use nebrt::resolver;
 
 use model::scope_at as scope_at_in;
 
@@ -42,6 +44,7 @@ pub struct Analysis {
 
 
 
+#[derive(Clone)]
 pub struct ModuleIndex {
     pub path: String,
     pub symbols: HashMap<String, Symbol>,
@@ -139,20 +142,16 @@ pub fn analyze_text(file: &str, source: &str, overlay: &Overlay) -> Analysis {
         });
     }
 
-    // Avisos do resolver (código definido em 9.3; aqui só detalhes).
-    if let Ok(res) = resolver::resolve(&stmts, file) {
-        for w in &res.warnings {
-            diagnostics.push(Diagnostic {
-                code: String::new(),
-                severity: model::Severity::Aviso,
-                message: w.details.clone(),
-                line: w.pos.line, col: w.pos.col,
-                end_line: w.pos.line, end_col: w.pos.col + 1,
-                related: Vec::new(),
-                fixes: Vec::new(),
-                meta: HashMap::new(),
-            });
-        }
+    // Módulos importados (recursivo, cycle-safe) — coletados uma vez,
+    // compartilhados entre linter e índice da análise.
+    let mut modules: HashMap<String, ModuleIndex> = HashMap::new();
+    let mut seen: Vec<String> = Vec::new();
+    collect_module_indexes(file, &stmts, overlay, &mut modules, &mut seen);
+
+    // Linter completo (Stage 9.3): roda sobre a AST recuperada.
+    {
+        let lint_diags = lint::lint_program(file, source, &stmts, &config, modules.clone(), overlay);
+        diagnostics.extend(lint_diags);
     }
 
     let mut builder = walk::Builder::new(file, source);
@@ -160,11 +159,6 @@ pub fn analyze_text(file: &str, source: &str, overlay: &Overlay) -> Analysis {
     let outline = builder.outline.clone();
     let definitions = builder.definitions.clone();
     let references = builder.references.clone();
-
-    // Módulos importados (recursivo, cycle-safe).
-    let mut modules: HashMap<String, ModuleIndex> = HashMap::new();
-    let mut seen: Vec<String> = Vec::new();
-    collect_module_indexes(file, &stmts, overlay, &mut modules, &mut seen);
 
     let mut a = Analysis {
         file: file.to_string(),
@@ -189,7 +183,7 @@ fn collect_module_indexes(
     seen: &mut Vec<String>,
 ) {
     let mut names: Vec<String> = Vec::new();
-    rustneb::collect_import_names_pub(stmts, &mut names);
+    collect_import_names_local(stmts, &mut names);
     for name in names {
         if seen.contains(&name) { continue; }
         seen.push(name.clone());
@@ -207,6 +201,65 @@ fn collect_module_indexes(
             modules.insert(name.clone(), ModuleIndex { path: path.clone(), symbols });
             collect_module_indexes(&path, &_s, overlay, modules, seen);
         }
+    }
+}
+
+/// Nomes dos módulos importados (recursivo) — espelho de
+/// `rustneb::collect_import_names` (lib.rs).
+fn collect_import_names_local(stmts: &[Stmt], out: &mut Vec<String>) {
+    for st in stmts { collect_import_stmt_local(st, out); }
+}
+
+fn collect_import_stmt_local(st: &Stmt, out: &mut Vec<String>) {
+    match st {
+        Stmt::Import { module, .. } => out.push(module.clone()),
+        Stmt::Expr(e) => collect_import_expr_local(e, out),
+        Stmt::Decl { value, .. } => collect_import_expr_local(value, out),
+        Stmt::Assign { value, .. } => collect_import_expr_local(value, out),
+        Stmt::MemberAssign { target, value, .. } => { collect_import_expr_local(target, out); collect_import_expr_local(value, out); }
+        Stmt::IndexAssign { target, index, value, .. } => { collect_import_expr_local(target, out); collect_import_expr_local(index, out); collect_import_expr_local(value, out); }
+        Stmt::If { cond, then_body, else_body, .. } => { collect_import_expr_local(cond, out); collect_import_names_local(then_body, out); collect_import_names_local(else_body, out); }
+        Stmt::While { cond, body, .. } => { collect_import_expr_local(cond, out); collect_import_names_local(body, out); }
+        Stmt::FuncDef { body, .. } => collect_import_names_local(body, out),
+        Stmt::Return(Some(e), _) => collect_import_expr_local(e, out),
+        Stmt::Return(None, _) => {}
+        Stmt::Block(s) => collect_import_names_local(s, out),
+        Stmt::ClassDef { methods, .. } => { for m in methods { collect_import_stmt_local(m, out); } }
+        Stmt::ForEach { iter, body, .. } => { collect_import_expr_local(iter, out); collect_import_names_local(body, out); }
+        Stmt::ForRange { start, end, step, body, .. } => {
+            collect_import_expr_local(start, out); collect_import_expr_local(end, out);
+            if let Some(s) = step { collect_import_expr_local(s, out); }
+            collect_import_names_local(body, out);
+        }
+        Stmt::Conferir { cond, msg, name, .. } => {
+            collect_import_expr_local(cond, out);
+            if let Some(e) = msg { collect_import_expr_local(e, out); }
+            if let Some(e) = name { collect_import_expr_local(e, out); }
+        }
+        Stmt::Raise { name, details, .. } => { collect_import_expr_local(name, out); collect_import_expr_local(details, out); }
+        Stmt::TryCatch { try_body, catch_body, .. } => { collect_import_names_local(try_body, out); collect_import_names_local(catch_body, out); }
+        Stmt::Switch { expr, cases, default, .. } => {
+            collect_import_expr_local(expr, out);
+            for (cv, body) in cases { collect_import_expr_local(cv, out); collect_import_names_local(body, out); }
+            if let Some(b) = default { collect_import_names_local(b, out); }
+        }
+        _ => {}
+    }
+}
+
+fn collect_import_expr_local(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Lambda { body, .. } => collect_import_stmt_local(body, out),
+        Expr::Unary { expr, .. } => collect_import_expr_local(expr, out),
+        Expr::Binary { left, right, .. } => { collect_import_expr_local(left, out); collect_import_expr_local(right, out); }
+        Expr::Assign { value, .. } => collect_import_expr_local(value, out),
+        Expr::Call { callee, args, .. } => { collect_import_expr_local(callee, out); for a in args { collect_import_expr_local(a, out); } }
+        Expr::List(items, _) => { for it in items { collect_import_expr_local(it, out); } }
+        Expr::Dict(pairs, _) => { for (k, v) in pairs { collect_import_expr_local(k, out); collect_import_expr_local(v, out); } }
+        Expr::Index { target, index, .. } => { collect_import_expr_local(target, out); collect_import_expr_local(index, out); }
+        Expr::Member { target, .. } => collect_import_expr_local(target, out),
+        Expr::IfExpr { cond, then_b, else_b, .. } => { collect_import_expr_local(cond, out); collect_import_expr_local(then_b, out); collect_import_expr_local(else_b, out); }
+        _ => {}
     }
 }
 
@@ -304,6 +357,54 @@ impl ClassInfo {
     pub fn new(name: &str) -> Self {
         ClassInfo { name: name.to_string(), parent: None, methods: HashMap::new(), attributes: Vec::new() }
     }
+}
+
+
+/// Formato textual de um diagnóstico (igual ao `neb check` do S0).
+pub fn format_diagnostic_text(d: &Diagnostic, file: &str, source: &str) -> String {
+    let sev_name = match d.severity {
+        model::Severity::Erro => "Erro de Sintaxe",
+        model::Severity::Aviso => "Aviso",
+        model::Severity::Dica => "Dica",
+    };
+    let code_part = if d.code.is_empty() { String::new() } else { format!(" [{}]", d.code) };
+    let mut s = format!("{}: {}{}\n  Arquivo {}, linha {}, coluna {}", sev_name, d.message, code_part, file, d.line, d.col);
+    if let Some(line_text) = source.lines().nth(d.line.saturating_sub(1)) {
+        let indent = " ".repeat(d.col.saturating_sub(1));
+        let carets = "^".repeat((d.end_col.saturating_sub(d.col)).max(1));
+        s.push_str(&format!("\n  {}\n  {}{}", line_text, indent, carets));
+    }
+    s
+}
+
+/// JSON estável (forma de `Diagnostic.to_dict` do pyneb), sem fixes.
+pub fn diagnostics_json(diags: &[Diagnostic], file: &str) -> String {
+    let mut items: Vec<String> = Vec::new();
+    for d in diags {
+        items.push(format!(
+            "{{\"file\": {}, \"line\": {}, \"column\": {}, \"end_line\": {}, \"end_column\": {}, \"code\": {}, \"severity\": {}, \"message\": {}}}",
+            json_escape(file), d.line, d.col, d.end_line, d.end_col,
+            json_escape(&d.code), json_escape(d.severity.as_str()), json_escape(&d.message)
+        ));
+    }
+    format!("[{}]", items.join(", "))
+}
+
+pub fn json_escape(s: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 #[cfg(test)]

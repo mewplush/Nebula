@@ -8,7 +8,10 @@ pub mod ast;
 pub mod builtins;
 pub mod error;
 pub mod ffi;
+pub mod lexer;
 pub mod ops;
+pub mod parser;
+pub mod resolver;
 pub mod value;
 
 pub use ops::{binop_values, eq_val, error_to_value, member_get_value};

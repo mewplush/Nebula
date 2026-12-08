@@ -1,4 +1,5 @@
-Erro de Nome: Nome 'nome_inexistente' não está definido
+Erro de Sintaxe: 'nome_inexistente' não foi declarado [NEB101]
   Arquivo tests/check_error.neb, linha 1, coluna 7
   falar(nome_inexistente)
         ^^^^^^^^^^^^^^^^
+✗ 1 erro(s), 0 aviso(s)

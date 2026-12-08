@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 nebrt = { path = "nebrt" }
+nebanalysis = { path = "nebanalysis" }
 cranelift = "0.138.1"
 # Exigidos pela API do Cranelift 0.138 (Context::compile e lookup por triple do host):
 cranelift-control = "0.138.1"

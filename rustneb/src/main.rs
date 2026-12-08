@@ -204,15 +204,38 @@ fn main() {
             }
         }
         Some("check") => {
-            let path = arg_or(&mut args, "Uso: neb check <arquivo.neb>");
+            let rest: Vec<String> = args.collect();
+            let json = rest.iter().any(|a| a == "--format" && rest.get(rest.iter().position(|x| x == a).unwrap() + 1).map(|v| v == "json").unwrap_or(false))
+                || rest.iter().any(|a| a == "--json");
+            let path = rest.iter().find(|a| !a.starts_with("--") && *a != "json")
+                .cloned()
+                .unwrap_or_else(|| { eprintln!("Uso: neb check [--format json] <arquivo.neb>"); std::process::exit(1); });
             let src = read_file(&path);
-            match rustneb::check(&path, &src) {
-                Ok(warnings) => {
-                    for w in &warnings { println!("{}", w); }
-                    if warnings.is_empty() {
-                        println!("✔ Sem erros de sintaxe");
+            match rustneb::check_diagnostics(&path, &src) {
+                Ok(diags) => {
+                    if json {
+                        println!("{}", rustneb::check_diagnostics_json(&diags));
                     } else {
-                        println!("✔ Sem erros de sintaxe ({} aviso(s))", warnings.len());
+                        let mut errors = 0usize;
+                        for d in &diags {
+                            if d.severity == "erro" {
+                                errors += 1;
+                                eprintln!("{}", rustneb::format_check_diagnostic(d, &src));
+                            } else {
+                                println!("{}", rustneb::format_check_diagnostic(d, &src));
+                            }
+                        }
+                        if errors == 0 {
+                            let avisos = diags.iter().filter(|d| d.severity != "erro").count();
+                            if avisos == 0 {
+                                println!("✔ Sem erros");
+                            } else {
+                                println!("✔ Sem erros ({} aviso(s))", avisos);
+                            }
+                        } else {
+                            eprintln!("✗ {} erro(s), {} aviso(s)", errors, diags.len() - errors);
+                            std::process::exit(1);
+                        }
                     }
                 }
                 Err(e) => { eprintln!("{}", e); std::process::exit(1); }

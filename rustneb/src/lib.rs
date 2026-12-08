@@ -84,16 +84,87 @@ fn enrich(mut e: error::NebError, main_file: &str, main_source: &str, bundle: &s
     e
 }
 
+/// Diagnóstico estruturado de `neb check` (Stage 9.3).
+#[derive(Debug, Clone)]
+pub struct CheckDiagnostic {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
+    pub code: String,
+    pub severity: String,
+    pub message: String,
+}
+
+/// Análise completa via `nebanalysis` (linter NEB*, Stage 9.3).
+pub fn check_diagnostics(filename: &str, source: &str) -> Result<Vec<CheckDiagnostic>, String> {
+    let overlay = nebanalysis::Overlay::new();
+    let analysis = nebanalysis::analyze_text(filename, source, &overlay);
+    let mut out: Vec<CheckDiagnostic> = Vec::new();
+    for d in &analysis.diagnostics {
+        out.push(CheckDiagnostic {
+            file: filename.to_string(),
+            line: d.line,
+            column: d.col,
+            end_line: d.end_line,
+            end_column: d.end_col,
+            code: d.code.clone(),
+            severity: d.severity.as_str().to_string(),
+            message: d.message.clone(),
+        });
+    }
+    out.sort_by(|a, b| (a.line, a.column, a.code.clone()).cmp(&(b.line, b.column, b.code.clone())));
+    Ok(out)
+}
+
+/// Formata um diagnóstico como o S0 (tipo: msg + Arquivo + trecho).
+pub fn format_check_diagnostic(d: &CheckDiagnostic, source: &str) -> String {
+    let sev_name = match d.severity.as_str() {
+        "erro" => "Erro de Sintaxe",
+        "aviso" => "Aviso",
+        _ => "Dica",
+    };
+    let code_part = if d.code.is_empty() { String::new() } else { format!(" [{}]", d.code) };
+    let mut s = format!("{}: {}{}\n  Arquivo {}, linha {}, coluna {}", sev_name, d.message, code_part, d.file, d.line, d.column);
+    if let Some(line_text) = source.lines().nth(d.line.saturating_sub(1)) {
+        let indent = " ".repeat(d.column.saturating_sub(1));
+        let carets = "^".repeat((d.end_column.saturating_sub(d.column)).max(1));
+        s.push_str(&format!("\n  {}\n  {}{}", line_text, indent, carets));
+    }
+    s
+}
+
+/// JSON estável de diagnósticos (forma da Diagnostic.to_dict do pyneb).
+pub fn check_diagnostics_json(diags: &[CheckDiagnostic]) -> String {
+    let mut nd: Vec<nebanalysis::Diagnostic> = Vec::new();
+    for d in diags {
+        nd.push(nebanalysis::Diagnostic {
+            code: d.code.clone(),
+            severity: match d.severity.as_str() {
+                "erro" => nebanalysis::Severity::Erro,
+                "dica" => nebanalysis::Severity::Dica,
+                _ => nebanalysis::Severity::Aviso,
+            },
+            message: d.message.clone(),
+            line: d.line, col: d.column,
+            end_line: d.end_line, end_col: d.end_column,
+            related: Vec::new(), fixes: Vec::new(), meta: Default::default(),
+        });
+    }
+    let file = diags.first().map(|d| d.file.clone()).unwrap_or_default();
+    nebanalysis::diagnostics_json(&nd, &file)
+}
+
 pub fn check(filename: &str, source: &str) -> Result<Vec<String>, String> {
-    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
-    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
-    let res = resolver::resolve(&ast, filename).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
-    let warnings: Vec<String> = res.warnings.iter().map(|w| {
-        error::NebError::new("Aviso", w.details.clone(), filename, Some(w.pos))
-            .with_snippet(source)
-            .to_string()
-    }).collect();
-    Ok(warnings)
+    let diags = check_diagnostics(filename, source)?;
+    let mut out: Vec<String> = Vec::new();
+    for d in &diags {
+        if d.severity != "erro" {
+            out.push(format_check_diagnostic(d, source));
+        }
+    }
+    Ok(out)
 }
 
 /// Dump canônico da AST com recuperação de erros (Stage 9.1): devolve a
