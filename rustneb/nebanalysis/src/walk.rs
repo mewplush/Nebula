@@ -6,6 +6,7 @@ use crate::model::{ClassInfo, OutlineEntry, RefSite, Scope, ScopeKind, Symbol, S
 pub struct Builder {
     pub file: String,
     pub source: String,
+    pub source_lines: Vec<String>,
     pub scopes: Vec<Scope>,
     pub outline: Vec<OutlineEntry>,
     pub definitions: Vec<Symbol>,
@@ -20,6 +21,7 @@ impl Builder {
         Builder {
             file: file.to_string(),
             source: source.to_string(),
+            source_lines: source.lines().map(|l| l.to_string()).collect(),
             scopes: Vec::new(),
             outline: Vec::new(),
             definitions: Vec::new(),
@@ -44,6 +46,29 @@ impl Builder {
             }
         }
         std::mem::take(&mut self.scopes)
+    }
+
+    fn find_name_col(&self, line: usize, name: &str, from_col: usize) -> usize {
+        if line == 0 || line > self.source_lines.len() { return from_col; }
+        let text = &self.source_lines[line - 1];
+        let chars: Vec<char> = text.chars().collect();
+        let w: Vec<char> = name.chars().collect();
+        if w.is_empty() || chars.len() < w.len() { return from_col; }
+        let start0 = from_col.saturating_sub(1);
+        let mut i = start0;
+        while i + w.len() <= chars.len() {
+            if chars[i..i + w.len()] == w[..] {
+                let before_ok = i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+                let after_ok = i + w.len() >= chars.len() || !(chars[i + w.len()].is_alphanumeric() || chars[i + w.len()] == '_');
+                if before_ok && after_ok { return i + 1; }
+            }
+            i += 1;
+        }
+        from_col
+    }
+
+    fn name_pos_of(&self, pos: Pos, name: &str) -> Pos {
+        Pos::new(pos.line, self.find_name_col(pos.line, name, pos.col))
     }
 
     fn new_scope(&mut self, kind: ScopeKind, name: &str, start: Pos, parent: usize) -> usize {
@@ -86,14 +111,25 @@ impl Builder {
             Stmt::Decl { name, ty, value, pos, constant } => {
                 self.expr(value, scope_id);
                 let kind = if *constant { SymbolKind::Constant } else { SymbolKind::Variable };
-                let inferred = crate::types::type_name_of_literal(value);
+                let inferred = crate::types::type_name_of_literal(value).or_else(|| {
+                    // `declarar p = Classe(...)` infere a classe (p/ completar membros).
+                    if let Expr::Call { callee, .. } = value {
+                        if let Expr::Var(cname, _) = &**callee {
+                            if self.classes.contains_key(cname) {
+                                return Some(cname.clone());
+                            }
+                        }
+                    }
+                    None
+                });
+                let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: kind.clone(),
                     ty: ty.clone().or(inferred),
                     annotation: ty.clone(),
                     params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
-                    line: pos.line, col: pos.col, scope_id,
+                    line: npos.line, col: npos.col, scope_id,
                 });
                 if self.cur_class.is_some() {
                     if let Some(cn) = self.cur_class.clone() {
@@ -102,11 +138,12 @@ impl Builder {
                         }
                     }
                 }
-                self.outline(name, kind, *pos, depth);
+                self.outline(name, kind, npos, depth);
             }
             Stmt::FuncDef { name, params, param_types, return_type, defaults, body, pos, .. } => {
                 let is_method = self.cur_class.is_some();
                 let kind = if is_method { SymbolKind::Method } else { SymbolKind::Function };
+                let npos = self.name_pos_of(*pos, name);
                 let sym = Symbol {
                     name: name.clone(), kind: kind.clone(), ty: None, annotation: None,
                     params: params.clone(),
@@ -114,23 +151,24 @@ impl Builder {
                     param_types: param_types.clone(),
                     return_type: return_type.clone(),
                     owner_class: self.cur_class.clone(), class_info: None,
-                    line: pos.line, col: pos.col, scope_id,
+                    line: npos.line, col: npos.col, scope_id,
                 };
                 self.add_symbol(scope_id, sym.clone());
-                self.outline(name, kind, *pos, depth);
+                self.outline(name, kind, npos, depth);
                 if is_method {
                     if let Some(cn) = self.cur_class.clone() {
                         if let Some(ci) = self.classes.get_mut(&cn) { ci.methods.insert(name.clone(), sym); }
                     }
                 }
                 let fscope = self.new_scope(ScopeKind::Function, name, *pos, scope_id);
+                let param_cols: Vec<usize> = params.iter().map(|p| self.find_name_col(pos.line, p, pos.col)).collect();
                 for (i, p) in params.iter().enumerate() {
                     let pty = param_types.get(i).cloned().unwrap_or(None);
                     self.scopes[fscope].symbols.push(Symbol {
                         name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
                         params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
-                        line: pos.line, col: pos.col, scope_id: fscope,
+                        line: pos.line, col: param_cols[i], scope_id: fscope,
                     });
                 }
                 self.stmts(body, fscope, depth + 1);
@@ -140,13 +178,14 @@ impl Builder {
             Stmt::ClassDef { name, parent, methods, pos } => {
                 let mut ci = ClassInfo { name: name.clone(), parent: parent.clone(), methods: HashMap::new(), attributes: Vec::new() };
                 self.classes.insert(name.clone(), ci.clone());
+                let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: SymbolKind::Class, ty: None, annotation: None,
                     params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
                     return_type: None, owner_class: None, class_info: Some(ci),
-                    line: pos.line, col: pos.col, scope_id,
+                    line: npos.line, col: npos.col, scope_id,
                 });
-                self.outline(name, SymbolKind::Class, *pos, depth);
+                self.outline(name, SymbolKind::Class, npos, depth);
                 let saved = self.cur_class.take();
                 self.cur_class = Some(name.clone());
                 let cscope = self.new_scope(ScopeKind::Class, name, *pos, scope_id);
@@ -156,13 +195,14 @@ impl Builder {
                 self.cur_class = saved;
             }
             Stmt::EnumDecl { name, variants: _, pos } => {
+                let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: SymbolKind::Enum, ty: None, annotation: None,
                     params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
                     return_type: None, owner_class: None, class_info: None,
-                    line: pos.line, col: pos.col, scope_id,
+                    line: npos.line, col: npos.col, scope_id,
                 });
-                self.outline(name, SymbolKind::Enum, *pos, depth);
+                self.outline(name, SymbolKind::Enum, npos, depth);
             }
             Stmt::Import { names, module, alias, pos } => {
                 if let Some(a) = alias {
@@ -184,7 +224,19 @@ impl Builder {
             }
             Stmt::Expr(e) => self.expr(e, scope_id),
             Stmt::Assign { name, value, pos } => { self.expr(value, scope_id); self.add_ref(name, *pos); }
-            Stmt::MemberAssign { target, value, .. } => { self.expr(target, scope_id); self.expr(value, scope_id); }
+            Stmt::MemberAssign { target, name, value, .. } => {
+                self.expr(target, scope_id);
+                self.expr(value, scope_id);
+                if let Expr::Var(vname, _) = target {
+                    if vname == "esse" {
+                        if let Some(cn) = self.cur_class.clone() {
+                            if let Some(ci) = self.classes.get_mut(&cn) {
+                                if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
+                            }
+                        }
+                    }
+                }
+            }
             Stmt::IndexAssign { target, index, value, .. } => { self.expr(target, scope_id); self.expr(index, scope_id); self.expr(value, scope_id); }
             Stmt::If { cond, then_body, else_body, .. } => {
                 self.expr(cond, scope_id);

@@ -28,6 +28,7 @@ pub use model::{
 
 
 /// Análise completa de um documento (com imports resolvidos).
+#[derive(Clone)]
 pub struct Analysis {
     pub file: String,
     pub source: String,

@@ -19,17 +19,19 @@ fn log(msg: &str) {
 
 pub struct Server {
     documents: HashMap<String, String>,
+    analyses: HashMap<String, crate::Analysis>,
     pub initialized: bool,
     pub shutdown_requested: bool,
     pub exit_code: i32,
     /// Última análise boa por uri (fallback enquanto há erro de sintaxe).
-    last_good: HashMap<String, String>,
+    last_good: HashMap<String, (String, crate::Analysis)>,
 }
 
 impl Server {
     pub fn new() -> Self {
         Server {
             documents: HashMap::new(),
+            analyses: HashMap::new(),
             initialized: false,
             shutdown_requested: false,
             exit_code: 1,
@@ -47,13 +49,19 @@ impl Server {
         ov
     }
 
-    fn publish_diagnostics(&self, uri: &str, out: &mut dyn FnMut(String)) {
-        let Some(text) = self.documents.get(uri) else { return };
+    fn publish_diagnostics(&mut self, uri: &str, out: &mut dyn FnMut(String)) {
+        let Some(text) = self.documents.get(uri).cloned() else { return };
         let path = uri_to_path(uri).unwrap_or_else(|| uri.to_string());
         let overlay = self.overlay();
-        let analysis = analyze_text(&path, text, &overlay);
+        let analysis = analyze_text(&path, &text, &overlay);
+        let has_syntax_error = analysis.diagnostics.iter().any(|d| d.code == "NEB001");
+        if !has_syntax_error {
+            self.last_good.insert(uri.to_string(), (text.clone(), analysis.clone()));
+        }
+        self.analyses.insert(uri.to_string(), analysis);
         let lines: Vec<&str> = text.split('\n').collect();
         let mut diags = Vec::new();
+        let analysis = self.analyses.get(uri).unwrap();
         for d in &analysis.diagnostics {
             let start = lsp_pos(&lines, d.line, d.col);
             let mut end = lsp_pos(&lines, d.end_line, d.end_col);
@@ -93,14 +101,22 @@ impl Server {
             send_error(out, &id, -32002, "Servidor ainda não inicializado");
             return;
         }
+        if self.shutdown_requested && id.is_some() && method != "exit" {
+            send_error(out, &id, -32600, "Servidor em desligamento");
+            return;
+        }
 
         match method.as_str() {
             "initialize" => {
                 self.initialized = true;
                 let result = json!({
                     "capabilities": {
-                        "textDocumentSync": 1,
-                        "diagnosticProvider": {"identifier": "nebula", "interFileDependencies": true, "workspaceDiagnostics": false}
+                        "textDocumentSync": {"openClose": true, "change": 1, "save": {"includeText": false}},
+                        "documentSymbolProvider": true,
+                        "hoverProvider": true,
+                        "definitionProvider": true,
+                        "completionProvider": {"triggerCharacters": ["."], "resolveProvider": false},
+                        "codeActionProvider": {"codeActionKinds": ["quickfix", "source.organizeImports"]},
                     },
                     "serverInfo": {"name": SERVER_NAME, "version": env!("CARGO_PKG_VERSION")},
                 });
@@ -158,6 +174,26 @@ impl Server {
                 }
             }
             "workspace/didChangeConfiguration" | "workspace/didChangeWatchedFiles" => {}
+            "textDocument/documentSymbol" => {
+                let result = self.on_document_symbol(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/hover" => {
+                let result = self.on_hover(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/definition" => {
+                let result = self.on_definition(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/completion" => {
+                let result = self.on_completion(&params);
+                send_result(out, &id, result);
+            }
+            "textDocument/codeAction" => {
+                let result = self.on_code_action(&params);
+                send_result(out, &id, result);
+            }
             _ => {
                 if id.is_some() {
                     // Recursos completos chegam em 9.5; por ora -32601.
@@ -167,6 +203,925 @@ impl Server {
         }
         let _ = &self.last_good;
     }
+}
+
+
+// ------------------------------------------------------------------
+// Recursos (Stage 9.5): outline, hover, definição, completar, ações.
+// ------------------------------------------------------------------
+
+fn describe_symbol(sym: &crate::model::Symbol) -> String {
+    use crate::model::SymbolKind;
+    match sym.kind {
+        SymbolKind::Function | SymbolKind::Method => {
+            let prefix = if sym.kind == SymbolKind::Method { "método" } else { "função" };
+            let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
+                let mut t = p.clone();
+                if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
+                if sym.has_defaults.get(i).copied().unwrap_or(false) { t += " = …"; }
+                t
+            }).collect();
+            if sym.kind == SymbolKind::Method && !params.is_empty() && params[0] == "esse" {
+                params.remove(0);
+            }
+            let ret = sym.return_type.as_ref().map(|r| format!(" -> {}", r)).unwrap_or_default();
+            format!("```nebula\n{} {}({}){}\n```", prefix, sym.name, params.join(", "), ret)
+        }
+        SymbolKind::Class => {
+            let mut head = format!("classe {}", sym.name);
+            let mut body = String::new();
+            if let Some(ci) = &sym.class_info {
+                if let Some(parent) = &ci.parent { head += &format!(" extende {}", parent); }
+                if !ci.methods.is_empty() {
+                    let mut names: Vec<String> = ci.methods.keys().cloned().collect();
+                    names.sort();
+                    body += &format!("\n\nMétodos: {}", names.iter().map(|n| format!("`{}`", n)).collect::<Vec<_>>().join(", "));
+                }
+                if !ci.attributes.is_empty() {
+                    let mut attrs = ci.attributes.clone();
+                    attrs.sort();
+                    body += &format!("\n\nAtributos: {}", attrs.iter().map(|n| format!("`{}`", n)).collect::<Vec<_>>().join(", "));
+                }
+            }
+            format!("```nebula\n{}\n```{}", head, body)
+        }
+        SymbolKind::ModuleScope | SymbolKind::Import => {
+            format!("```nebula\nmódulo {}\n```", sym.name)
+        }
+        _ => {
+            let declared = sym.annotation.clone().or_else(|| sym.ty.clone());
+            let kind = match sym.kind {
+                SymbolKind::Parameter => "parâmetro",
+                SymbolKind::Constant => "declarar constante",
+                SymbolKind::Field => "declarar",
+                _ => "declarar",
+            };
+            let mut out = format!("```nebula\n{} {}", kind, sym.name);
+            if let Some(t) = declared { out += &format!(": {}", t); }
+            out += "\n```";
+            out
+        }
+    }
+}
+
+fn symbol_lsp_kind(kind: &crate::model::SymbolKind) -> u32 {
+    use crate::model::SymbolKind;
+    match kind {
+        SymbolKind::Class | SymbolKind::Enum => 5,
+        SymbolKind::Method => 6,
+        SymbolKind::Function => 12,
+        SymbolKind::Variable | SymbolKind::Parameter => 13,
+        SymbolKind::Constant => 14,
+        SymbolKind::Field => 8,
+        SymbolKind::ModuleScope | SymbolKind::Import => 9,
+    }
+}
+
+fn completion_kind(kind: &crate::model::SymbolKind) -> u32 {
+    use crate::model::SymbolKind;
+    match kind {
+        SymbolKind::Method => 2,
+        SymbolKind::Function => 3,
+        SymbolKind::Field => 5,
+        SymbolKind::Variable | SymbolKind::Parameter => 6,
+        SymbolKind::Class | SymbolKind::Enum => 7,
+        SymbolKind::ModuleScope | SymbolKind::Import => 9,
+        SymbolKind::Constant => 21,
+    }
+}
+
+fn signature_of(sym: &crate::model::Symbol) -> String {
+    let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
+        let mut t = p.clone();
+        if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
+        if sym.has_defaults.get(i).copied().unwrap_or(false) { t += " = …"; }
+        t
+    }).collect();
+    if sym.kind == crate::model::SymbolKind::Method && !params.is_empty() && params[0] == "esse" {
+        params.remove(0);
+    }
+    let ret = sym.return_type.as_ref().map(|r| format!(" -> {}", r)).unwrap_or_default();
+    format!("({}){}", params.join(", "), ret)
+}
+
+const SNIPPETS: &[(&str, &str, &str)] = &[
+    ("se … fim", "se", "se ${1:condição} então\n\t$0\nfim"),
+    ("se … senão … fim", "se", "se ${1:condição} então\n\t$2\nsenão\n\t$0\nfim"),
+    ("enquanto … fim", "enquanto", "enquanto ${1:condição} faça\n\t$0\nfim"),
+    ("para cada … em … fim", "para", "para cada ${1:item} em ${2:itens} faça\n\t$0\nfim"),
+    ("caminhando … de … até … fim", "caminhando", "caminhando ${1:i} de ${2:0} até ${3:10} faça\n\t$0\nfim"),
+    ("função … fim", "função", "função ${1:nome} usando (${2})\n\t$0\nfim"),
+    ("função … => …", "função", "função ${1:nome} usando (${2}) => ${0:valor}"),
+    ("classe … fim", "classe", "classe ${1:Nome}\n\tfunção principal usando (esse${2})\n\t\t$0\n\tfim\nfim"),
+    ("tentar … capturar … fim", "tentar", "tentar\n\t$1\ncapturar ${2:erro}\n\t$0\nfim"),
+    ("importar … de …", "importar", "importar ${1:nome} de ${2:módulo}"),
+];
+
+const KEYWORDS: &[&str] = &[
+    "declarar", "constante", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca",
+    "para", "cada", "em", "função", "funcao", "construtor", "retornar", "classe", "extende", "enum",
+    "verdadeiro", "falso", "nulo", "não", "nao", "e", "ou", "importar", "de", "como", "usando",
+    "tentar", "capturar", "caso", "comparar", "outro", "para", "caminhando", "até", "ate", "mudando",
+    "conferir", "levantar", "detalhes", "continuar", "parar", "quebrar", "super", "esse", "igual", "mas",
+];
+
+const BUILTIN_NAMES_LSP: &[&str] = &[
+    "falar", "tipo", "tamanho", "len", "inteiro", "texto", "str", "mostrar", "entrada", "faixa",
+    "ler_arquivo", "escrever_arquivo", "arquivo_existe", "listar_diretorio",
+    "ler_bytes", "escrever_bytes", "escrever_erro",
+    "argumentos", "variavel_ambiente", "ambiente", "diretorio_atual", "sair",
+    "dividir", "picotar", "juntar", "limpar", "substituir", "começa_com", "comeca_com",
+    "termina_com", "encontrar", "subtexto", "codigo_char", "ord", "caractere", "chr",
+    "maiusculo", "minusculo", "formatar",
+    "numero", "real", "piso", "teto", "arredondar", "absoluto", "raiz_quadrada", "raiz",
+    "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
+    "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
+    "chaves", "valores", "apagar",
+];
+
+const LIST_MEMBERS: &[&str] = &[
+    "tamanho", "colocar", "adicionar", "empurrar", "ordenar", "inverter", "fatiar",
+    "estourar", "pop", "inserir", "remover", "procurar", "contem", "juntar", "mapear", "filtrar",
+];
+const STRING_MEMBERS: &[&str] = &[
+    "tamanho", "maiusculo", "minusculo", "limpar", "dividir", "picotar", "substituir",
+    "começa_com", "comeca_com", "termina_com", "encontrar", "subtexto", "fatiar", "repetir",
+];
+const DICT_MEMBERS: &[&str] = &["tamanho", "chaves", "valores", "tem", "apagar", "remover", "limpar"];
+
+fn lexical_state(prefix: &str) -> &'static str {
+    // 'code' | 'string' | 'comment' (entende ${...} em strings)
+    let chars: Vec<char> = prefix.chars().collect();
+    let mut stack: Vec<char> = Vec::new(); // 's' string, 'e' expr
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let top = stack.last().copied();
+        match top {
+            Some('s') => {
+                if ch == '\\' { i += 2; continue; }
+                if ch == '"' { stack.pop(); }
+                else if ch == '$' && i + 1 < chars.len() && chars[i + 1] == '{' {
+                    stack.push('e');
+                    i += 1;
+                }
+            }
+            _ => {
+                if ch == '"' { stack.push('s'); }
+                else if ch == '#' && top.is_none() { return "comment"; }
+                else if ch == '}' && top == Some('e') { stack.pop(); }
+            }
+        }
+        i += 1;
+    }
+    if stack.last() == Some(&'s') { "string" } else { "code" }
+}
+
+fn is_ident_start(c: char) -> bool { c.is_alphanumeric() || c == '_' }
+fn is_ident(c: char) -> bool { c.is_alphanumeric() || c == '_' }
+
+fn word_before(text: &str, cp_col: usize) -> (String, usize) {
+    // palavra contendo cp_col (code points, 0-based): expande p/ trás e p/ frente
+    let chars: Vec<char> = text.chars().collect();
+    let at = cp_col.min(chars.len());
+    let mut start = at;
+    while start > 0 && is_ident(chars[start - 1]) { start -= 1; }
+    let mut end = at;
+    while end < chars.len() && is_ident(chars[end]) { end += 1; }
+    // se o cursor está logo após a palavra (fim), end==at e start<at: cobre.
+    // se está logo antes (início), start==at<end: cobre também.
+    if start == end { return (String::new(), start); }
+    (chars[start..end].iter().collect(), start)
+}
+
+impl Server {
+    fn doc_and_lines(&self, uri: &str) -> (String, Vec<String>) {
+        let text = self.documents.get(uri).cloned().unwrap_or_default();
+        let lines: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
+        (text, lines)
+    }
+
+    fn position_in(&self, uri: &str, params: &Value) -> (usize, usize, Vec<String>) {
+        let (_text, lines) = self.doc_and_lines(uri);
+        let pos = params.get("position");
+        let line0 = pos.and_then(|p| p.get("line")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let ch = pos.and_then(|p| p.get("character")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let raw: Vec<&str> = self.documents.get(uri).map(|t| t.split('\n').collect()).unwrap_or_default();
+        let (_l, col) = cp_pos(&raw, line0.min(raw.len().saturating_sub(1)), ch);
+        (line0, col.saturating_sub(1), lines)
+    }
+
+    fn analysis_usable(&self, uri: &str, line0: usize) -> Option<(String, crate::Analysis)> {
+        if let Some(a) = self.analyses.get(uri) {
+            let has_err = a.diagnostics.iter().any(|d| d.code == "NEB001");
+            if !has_err {
+                return Some((self.documents.get(uri).cloned().unwrap_or_default(), a.clone()));
+            }
+        }
+        if let Some((text, analysis)) = self.last_good.get(uri) {
+            let cur = self.documents.get(uri).cloned().unwrap_or_default();
+            let cur_lines: Vec<&str> = cur.split('\n').collect();
+            let good_lines: Vec<&str> = text.split('\n').collect();
+            if line0 < cur_lines.len() && line0 < good_lines.len() && cur_lines[line0] == good_lines[line0] {
+                return Some((text.clone(), analysis.clone()));
+            }
+        }
+        self.analyses.get(uri).map(|a| (self.documents.get(uri).cloned().unwrap_or_default(), a.clone()))
+    }
+
+    fn on_document_symbol(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some((text, analysis)) = self.analysis_usable(&uri, 0) else { return json!([]) };
+        let lines: Vec<&str> = text.split('\n').collect();
+        // aninha por profundidade (outline é plano com depth)
+        fn build(entries: &[crate::model::OutlineEntry], lines: &[&str], idx: &mut usize, depth: usize) -> Vec<Value> {
+            let mut out = Vec::new();
+            while *idx < entries.len() {
+                let e = &entries[*idx];
+                if e.depth < depth { break; }
+                if e.depth > depth {
+                    // filho sem pai correspondente: trata no nível atual
+                }
+                *idx += 1;
+                let children = build(entries, lines, idx, e.depth + 1);
+                let start = lsp_pos(lines, e.line, e.col);
+                let end = (start.0, start.1 + e.name.chars().count());
+                out.push(json!({
+                    "name": e.name,
+                    "kind": symbol_lsp_kind(&e.kind),
+                    "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}},
+                    "selectionRange": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}},
+                    "children": children,
+                }));
+            }
+            out
+        }
+        let mut idx = 0;
+        json!(build(&analysis.outline, &lines, &mut idx, 0))
+    }
+
+    fn on_hover(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (line0, col_cp, lines) = self.position_in(&uri, params);
+        let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
+        let word = {
+            let line_text = lines.get(line0).cloned().unwrap_or_default();
+            word_before(&line_text, col_cp).0
+        };
+        if word.is_empty() { return Value::Null; }
+        let raw_lines: Vec<&str> = text.split('\n').collect();
+        // símbolo definido local ou em módulo
+        let mut found: Option<(crate::model::Symbol, Option<String>)> = None;
+        for sym in &analysis.definitions {
+            if sym.name == word { found = Some((sym.clone(), None)); break; }
+        }
+        if found.is_none() {
+            for (modname, idx) in &analysis.modules {
+                if let Some(sym) = idx.symbols.get(&word) {
+                    let _ = modname;
+                    found = Some((sym.clone(), Some(idx.path.clone())));
+                    break;
+                }
+            }
+        }
+        if let Some((sym, _file)) = found {
+            let start = lsp_pos(&raw_lines, sym.line, sym.col);
+            let end = (start.0, start.1 + word.chars().count());
+            return json!({
+                "contents": {"kind": "markdown", "value": describe_symbol(&sym)},
+                "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+            });
+        }
+        if BUILTIN_NAMES_LSP.contains(&word.as_str()) {
+            if let Some(line_text) = lines.get(line0) {
+                let chars: Vec<char> = line_text.chars().collect();
+                let mut s = col_cp;
+                while s > 0 && is_ident(chars[s - 1]) { s -= 1; }
+                let mut e = col_cp;
+                while e < chars.len() && is_ident(chars[e]) { e += 1; }
+                let start = lsp_pos(&raw_lines, line0 + 1, s + 1);
+                let end = lsp_pos(&raw_lines, line0 + 1, e + 1);
+                return json!({
+                    "contents": {"kind": "markdown", "value": format!("```nebula\n{}\n```\nnome nativo da Nebula", word)},
+                    "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+                });
+            }
+        }
+        Value::Null
+    }
+
+    fn on_definition(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let (line0, col_cp, lines) = self.position_in(&uri, params);
+        let Some((text, analysis)) = self.analysis_usable(&uri, line0) else { return Value::Null };
+        let word = lines.get(line0).map(|l| word_before(l, col_cp).0).unwrap_or_default();
+        if word.is_empty() { return Value::Null; }
+        let raw_lines: Vec<&str> = text.split('\n').collect();
+        for sym in &analysis.definitions {
+            if sym.name == word {
+                let start = lsp_pos(&raw_lines, sym.line, sym.col);
+                let end = (start.0, start.1 + word.chars().count());
+                return json!({
+                    "uri": uri,
+                    "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+                });
+            }
+        }
+        for (_modname, idx) in &analysis.modules {
+            if let Some(sym) = idx.symbols.get(&word) {
+                let other_text = self.text_of_file(&idx.path);
+                let other_lines: Vec<&str> = other_text.split('\n').collect();
+                let start = lsp_pos(&other_lines, sym.line, sym.col);
+                let end = (start.0, start.1 + word.chars().count());
+                let target_uri = path_to_uri(&idx.path);
+                return json!({
+                    "uri": target_uri,
+                    "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+                });
+            }
+        }
+        Value::Null
+    }
+
+    fn text_of_file(&self, path: &str) -> String {
+        for (uri, text) in &self.documents {
+            if let Some(p) = uri_to_path(uri) {
+                if p.replace('\\', "/") == path.replace('\\', "/") { return text.clone(); }
+            }
+        }
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    fn on_completion(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        if !self.documents.contains_key(&uri) { return Value::Null; }
+        let (line0, col_cp, lines) = self.position_in(&uri, params);
+        let line_text = lines.get(line0).cloned().unwrap_or_default();
+        let path = uri_to_path(&uri).unwrap_or_else(|| uri.clone());
+        // Análise p/ completar: atual; com erro, tenta esvaziar a linha.
+        let overlay = self.overlay();
+        let mut text = self.documents.get(&uri).cloned().unwrap_or_default();
+        let mut analysis = analyze_text(&path, &text, &overlay);
+        let has_err = analysis.diagnostics.iter().any(|d| d.code == "NEB001");
+        if has_err {
+            let mut ls: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
+            if line0 < ls.len() {
+                ls[line0] = String::new();
+                let repaired = ls.join("\n");
+                let a2 = analyze_text(&path, &repaired, &overlay);
+                if !a2.diagnostics.iter().any(|d| d.code == "NEB001") {
+                    analysis = a2;
+                    text = repaired;
+                }
+            }
+        }
+        let items = complete_items(&analysis, &line_text, col_cp, line0 + 1, &path);
+        json!({"isIncomplete": false, "items": items})
+    }
+
+    fn on_code_action(&mut self, params: &Value) -> Value {
+        let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let Some(analysis) = self.analyses.get(&uri).cloned() else { return json!([]) };
+        let Some(text) = self.documents.get(&uri).cloned() else { return json!([]) };
+        let lines: Vec<&str> = text.split('\n').collect();
+        let only: Vec<String> = params.get("context").and_then(|c| c.get("only")).and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+        let wants = |kind: &str| only.is_empty() || only.iter().any(|o| kind == o || kind.starts_with(&format!("{}.", o)));
+        let range_start = params.get("range").and_then(|r| r.get("start"));
+        let req_line = range_start.and_then(|p| p.get("line")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let req_char = range_start.and_then(|p| p.get("character")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let (_rl, req_col_cp) = cp_pos(&lines, req_line.min(lines.len().saturating_sub(1)), req_char);
+        let mut actions = Vec::new();
+        if wants("quickfix") {
+            for d in &analysis.diagnostics {
+                if d.fixes.is_empty() { continue; }
+                // diagnóstico na seleção/cursor?
+                if req_line + 1 < d.line || req_line + 1 > d.end_line { continue; }
+                if req_line + 1 == d.line && req_col_cp < d.col { continue; }
+                if req_line + 1 == d.end_line && req_col_cp > d.end_col { continue; }
+                let (s_line, s_char) = lsp_pos(&lines, d.line, d.col);
+                let (e_line, e_char) = lsp_pos(&lines, d.end_line, d.end_col);
+                let lsp_diag = json!({
+                    "range": {"start": {"line": s_line, "character": s_char}, "end": {"line": e_line, "character": e_char}},
+                    "severity": d.severity.lsp(),
+                    "code": if d.code.is_empty() { Value::Null } else { json!(d.code) },
+                    "source": "nebula-lint",
+                    "message": d.message,
+                });
+                // Agrupa fixes por título (cada TextEdit isolada vira uma ação; o 1º é preferred quando múltiplos)
+                for (i, fx) in d.fixes.iter().enumerate() {
+                    let title = format!("Trocar por '{}'", fx.new_text);
+                    let (es_line, es_char) = lsp_pos(&lines, fx.line, fx.col);
+                    let (ee_line, ee_char) = lsp_pos(&lines, fx.end_line, fx.end_col);
+                    actions.push(json!({
+                        "title": title,
+                        "kind": "quickfix",
+                        "diagnostics": [lsp_diag.clone()],
+                        "isPreferred": d.fixes.len() > 1 && i == 0,
+                        "edit": {"changes": {uri.clone(): [{
+                            "range": {"start": {"line": es_line, "character": es_char}, "end": {"line": ee_line, "character": ee_char}},
+                            "newText": fx.new_text,
+                        }]}}
+                    }));
+                }
+            }
+        }
+        if wants("source.organizeImports") {
+            let edits = organize_import_edits(&analysis, &lines);
+            if !edits.is_empty() {
+                let lsp_edits: Vec<Value> = edits.iter().map(|e| {
+                    let (sl, sc) = lsp_pos(&lines, e.line, e.col);
+                    let (el, ec) = lsp_pos(&lines, e.end_line, e.end_col);
+                    json!({
+                        "range": {"start": {"line": sl, "character": sc}, "end": {"line": el, "character": ec}},
+                        "newText": e.new_text,
+                    })
+                }).collect();
+                actions.push(json!({
+                    "title": "Remover todas as importações não usadas",
+                    "kind": "source.organizeImports",
+                    "edit": {"changes": {uri: lsp_edits}}
+                }));
+            }
+        }
+        json!(actions)
+    }
+}
+
+fn path_to_uri(path: &str) -> String {
+    let norm = path.replace('\\', "/");
+    if norm.starts_with('/') {
+        format!("file://{}", norm)
+    } else {
+        format!("file:///{}", norm)
+    }
+}
+
+fn organize_import_edits(analysis: &crate::Analysis, lines: &[&str]) -> Vec<crate::model::TextEdit> {
+    use crate::model::TextEdit;
+    let mut by_line: std::collections::HashMap<usize, Vec<String>> = std::collections::HashMap::new();
+    let mut whole_lines: Vec<usize> = Vec::new();
+    for d in &analysis.diagnostics {
+        if d.code != "NEB204" { continue; }
+        // nome entre aspas na mensagem: 'X' foi importado...
+        let name = d.message.split('\'').nth(1).unwrap_or("").to_string();
+        if d.message.contains("o módulo") {
+            whole_lines.push(d.line);
+        } else if !name.is_empty() {
+            by_line.entry(d.line).or_default().push(name);
+        }
+    }
+    let mut edits = Vec::new();
+    for line_no in whole_lines {
+        if line_no >= 1 && line_no <= lines.len() {
+            edits.push(TextEdit { line: line_no, col: 1, end_line: line_no, end_col: lines[line_no - 1].chars().count() + 1, new_text: String::new() });
+        }
+    }
+    for (line_no, names) in by_line {
+        if line_no == 0 || line_no > lines.len() { continue; }
+        let line = lines[line_no - 1].trim_end_matches('\r');
+        // importar a, b de modulo  /  importar modulo
+        let rest = line.trim_start();
+        let Some(after) = rest.strip_prefix("importar") else { continue };
+        let indent_len = line.len() - rest.len();
+        let after = after.trim();
+        if let Some(de_pos) = find_word(after, "de") {
+            let names_part = &after[..de_pos];
+            let module_part = after[de_pos + 2..].trim();
+            let kept: Vec<&str> = names_part.split(',').map(|s| s.trim()).filter(|s| !s.is_empty() && !names.iter().any(|n| n == s)).collect();
+            let indent: String = line.chars().take(indent_len).collect();
+            let new_text = if kept.is_empty() {
+                String::new()
+            } else {
+                format!("{}importar {} de {}", indent, kept.join(", "), module_part)
+            };
+            edits.push(TextEdit { line: line_no, col: 1, end_line: line_no, end_col: line.chars().count() + 1, new_text });
+        } else {
+            // importar modulo (namespace): remove a linha se o nome bate
+            if names.iter().any(|n| after.starts_with(n.as_str())) {
+                edits.push(TextEdit { line: line_no, col: 1, end_line: line_no, end_col: line.chars().count() + 1, new_text: String::new() });
+            }
+        }
+    }
+    edits
+}
+
+fn find_word(s: &str, word: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let w = word.as_bytes();
+    let mut i = 0;
+    while i + w.len() <= bytes.len() {
+        if &bytes[i..i + w.len()] == w {
+            let before_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let after_ok = i + w.len() >= bytes.len() || !(bytes[i + w.len()].is_ascii_alphanumeric() || bytes[i + w.len()] == b'_');
+            if before_ok && after_ok { return Some(i); }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn make_item(label: &str, kind: u32, detail: &str, doc: Option<String>, sort: &str, insert: Option<&str>, snippet: bool, filter: Option<&str>) -> Value {
+    let mut o = json!({"label": label, "kind": kind, "sortText": format!("{}{}", sort, label)});
+    if !detail.is_empty() { o["detail"] = json!(detail); }
+    if let Some(d) = doc { o["documentation"] = json!({"kind": "markdown", "value": d}); }
+    if let Some(i) = insert {
+        o["insertText"] = json!(i);
+        if snippet { o["insertTextFormat"] = json!(2); }
+    }
+    if let Some(f) = filter { o["filterText"] = json!(f); }
+    o
+}
+
+fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, line_1based: usize, _file: &str) -> Vec<Value> {
+    let prefix: String = line_text.chars().take(col_cp).collect();
+    if lexical_state(&prefix) != "code" { return Vec::new(); }
+    let scope = analysis.scope_at(line_1based, col_cp + 1);
+
+    // importar ...
+    let trimmed = prefix.trim_start();
+    if trimmed.starts_with("importar") {
+        let after = &trimmed["importar".len()..];
+        // importar <nomes...> de <modulo> com cursor nos nomes?
+        if let Some(de_pos) = find_word(after, "de") {
+            let before_de = &after[..de_pos];
+            let module_word = after[de_pos + 2..].trim();
+            if module_word.is_empty() || !prefix.ends_with(module_word) {
+                if let Some(idx) = analysis.modules.get(module_word) {
+                    let mut items = Vec::new();
+                    for (name, sym) in &idx.symbols {
+                        items.push(make_item(name, completion_kind(&sym.kind), "", Some(describe_symbol(sym)), "1", None, false, None));
+                    }
+                    return items;
+                }
+                return Vec::new();
+            }
+            let _ = before_de;
+        }
+        if !after.contains(',') && !after.contains(" de ") {
+            // escolhendo o módulo
+            let mut items = Vec::new();
+            for (name, idx) in &analysis.modules {
+                items.push(make_item(name, 9, &format!("módulo ({})", idx.path), None, "1", None, false, None));
+            }
+            return items;
+        }
+        if let Some(de_pos) = find_word(after, "de") {
+            let module_word = after[de_pos + 2..].trim();
+            if let Some(idx) = analysis.modules.get(module_word) {
+                let mut items = Vec::new();
+                for (name, sym) in &idx.symbols {
+                    items.push(make_item(name, completion_kind(&sym.kind), "", Some(describe_symbol(sym)), "1", None, false, None));
+                }
+                return items;
+            }
+        }
+    }
+
+    // anotações de tipo: `:` ou `->` ou extende na linha até o cursor
+    let type_ctx = prefix.contains(':') && (prefix.trim_start().starts_with("declarar") || prefix.contains("usando (") || prefix.contains('('));
+    let arrow_ctx = prefix.trim_end().ends_with("->") || prefix.rfind("->").map(|i| !prefix[i..].contains('\n')).unwrap_or(false) && prefix.contains("->");
+    let extende_ctx = find_word(&prefix, "extende").is_some();
+    if type_ctx || arrow_ctx || extende_ctx {
+        let word = word_before(&prefix, prefix.chars().count()).0;
+        if word.contains('.') {
+            let (module_name, _class_part) = word.rsplit_once('.').unwrap();
+            if let Some(idx) = analysis.modules.get(module_name) {
+                let mut items = Vec::new();
+                for (name, sym) in &idx.symbols {
+                    if sym.kind == crate::model::SymbolKind::Class {
+                        items.push(make_item(name, 7, "classe", None, "1", None, false, None));
+                    }
+                }
+                return items;
+            }
+            return Vec::new();
+        }
+        if extende_ctx && !type_ctx && !arrow_ctx {
+            let mut items = Vec::new();
+            for s in scope_chain_classes(scope) {
+                items.push(make_item(&s, 7, "classe", None, "1", None, false, None));
+            }
+            return items;
+        }
+        let mut items = Vec::new();
+        for t in ["número", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário", "qualquer", "função", "classe"] {
+            items.push(make_item(t, 22, "tipo", None, "3", None, false, None));
+        }
+        for s in scope_chain_classes(scope) {
+            items.push(make_item(&s, 7, "classe", None, "1", None, false, None));
+        }
+        for (modname, idx) in &analysis.modules {
+            for (name, sym) in &idx.symbols {
+                if sym.kind == crate::model::SymbolKind::Class {
+                    let label = format!("{}.{}", modname, name);
+                    items.push(make_item(&label, 7, &format!("classe do módulo {}", modname), None, "2", None, false, Some(&label)));
+                }
+            }
+        }
+        return items;
+    }
+
+    // ponto de definição: nada
+    let heads = ["função ", "funcao ", "classe "];
+    for h in heads {
+        if let Some(idx) = prefix.find(h) {
+            let after_kw = &prefix[idx + h.len()..];
+            if after_kw.chars().all(|c| is_ident(c)) && !after_kw.contains('(') && !after_kw.contains(' ') {
+                return Vec::new();
+            }
+        }
+    }
+    if prefix.contains("para cada") {
+        let after = &prefix[prefix.find("para cada").unwrap() + "para cada".len()..];
+        if after.trim_start().chars().all(|c| is_ident(c) || c == ' ') && !after.contains(" em ") {
+            return Vec::new();
+        }
+    }
+    // declarar ...
+    {
+        let t = prefix.trim_start();
+        if t.starts_with("declarar") {
+            let after = t["declarar".len()..].trim_start();
+            let word = word_before(after, after.chars().count()).0;
+            if after.chars().all(|c| is_ident(c) || c == ' ') {
+                if "constante".starts_with(&word) && !word.is_empty() {
+                    return vec![make_item("constante", 14, "declarar constante", None, "1", None, false, None)];
+                }
+                if word.is_empty() {
+                    return vec![make_item("constante", 14, "declarar constante", None, "1", None, false, None)];
+                }
+                return Vec::new();
+            }
+        }
+    }
+
+    // algo.
+    if let Some(dot) = prefix.rfind('.') {
+        let before = &prefix[..dot];
+        // cadeia de identificadores terminando no ponto: pega só o trecho
+        // final ident(.ident)* (espelha MEMBER_RE do pyneb).
+        let bchars: Vec<char> = before.chars().collect();
+        let mut start = bchars.len();
+        let mut depth_ok = true;
+        while start > 0 {
+            let c = bchars[start - 1];
+            if is_ident(c) || c == '.' || c == ' ' {
+                start -= 1;
+            } else {
+                break;
+            }
+        }
+        let _ = depth_ok;
+        let tail: String = bchars[start..].iter().collect();
+        let chain: Vec<String> = tail.split('.').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
+        let last = chain.last().cloned().unwrap_or_default();
+        let word_ok = !last.is_empty() && last.chars().all(|c| is_ident(c));
+        if word_ok && !chain.is_empty() {
+            return member_items(&chain, analysis, scope);
+        }
+    }
+
+    // geral
+    let mut items: Vec<Value> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut sc = scope;
+    let mut depth = 0;
+    while let Some(scope_ref) = sc {
+        for sym in &scope_ref.symbols {
+            if seen.insert(sym.name.clone()) {
+                let kind = completion_kind(&sym.kind);
+                let detail = match sym.kind {
+                    crate::model::SymbolKind::Function | crate::model::SymbolKind::Method => signature_of(sym),
+                    crate::model::SymbolKind::Class => "classe".to_string(),
+                    crate::model::SymbolKind::ModuleScope | crate::model::SymbolKind::Import => "módulo".to_string(),
+                    _ => sym.ty.clone().or_else(|| sym.annotation.clone()).unwrap_or_default(),
+                };
+                let doc = if matches!(sym.kind, crate::model::SymbolKind::Function | crate::model::SymbolKind::Method | crate::model::SymbolKind::Class) {
+                    Some(describe_symbol(sym))
+                } else { None };
+                items.push(make_item(&sym.name, kind, &detail, doc, &depth.to_string(), None, false, None));
+            }
+        }
+        sc = scope_ref.parent.and_then(|pid| analysis.scopes.iter().find(|s| s.id == pid));
+        depth += 1;
+    }
+    for b in BUILTIN_NAMES_LSP {
+        if seen.insert(b.to_string()) {
+            items.push(make_item(b, 3, "nativo", None, "5", None, false, None));
+        }
+    }
+    for kw in KEYWORDS {
+        if seen.insert(kw.to_string()) {
+            items.push(make_item(kw, 14, "", None, "6", None, false, None));
+        }
+    }
+    for (label, trigger, body) in SNIPPETS {
+        items.push(make_item(label, 15, "trecho de código", None, "7", Some(body), true, Some(trigger)));
+    }
+    items
+}
+
+fn scope_chain_classes(scope: Option<&crate::model::Scope>) -> Vec<String> {
+    // classes visíveis: buscadas via analysis.scopes no chamador; aqui
+    // usamos apenas o escopo atual (aproximação: inclui módulo via parent=None guard).
+    let mut out = Vec::new();
+    let mut sc = scope;
+    while let Some(s) = sc {
+        for sym in &s.symbols {
+            if sym.kind == crate::model::SymbolKind::Class && !out.contains(&sym.name) {
+                out.push(sym.name.clone());
+            }
+        }
+        sc = None; // parent resolvido no Analysis completo em member_items
+        break;
+    }
+    out
+}
+
+fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<Value> {
+    if chain.is_empty() { return Vec::new(); }
+    let first = &chain[0];
+    if first.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) { return Vec::new(); }
+    if first == "super" && chain.len() == 1 {
+        // métodos da superclasse do método atual
+        if let Some(sc) = scope {
+            if sc.kind == crate::model::ScopeKind::Function {
+                if let Some(cn) = method_class_of(analysis, sc) {
+                    if let Some(sym) = analysis.definitions.iter().find(|s| s.name == cn && s.kind == crate::model::SymbolKind::Class) {
+                        if let Some(ci) = &sym.class_info {
+                            if let Some(parent) = &ci.parent {
+                                if let Some(psym) = analysis.definitions.iter().find(|s| s.name == *parent && s.kind == crate::model::SymbolKind::Class) {
+                                    return class_member_items(&analysis.modules, analysis, psym, true);
+                                }
+                                // superclasse em módulo importado
+                                for (_mn, idx) in &analysis.modules {
+                                    if let Some(psym) = idx.symbols.get(parent) {
+                                        return class_member_items(&analysis.modules, analysis, psym, true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return Vec::new();
+    }
+    // símbolo no escopo (cadeia inteira)
+    let sym = lookup_in_scope(analysis, scope, first);
+    let Some(sym) = sym else {
+        if BUILTIN_NAMES_LSP.contains(&first.as_str()) {
+            return builtin_member_items(None);
+        }
+        return Vec::new();
+    };
+    match &sym.kind {
+        crate::model::SymbolKind::ModuleScope | crate::model::SymbolKind::Import => {
+            // modulo.X: exports ou membros de classe
+            let modname = sym.ty.clone().and_then(|t| t.strip_prefix("módulo ").map(|s| s.to_string()))
+                .unwrap_or_else(|| sym.name.clone());
+            if let Some(idx) = analysis.modules.get(&modname) {
+                if chain.len() == 1 {
+                    let mut items = Vec::new();
+                    for (name, msym) in &idx.symbols {
+                        let kind = completion_kind(&msym.kind);
+                        let detail = if msym.kind == crate::model::SymbolKind::Class { "classe".to_string() } else { signature_of(msym) };
+                        items.push(make_item(name, kind, &detail, Some(describe_symbol(msym)), "2", None, false, None));
+                    }
+                    return items;
+                }
+                if let Some(member) = idx.symbols.get(&chain[1]) {
+                    if member.kind == crate::model::SymbolKind::Class && chain.len() == 2 {
+                        return class_member_items(&analysis.modules, analysis, member, true);
+                    }
+                }
+            }
+            Vec::new()
+        }
+        crate::model::SymbolKind::Class => {
+            if chain.len() == 1 {
+                class_member_items(&analysis.modules, analysis, &sym, true)
+            } else { Vec::new() }
+        }
+        _ => {
+            if chain.len() > 1 { return Vec::new(); }
+            if first == "esse" {
+                if let Some(sc) = scope {
+                    if let Some(cn) = method_class_of(analysis, sc) {
+                        if let Some(csym) = analysis.definitions.iter().find(|s| s.name == cn && s.kind == crate::model::SymbolKind::Class) {
+                            return class_member_items(&analysis.modules, analysis, csym, false);
+                        }
+                    }
+                }
+                return Vec::new();
+            }
+            let ty = sym.ty.clone().or_else(|| sym.annotation.clone());
+            match ty.as_deref() {
+                Some("lista") | Some("lista[inteiro]") => builtin_member_items(Some("list")),
+                Some("texto") | Some("string") => builtin_member_items(Some("string")),
+                Some("dicionário") => builtin_member_items(Some("dict")),
+                Some(t) => {
+                    if let Some(csym) = analysis.definitions.iter().find(|s| s.name == t && s.kind == crate::model::SymbolKind::Class) {
+                        return class_member_items(&analysis.modules, analysis, csym, false);
+                    }
+                    for (_mn, idx) in &analysis.modules {
+                        if let Some(csym) = idx.symbols.get(t) {
+                            return class_member_items(&analysis.modules, analysis, csym, false);
+                        }
+                    }
+                    builtin_member_items(None)
+                }
+                None => builtin_member_items(None),
+            }
+        }
+    }
+}
+
+fn method_class_of(analysis: &crate::Analysis, scope: &crate::model::Scope) -> Option<String> {
+    // o escopo de função de método guarda owner nos símbolos? walk.rs
+    // registra class_name só no escopo da classe; o método tem owner_class.
+    for sym in &analysis.definitions {
+        if sym.kind == crate::model::SymbolKind::Method && sym.scope_id == scope.id {
+            return sym.owner_class.clone();
+        }
+    }
+    // fallback: procurar um método cujo corpo contém o escopo (aprox. pelo nome do escopo)
+    let _ = analysis;
+    None
+}
+
+fn lookup_in_scope(analysis: &crate::Analysis, scope: Option<&crate::model::Scope>, name: &str) -> Option<crate::model::Symbol> {
+    let mut sc = scope;
+    while let Some(s) = sc {
+        for sym in &s.symbols {
+            if sym.name == name { return Some(sym.clone()); }
+        }
+        sc = s.parent.and_then(|pid| analysis.scopes.iter().find(|x| x.id == pid));
+    }
+    analysis.definitions.iter().find(|s| s.name == name && matches!(s.kind, crate::model::SymbolKind::Class | crate::model::SymbolKind::ModuleScope | crate::model::SymbolKind::Import)).cloned()
+}
+
+fn builtin_member_items(group: Option<&str>) -> Vec<Value> {
+    let mut items = Vec::new();
+    let mut push = |names: &[&str], label: &str, sort: &str, items: &mut Vec<Value>| {
+        for n in names {
+            items.push(make_item(n, 2, label, None, sort, None, false, None));
+        }
+    };
+    match group {
+        Some("list") => push(LIST_MEMBERS, "lista", "2", &mut items),
+        Some("string") => push(STRING_MEMBERS, "string", "2", &mut items),
+        Some("dict") => push(DICT_MEMBERS, "dicionário", "2", &mut items),
+        _ => {
+            push(&["tamanho"], "qualquer valor", "3", &mut items);
+            push(LIST_MEMBERS, "lista", "2", &mut items);
+            push(STRING_MEMBERS, "string", "2", &mut items);
+            push(DICT_MEMBERS, "dicionário", "2", &mut items);
+        }
+    }
+    items
+}
+
+fn class_member_items(
+    modules: &HashMap<String, crate::ModuleIndex>,
+    analysis: &crate::Analysis,
+    class_sym: &crate::model::Symbol,
+    skip_ctor: bool,
+) -> Vec<Value> {
+    let mut items = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // cadeia de herança via definitions + módulos
+    let mut cur: Option<crate::model::Symbol> = Some(class_sym.clone());
+    let mut first = true;
+    let mut guard = 0;
+    while let Some(sym) = cur.clone() {
+        guard += 1;
+        if guard > 64 { break; }
+        if let Some(ci) = &sym.class_info {
+            let origin = if first { String::new() } else { format!("herdado de {}", sym.name) };
+            let sort = if first { "1" } else { "2" };
+            for (mname, msym) in &ci.methods {
+                if seen.contains(mname) { continue; }
+                if skip_ctor && (mname == "principal" || mname == "construtor") { continue; }
+                seen.insert(mname.clone());
+                let detail = format!("{}{}", signature_of(msym), if origin.is_empty() { String::new() } else { format!("  ({})", origin) });
+                items.push(make_item(mname, 2, &detail, None, sort, None, false, None));
+            }
+            for attr in &ci.attributes {
+                if seen.insert(attr.clone()) {
+                    items.push(make_item(attr, 5, if origin.is_empty() { "atributo" } else { &origin }, None, sort, None, false, None));
+                }
+            }
+            let parent_name = ci.parent.clone();
+            cur = parent_name.and_then(|p| {
+                analysis.definitions.iter().find(|s| s.name == p && s.kind == crate::model::SymbolKind::Class).cloned()
+                    .or_else(|| modules.values().find_map(|idx| idx.symbols.get(&p).cloned()))
+            });
+        }
+        first = false;
+    }
+    items
 }
 
 fn send_result(out: &mut dyn FnMut(String), id: &Option<Value>, result: Value) {
