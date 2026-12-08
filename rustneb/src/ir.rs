@@ -368,6 +368,26 @@ impl<'a> Lowerer<'a> {
                 ctx.blocks[ctx.cur].term = Term::Return(r);
             }
             Stmt::Block(stmts) => self.stmts(ctx, stmts),
+            Stmt::EnumDecl { name, variants, pos } => {
+                let cls_reg = ctx.fresh();
+                ctx.emit(Instr::MakeClass {
+                    dst: cls_reg, name: name.clone(),
+                    parent_name: None, parent_reg: None,
+                    methods: Vec::new(), defaults: None, pos: *pos,
+                });
+                let inst_reg = ctx.fresh();
+                ctx.emit(Instr::Call { dst: inst_reg, callee: cls_reg, args: Vec::new(), pos: *pos });
+                for vname in variants {
+                    let vreg = ctx.fresh();
+                    ctx.emit(Instr::Call { dst: vreg, callee: cls_reg, args: Vec::new(), pos: *pos });
+                    let nsreg = ctx.fresh();
+                    ctx.emit(Instr::ConstStr { dst: nsreg, val: vname.clone() });
+                    ctx.emit(Instr::MemberSet { target: vreg, name: "nome".to_string(), src: nsreg, pos: *pos });
+                    ctx.emit(Instr::MemberSet { target: inst_reg, name: vname.clone(), src: vreg, pos: *pos });
+                }
+                let res = self.res.decls.get(pos).copied().unwrap_or(DeclRes::Global);
+                self.store_decl(ctx, res, name, inst_reg, false);
+            }
             Stmt::ClassDef { name, parent, methods, pos } => {
                 let parent_reg = match parent {
                     Some(pname) => {

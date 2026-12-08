@@ -39,7 +39,7 @@ fn keyword(s: &str) -> bool {
         | "tentar" | "capturar" | "caso" | "super" | "comparar" | "outro" | "privada" | "se"
         | "então" | "entao" | "senão" | "senao" | "fim" | "enquanto" | "faça" | "faca" | "para"
         | "cada" | "em" | "mudando" | "até" | "ate" | "igual" | "mas" | "conferir" | "levantar"
-        | "detalhes" | "caminhando"
+        | "detalhes" | "caminhando" | "enum"
     )
 }
 
@@ -54,6 +54,12 @@ pub struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     pub fn new(file: &'a str, src: &'a str) -> Self {
         Self { file, src: src.chars().collect(), i: 0, line: 1, col: 1 }
+    }
+
+    /// Lexer começando numa posição arbitrária (sub-parse de interpolações:
+    /// posições dos nós internos precisam ser únicas — o resolver chaveia por Pos).
+    pub fn new_at(file: &'a str, src: &'a str, line: usize, col: usize) -> Self {
+        Self { file, src: src.chars().collect(), i: 0, line, col }
     }
 
     fn pos(&self) -> Pos { Pos::new(self.line, self.col) }

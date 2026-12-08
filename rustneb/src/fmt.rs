@@ -110,6 +110,14 @@ fn fmt_stmt(stmt: &Stmt, indent: usize) -> String {
             s.push_str(&format!("\n{}fim", p));
             s
         }
+        Stmt::EnumDecl { name, variants, .. } => {
+            let mut out = format!("{}enum {}\n", p, name);
+            for v in variants {
+                out.push_str(&format!("{}{}\n", pad(indent + 1), v));
+            }
+            out.push_str(&format!("{}fim", p));
+            out
+        }
         Stmt::ForEach { var, iter, body, .. } => {
             format!("{}para cada {} em {} faça\n{}\n{}fim", p, var, fmt_expr(iter, indent), fmt_stmts(body, indent + 1), p)
         }

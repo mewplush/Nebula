@@ -156,6 +156,17 @@ impl Interpreter {
                 Err(FlowError::Return(v))
             }
             Stmt::Block(stmts) => self.exec_block(stmts, &Env::child(env)),
+            Stmt::EnumDecl { name, variants, .. } => {
+                let class = Rc::new(Class { name: name.clone(), parent: None, methods: HashMap::new(), ir_methods: HashMap::new(), native_methods: HashMap::new() });
+                let inst = Rc::new(RefCell::new(Instance { class: class.clone(), fields: HashMap::new() }));
+                for vname in variants {
+                    let variant = Rc::new(RefCell::new(Instance { class: class.clone(), fields: HashMap::new() }));
+                    variant.borrow_mut().fields.insert("nome".to_string(), Value::Str(vname.clone()));
+                    inst.borrow_mut().fields.insert(vname.clone(), Value::Instance(variant));
+                }
+                env.define(name, Value::Instance(inst));
+                Ok(())
+            }
             Stmt::ClassDef { name, parent, methods, .. } => {
                 let parent_class = if let Some(pname) = parent {
                     match env.get(pname) {
@@ -482,7 +493,7 @@ impl Interpreter {
         // Importar NÃO executa o módulo: só carrega definições (funções, classes,
         // imports e constantes literais). Código solto (falar(...), etc.) é ignorado.
         let ast: Vec<Stmt> = ast.into_iter().filter(|st| match st {
-            Stmt::FuncDef { .. } | Stmt::ClassDef { .. } | Stmt::Import { .. } => true,
+            Stmt::FuncDef { .. } | Stmt::ClassDef { .. } | Stmt::EnumDecl { .. } | Stmt::Import { .. } => true,
             Stmt::Decl { value, .. } => is_pure(value),
             _ => false,
         }).collect();

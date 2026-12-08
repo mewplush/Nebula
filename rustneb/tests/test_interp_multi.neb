@@ -1,0 +1,9 @@
+declarar a = "X"
+declarar b = "Y"
+declarar c = "Z"
+falar("${a}:${b}:${c}")
+falar("${a} e ${b}!")
+função soma(x, y)
+  retornar "${x}+${y}=${x + y}"
+fim
+falar(soma(2, 3))

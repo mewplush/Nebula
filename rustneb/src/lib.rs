@@ -7,6 +7,7 @@ pub mod interpreter;
 pub mod resolver;
 pub mod ir;
 pub mod fmt;
+pub mod dump;
 pub mod bytecode;
 pub mod native;
 
@@ -93,6 +94,14 @@ pub fn check(filename: &str, source: &str) -> Result<Vec<String>, String> {
             .to_string()
     }).collect();
     Ok(warnings)
+}
+
+/// Dump canônico da AST (para `neb dump-ast`, testes diferenciais do nebforge).
+pub fn dump_ast(filename: &str, source: &str) -> Result<String, String> {
+    let empty = std::collections::HashMap::new();
+    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &empty).to_string())?;
+    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| enrich(e, filename, source, &empty).to_string())?;
+    Ok(dump::dump_program(&ast))
 }
 
 /// Formata um programa Nebula (para `neb fmt`).
@@ -206,7 +215,7 @@ pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, 
         for n in sub { queue.push_back((n, path.clone())); }
         // módulos importados expõem só definições (mesma regra do interpretador de referência)
         let filtered: Vec<ast::Stmt> = mod_ast.into_iter().filter(|st| match st {
-            ast::Stmt::FuncDef { .. } | ast::Stmt::ClassDef { .. } | ast::Stmt::Import { .. } => true,
+            ast::Stmt::FuncDef { .. } | ast::Stmt::ClassDef { .. } | ast::Stmt::EnumDecl { .. } | ast::Stmt::Import { .. } => true,
             ast::Stmt::Decl { value, .. } => nebrt::ops::is_pure(value),
             _ => false,
         }).collect();
@@ -340,7 +349,7 @@ fn collect_import_stmt(st: &ast::Stmt, out: &mut Vec<String>) {
             for (cv, body) in cases { collect_import_expr(cv, out); collect_import_names(body, out); }
             if let Some(b) = default { collect_import_names(b, out); }
         }
-        S::Break(_) | S::Continue(_) => {}
+        S::Break(_) | S::Continue(_) | S::EnumDecl { .. } => {}
     }
 }
 

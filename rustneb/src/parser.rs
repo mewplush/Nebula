@@ -49,6 +49,7 @@ impl Parser {
             TokKind::Kw(k) if k == "construtor" => self.constructor_def(),
             TokKind::Kw(k) if k == "retornar" => { let p=self.peek_pos(); self.advance(); let e = if self.is_stmt_end() { None } else { Some(self.expr()?) }; Ok(Stmt::Return(e,p)) }
             TokKind::Kw(k) if k == "classe" => self.class_def(),
+            TokKind::Kw(k) if k == "enum" => self.enum_def(),
             TokKind::Kw(k) if k == "para" => self.for_each(),
             TokKind::Kw(k) if k == "caminhando" => self.for_range(),
             TokKind::Kw(k) if k == "tentar" => self.try_catch(),
@@ -369,6 +370,25 @@ impl Parser {
         Err(self.err("Esperava-se 'de' no importar"))
     }
 
+    fn enum_def(&mut self) -> Result<Stmt, NebError> {
+        let p = self.peek_pos(); self.advance(); // enum
+        let name = match self.advance().kind { TokKind::Ident(s) => s, _ => return Err(self.err("Esperava-se nome do enum")) };
+        let mut variants: Vec<String> = Vec::new();
+        loop {
+            self.eat_newlines();
+            if self.at_kw("fim") { break; }
+            if matches!(self.peek(), TokKind::Eof) { break; }
+            if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
+            match self.peek().clone() {
+                TokKind::Ident(s) => { variants.push(s); self.advance(); }
+                _ => return Err(self.err("Esperava-se nome de variante ou 'fim' no enum")),
+            }
+            if matches!(self.peek(), TokKind::Comma) { self.advance(); }
+        }
+        self.expect_kw_fim_at("enum", p)?;
+        Ok(Stmt::EnumDecl { name, variants, pos: p })
+    }
+
     fn class_def(&mut self) -> Result<Stmt, NebError> {
         let p=self.peek_pos(); self.advance(); // classe
         let name = match self.advance().kind { TokKind::Ident(s)=>s, _=>return Err(self.err("Esperava-se nome da classe")) };
@@ -586,19 +606,24 @@ impl Parser {
         let mut parts: Vec<Expr> = Vec::new();
         let mut chars = s.chars().peekable();
         let mut buf = String::new();
+        let mut idx = 0usize; // índice (em chars) dentro de s, para deslocar as posições do sub-parse
         while let Some(c) = chars.next() {
+            let cur = idx;
+            idx += 1;
             if c == '$' && chars.peek() == Some(&'{') {
                 chars.next(); // consume {
+                idx += 1;
                 if !buf.is_empty() { parts.push(Expr::Str(std::mem::take(&mut buf), pos)); }
                 let mut expr_src = String::new();
                 let mut depth = 1i32;
                 while let Some(ch) = chars.next() {
+                    idx += 1;
                     if ch == '{' { depth += 1; expr_src.push(ch); }
                     else if ch == '}' { depth -= 1; if depth == 0 { break; } expr_src.push(ch); }
                     else { expr_src.push(ch); }
                 }
-                // parse the inner expression
-                let mut lex = crate::lexer::Lexer::new(&self.file, &expr_src);
+                // parse the inner expression (posições deslocadas: únicas por token)
+                let mut lex = crate::lexer::Lexer::new_at(&self.file, &expr_src, pos.line, pos.col + cur + 3);
                 let toks = lex.tokenize().map_err(|e| NebError::syntax(format!("Erro na interpolação: {}", e.details), &self.file, Some(pos)))?;
                 let mut sub = Parser::new_with_file(toks, &self.file);
                 let e = sub.expr().map_err(|e| NebError::syntax(format!("Erro na interpolação: {}", e.details), &self.file, Some(pos)))?;

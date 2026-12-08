@@ -34,6 +34,7 @@ pub enum Stmt {
     Return(Option<Expr>, Pos),
     Block(Vec<Stmt>),
     ClassDef { name: String, parent: Option<String>, methods: Vec<Stmt>, pos: Pos }, // methods are FuncDef
+    EnumDecl { name: String, variants: Vec<String>, pos: Pos },
     ForEach { var: String, iter: Expr, body: Vec<Stmt>, pos: Pos },
     ForRange { var: String, start: Expr, end: Expr, step: Option<Expr>, body: Vec<Stmt>, pos: Pos },
     Import { names: Vec<String>, module: String, alias: Option<String>, pos: Pos },

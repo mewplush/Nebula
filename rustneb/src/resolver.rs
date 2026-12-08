@@ -123,7 +123,7 @@ pub fn resolve(stmts: &[Stmt], file: &str) -> Result<Resolution, NebError> {
     // Pré-declara os globais do nível superior (permite referências futuras/recursão).
     for st in stmts {
         match st {
-            Stmt::Decl { name, .. } | Stmt::FuncDef { name, .. } | Stmt::ClassDef { name, .. } => {
+            Stmt::Decl { name, .. } | Stmt::FuncDef { name, .. } | Stmt::ClassDef { name, .. } | Stmt::EnumDecl { name, .. } => {
                 r.scopes[0].vars.insert(name.clone(), ScopeVar::Global);
             }
             Stmt::Import { names, alias, .. } => {
@@ -491,6 +491,11 @@ impl Resolver {
                 }
                 Ok(())
             }
+            Stmt::EnumDecl { name, pos, .. } => {
+                let res = self.declare(name, *pos)?;
+                self.out.decls.insert(*pos, res);
+                Ok(())
+            }
             Stmt::ForEach { var, iter, body, pos, .. } => {
                 self.expr(iter)?;
                 self.with_new_scope(|s| {
@@ -668,7 +673,7 @@ fn stmt_pos_of(st: &Stmt) -> Pos {
         Stmt::Decl { pos, .. } | Stmt::Assign { pos, .. } | Stmt::MemberAssign { pos, .. }
         | Stmt::IndexAssign { pos, .. } | Stmt::If { pos, .. } | Stmt::While { pos, .. }
         | Stmt::FuncDef { pos, .. } | Stmt::ClassDef { pos, .. } | Stmt::ForEach { pos, .. }
-        | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. }
+        | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. } | Stmt::EnumDecl { pos, .. }
         | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. } | Stmt::Switch { pos, .. } => *pos,
         Stmt::Return(_, p) | Stmt::Break(p) | Stmt::Continue(p) => *p,
         Stmt::Block(stmts) => stmts.first().map(stmt_pos_of).unwrap_or_else(|| Pos::new(0, 0)),

@@ -177,6 +177,14 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        Some("dump-ast") => {
+            let path = arg_or(&mut args, "Uso: neb dump-ast <arquivo.neb>");
+            let src = read_file(&path);
+            match rustneb::dump_ast(&path, &src) {
+                Ok(text) => println!("{}", text),
+                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            }
+        }
         Some("tokens") => {
             let path = arg_or(&mut args, "Uso: neb tokens <arquivo.neb>");
             let src = read_file(&path);
@@ -541,6 +549,7 @@ fn print_help() {
     println!("  neb fmt [-w] <arquivo.neb>          Formata o programa");
     println!("  neb test [dir]                     Roda os testes do projeto");
     println!("  neb tokens <arquivo.neb>           Mostra os tokens (debug)");
+    println!("  neb dump-ast <arquivo.neb>         Imprime a AST (formato canônico)");
     println!("  neb <arquivo.neb>                  Atalho para 'run'");
     println!("  neb help                           Mostra esta ajuda");
     println!("  neb version                        Mostra a versão");
