@@ -1,0 +1,6 @@
+funcao r(n) => r(n + 1)
+tentar
+  r(0)
+capturar erro
+  falar("limite ok")
+fim

@@ -1,0 +1,5 @@
+declarar d = {a: 1, b: 2}
+falar(d.chaves())
+falar(d.valores())
+falar(d.tem("a"))
+falar(d.tem("z"))

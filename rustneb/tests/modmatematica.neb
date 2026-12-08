@@ -1,0 +1,5 @@
+falar("MODULO EXECUTOU - nao deve aparecer")
+funcao dobro(n)
+  retornar n * 2
+fim
+declarar constante VALOR = 7

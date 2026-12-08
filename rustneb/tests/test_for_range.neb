@@ -1,0 +1,9 @@
+caminhando i de 1 ate 3 faca
+  falar(i)
+fim
+caminhando j de 0 ate 6 mudando 2 faca
+  falar(j)
+fim
+caminhando k de 3 ate 1 mudando -1 faca
+  falar(k)
+fim

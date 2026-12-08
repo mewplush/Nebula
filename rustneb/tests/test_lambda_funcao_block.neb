@@ -1,0 +1,4 @@
+declarar f = funcao(x) => {
+  retornar x + 1
+}
+falar(f(1))

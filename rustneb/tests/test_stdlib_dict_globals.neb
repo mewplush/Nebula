@@ -1,0 +1,5 @@
+declarar d = {a: 1, b: 2}
+falar(chaves(d))
+falar(valores(d))
+falar(apagar(d, "a"))
+falar(d)

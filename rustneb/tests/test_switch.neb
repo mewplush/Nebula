@@ -1,0 +1,16 @@
+declarar x = 2
+comparar x
+  caso 1 entao
+    falar("um")
+  caso 2 entao
+    falar("dois")
+  senao
+    falar("outro")
+fim
+declarar y = 9
+comparar y
+  caso 1 entao
+    falar("um")
+  senao
+    falar("padrao")
+fim

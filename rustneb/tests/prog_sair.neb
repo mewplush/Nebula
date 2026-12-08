@@ -1,0 +1,3 @@
+falar("antes")
+sair(3)
+falar("depois")

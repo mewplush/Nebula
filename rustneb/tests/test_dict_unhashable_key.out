@@ -1,0 +1,2 @@
+Erro em Tempo de Execução: Tipo 'lista' não pode ser chave de dicionário
+  Arquivo tests/test_dict_unhashable_key.neb, linha 2, coluna 2

@@ -1,0 +1,2 @@
+importar modnamespace como ns
+falar(ns._segredo())

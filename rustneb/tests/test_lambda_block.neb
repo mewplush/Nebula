@@ -1,0 +1,5 @@
+declarar f = (x) => {
+  declarar y = x + 1
+  retornar y * 2
+}
+falar(f(10))

@@ -1,0 +1,60 @@
+declarar constante PI = 3
+falar("Olá, ${PI}!")
+função soma(a, b = 10) => a + b
+falar(soma(1), soma(1, 2))
+função grande(a: numero, b: numero = 5) -> numero
+  retornar a * b
+fim
+falar(grande(3))
+tentar
+  PI = 4
+capturar erro
+  falar("erro: ${erro}")
+fim
+tentar
+  levantar "MeuErro", "algo deu errado"
+capturar erro
+  falar(erro)
+fim
+tentar
+  conferir 1 == 2 usando "Falha" detalhes "um nao e dois"
+capturar erro
+  falar(erro)
+fim
+classe Animal
+  declarar patas = 4
+  construtor(nome, som = "...")
+    esse.nome = nome
+    esse.som = som
+  fim
+  função falar_algo(x = "oi")
+    retornar esse.nome + " diz " + esse.som + " " + x
+  fim
+fim
+classe Cao extende Animal
+  declarar raca = "vira-lata"
+  construtor(nome)
+    super.construtor(nome, "au")
+  fim
+fim
+declarar c = Cao("Rex")
+falar(c.falar_algo(), c.patas, c.raca)
+declarar f = função(x) => x * 2
+falar(f(4), [1,2,3].map((x) => x + 1), [1,2,3,4].filtrar((x) => x % 2 == 0))
+caminhando i de 1 até 5 mudando 2
+  falar(i)
+fim
+declarar d = {a: 1, b: 2}
+para cada k em d
+  falar(k)
+fim
+enquanto verdadeiro
+  parar
+fim
+função rec(n) => rec(n + 1)
+tentar
+  rec(0)
+capturar erro
+  falar("recursão ok")
+fim
+falar(9223372036854775807 + 1)

@@ -1,0 +1,4 @@
+declarar nome = "Ana"
+falar("Ola, ${nome}!")
+falar("${1 + 2}")
+falar("x=${nome} y=3")

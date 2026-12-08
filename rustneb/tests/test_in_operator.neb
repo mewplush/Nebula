@@ -1,0 +1,4 @@
+falar(2 em [1, 2, 3])
+falar(9 em [1, 2, 3])
+falar("a" em {a: 1})
+falar("ell" em "hello")

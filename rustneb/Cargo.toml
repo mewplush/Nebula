@@ -1,0 +1,11 @@
+[package]
+name = "rustneb"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "neb"
+path = "src/main.rs"
+
+[dependencies]
+cranelift = "0.138.1"

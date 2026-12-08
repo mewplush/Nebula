@@ -1,0 +1,4 @@
+importar modnamespace como ns
+falar(ns.publica())
+falar(ns.VERSAO)
+falar(tipo(ns))

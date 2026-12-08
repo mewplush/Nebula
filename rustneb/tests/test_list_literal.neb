@@ -1,0 +1,6 @@
+declarar l = [1, 2, 3]
+falar(l)
+falar(l[0])
+falar(l[-1])
+l[1] = 99
+falar(l)

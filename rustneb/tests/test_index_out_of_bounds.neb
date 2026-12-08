@@ -1,0 +1,2 @@
+declarar l = [1, 2]
+falar(l[5])

@@ -1,0 +1,12 @@
+classe Mae
+  funcao falar()
+    retornar "mae"
+  fim
+fim
+classe Filha extende Mae
+  funcao falar()
+    retornar "filha+ " + super.falar()
+  fim
+fim
+declarar f = Filha()
+falar(f.falar())

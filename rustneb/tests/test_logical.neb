@@ -1,0 +1,10 @@
+# Logical operators with short-circuit
+falar(verdadeiro e verdadeiro)
+falar(verdadeiro e falso)
+falar(falso e verdadeiro)
+falar(verdadeiro ou falso)
+falar(falso ou verdadeiro)
+falar(falso ou falso)
+falar(não verdadeiro)
+falar(não falso)
+falar(nao verdadeiro)

@@ -1,0 +1,4 @@
+declarar dobro = (x) => x * 2
+falar(dobro(21))
+declarar f = funcao(x) => x + 1
+falar(f(4))

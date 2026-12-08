@@ -1,0 +1,12 @@
+declarar x: inteiro = 5
+falar(x)
+declarar nomes: lista[texto] = ["a", "b"]
+falar(nomes)
+declarar mapa: dicionario = {a: 1}
+falar(mapa.a)
+funcao soma(a: inteiro, b: inteiro = 1) -> inteiro
+  retornar a + b
+fim
+falar(soma(4))
+declarar dobro = (n: inteiro) -> inteiro => n * 2
+falar(dobro(21))

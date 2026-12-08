@@ -1,0 +1,18 @@
+se verdadeiro entao
+  falar("sim")
+senao
+  falar("nao")
+fim
+se falso entao
+  falar("sim2")
+senao
+  falar("nao2")
+fim
+declarar x = 5
+se x > 10 entao
+  falar("grande")
+senao se x > 3 entao
+  falar("medio")
+senao
+  falar("pequeno")
+fim

@@ -1,0 +1,10 @@
+declarar d = {}
+d[1] = "um"
+d[verdadeiro] = "sim"
+d[nulo] = "vazio"
+d[1.5] = "umemeio"
+falar(d[1])
+falar(d[1.0])
+falar(d.tem(verdadeiro))
+falar(d[nulo])
+falar(tamanho(d))

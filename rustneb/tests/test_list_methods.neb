@@ -1,0 +1,8 @@
+declarar l = [1, 2, 3]
+l.colocar(4)
+falar(l)
+l.empurrar(5)
+falar(l)
+falar(l.tamanho())
+falar([1, 2, 3].map((x) => x * 2))
+falar([1, 2, 3, 4].filtrar((x) => x % 2 == 0))

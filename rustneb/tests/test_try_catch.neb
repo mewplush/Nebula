@@ -1,0 +1,13 @@
+tentar
+  levantar "MeuErro", "algo deu errado"
+capturar erro
+  falar(erro.mensagem)
+  falar(erro.tipo)
+  falar(erro.linha)
+fim
+tentar
+  falar("sem erro")
+capturar erro
+  falar("nao deve")
+fim
+falar("depois")

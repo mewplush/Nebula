@@ -1,0 +1,8 @@
+funcao soma(a, b)
+  retornar a + b
+fim
+falar(soma(2, 3))
+funcao semRetorno()
+  falar("dentro")
+fim
+falar(semRetorno())

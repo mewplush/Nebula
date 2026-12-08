@@ -1,0 +1,12 @@
+declarar i = 0
+enquanto i < 5 faca
+  i = i + 1
+  se i == 2 entao
+    continuar
+  fim
+  se i == 4 entao
+    quebrar
+  fim
+  falar(i)
+fim
+falar("fim")
