@@ -1,2 +1,2 @@
-Erro de Sintaxe: Esperava-se 'fim'
+Erro de Sintaxe: Esperava-se 'fim' para fechar 'se' (iniciado na linha 1)
   Arquivo tests/test_syntax_missing_fim.neb, linha 3, coluna 1

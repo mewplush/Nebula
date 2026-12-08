@@ -1,2 +1,4 @@
 Erro em Tempo de Execução: 'super' só pode ser usado em método de instância
   Arquivo tests/test_super_outside_class.neb, linha 1, coluna 7
+  falar(super.metodo())
+        ^^^^^

@@ -1,0 +1,8 @@
+declarar x: inteiro = "texto"
+declarar y: lista = 5
+funcao g() -> inteiro
+  retornar "ola"
+fim
+falar(x)
+falar(y)
+falar(g())

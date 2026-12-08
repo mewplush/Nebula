@@ -1,0 +1,13 @@
+Aviso: anotação 'inteiro' incompatível com o valor do tipo 'texto'
+  Arquivo tests/check_types.neb, linha 1, coluna 1
+  declarar x: inteiro = "texto"
+  ^^^^^^^^
+Aviso: anotação 'lista' incompatível com o valor do tipo 'inteiro'
+  Arquivo tests/check_types.neb, linha 2, coluna 1
+  declarar y: lista = 5
+  ^^^^^^^^
+Aviso: retorno anotado como 'inteiro', mas retorna valor do tipo 'texto'
+  Arquivo tests/check_types.neb, linha 4, coluna 3
+    retornar "ola"
+    ^^^^^^^^
+✔ Sem erros de sintaxe (3 aviso(s))

@@ -1,0 +1,18 @@
+declarar x = 1 + 2 * 3
+função soma(a, b = 10) -> inteiro
+  retornar a + b
+fim
+classe Ponto
+  construtor(x, y)
+    esse.x = x
+    esse.y = y
+  fim
+  função total()
+    retornar esse.x + esse.y
+  fim
+fim
+se x > 2 então
+  falar(soma(x))
+senão
+  falar(0)
+fim

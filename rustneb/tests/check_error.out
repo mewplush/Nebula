@@ -1,0 +1,4 @@
+Erro de Nome: Nome 'nome_inexistente' não está definido
+  Arquivo tests/check_error.neb, linha 1, coluna 7
+  falar(nome_inexistente)
+        ^^^^^^^^^^^^^^^^

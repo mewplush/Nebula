@@ -1,0 +1,10 @@
+declarar nome = "Ana"
+declarar l = [1, 2, 3].map((n) => n * 2)
+declarar d = {a: 1, b: "dois"}
+função dobro(x: inteiro) -> inteiro
+  retornar x * 2
+fim
+falar("Ola, " + nome + "!")
+falar(l)
+falar(d.a)
+falar(dobro(21))

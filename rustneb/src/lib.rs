@@ -6,6 +6,7 @@ pub mod value;
 pub mod interpreter;
 pub mod resolver;
 pub mod ir;
+pub mod fmt;
 pub mod bytecode;
 pub mod native;
 
@@ -27,12 +28,13 @@ pub fn run_bundled(filename: &str, source: &str, modules: std::collections::Hash
 }
 
 fn run_inner(filename: &str, source: &str, modules: std::collections::HashMap<String, String>) -> Result<(), String> {
-    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| e.to_string())?;
-    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| e.to_string())?;
-    let _res = resolver::resolve(&ast, filename).map_err(|e| e.to_string())?;
+    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &modules).to_string())?;
+    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| enrich(e, filename, source, &modules).to_string())?;
+    let _res = resolver::resolve(&ast, filename).map_err(|e| enrich(e, filename, source, &modules).to_string())?;
+    let bundle_clone = modules.clone();
     let mut interp = interpreter::Interpreter::new_with_file(filename);
     interp.bundle = modules;
-    interp.run(&ast).map_err(|e| e.to_string())?;
+    interp.run(&ast).map_err(|e| enrich(e, filename, source, &bundle_clone).to_string())?;
     Ok(())
 }
 
@@ -52,35 +54,142 @@ pub fn run_ir_bundled(filename: &str, source: &str, modules: std::collections::H
 }
 
 fn run_ir_inner(filename: &str, source: &str, modules: std::collections::HashMap<String, String>) -> Result<(), String> {
-    let compiled = ir::compile_source(filename, source).map_err(|e| e.to_string())?;
+    let compiled = ir::compile_source(filename, source).map_err(|e| enrich(e, filename, source, &modules).to_string())?;
+    let bundle_clone = modules.clone();
     let mut interp = ir::IRInterp::new(modules);
-    interp.run_compiled(compiled)
+    interp.run_compiled(compiled).map_err(|e| enrich(e, filename, source, &bundle_clone).to_string())
 }
 
 /// Compila e devolve a IR em texto legível (para `neb ir` / `neb build --emit-ir`).
 pub fn emit_ir(filename: &str, source: &str) -> Result<String, String> {
-    let compiled = ir::compile_source(filename, source).map_err(|e| e.to_string())?;
+    let compiled = ir::compile_source(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     Ok(ir::dump_module(&compiled))
 }
 
-pub fn check(filename: &str, source: &str) -> Result<(), String> {
-    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| e.to_string())?;
-    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| e.to_string())?;
-    let _res = resolver::resolve(&ast, filename).map_err(|e| e.to_string())?;
-    Ok(())
+/// Anexa o trecho da linha do erro, quando a fonte está disponível
+/// (principal, módulos do bundle ou arquivo em disco).
+fn enrich(mut e: error::NebError, main_file: &str, main_source: &str, bundle: &std::collections::HashMap<String, String>) -> error::NebError {
+    if e.source_line.is_some() || e.pos.is_none() { return e; }
+    let src: Option<String> = if e.file == main_file {
+        Some(main_source.to_string())
+    } else if let Some(mname) = e.file.strip_suffix(".neb") {
+        bundle.get(mname).cloned().or_else(|| std::fs::read_to_string(&e.file).ok())
+    } else {
+        std::fs::read_to_string(&e.file).ok()
+    };
+    if let Some(src) = src {
+        e = e.with_snippet(&src);
+    }
+    e
+}
+
+pub fn check(filename: &str, source: &str) -> Result<Vec<String>, String> {
+    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
+    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
+    let res = resolver::resolve(&ast, filename).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
+    let warnings: Vec<String> = res.warnings.iter().map(|w| {
+        error::NebError::new("Aviso", w.details.clone(), filename, Some(w.pos))
+            .with_snippet(source)
+            .to_string()
+    }).collect();
+    Ok(warnings)
+}
+
+/// Formata um programa Nebula (para `neb fmt`).
+pub fn format_source(filename: &str, source: &str) -> Result<String, String> {
+    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
+    let ast = parser::Parser::new_with_file(tokens, filename).parse().map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
+    Ok(fmt::format_program(&ast))
+}
+
+/// Executa os testes de um projeto (`neb test`): arquivos `test_*.neb` /
+/// `*_test.neb` recursivamente, comparando com o `.out` irmão quando existir.
+/// Devolve (relatório, tudo passou?).
+pub fn run_tests_in_dir(dir: &str) -> (String, bool) {
+    fn walk(base: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(base) else { return };
+        let mut entries: Vec<_> = rd.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let p = e.path();
+            if p.is_dir() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name != "target" && name != ".git" {
+                    walk(&p, out);
+                }
+            } else if p.extension().map(|x| x == "neb").unwrap_or(false) {
+                let fname = e.file_name().to_string_lossy().to_string();
+                if fname.starts_with("test_") || fname.ends_with("_test.neb") {
+                    out.push(p);
+                }
+            }
+        }
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("neb"));
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    walk(std::path::Path::new(dir), &mut files);
+    files.sort();
+    let mut report = String::new();
+    let (mut passed, mut failed) = (0usize, 0usize);
+    for f in &files {
+        let display = f.to_string_lossy().replace('\\', "/");
+        let output = std::process::Command::new(&exe)
+            .arg("run")
+            .arg(&display)
+            .output();
+        let ok = match output {
+            Ok(out) => {
+                let combined = if out.status.success() {
+                    String::from_utf8_lossy(&out.stdout).to_string()
+                } else {
+                    String::from_utf8_lossy(&out.stderr).to_string()
+                };
+                let norm = |s: String| -> String {
+                    let abs = std::fs::canonicalize(f).map(|c| c.to_string_lossy().to_string()).unwrap_or_default();
+                    s.replace("\r\n", "\n")
+                        .replace(&abs, &display)
+                        .replace(&abs.replace('\\', "/"), &display)
+                        .trim_end()
+                        .to_string()
+                };
+                let combined = norm(combined);
+                let expected_path = f.with_extension("out");
+                if expected_path.exists() {
+                    let expected = std::fs::read_to_string(&expected_path).unwrap_or_default();
+                    norm(expected) == combined
+                } else {
+                    out.status.success()
+                }
+            }
+            Err(_) => false,
+        };
+        // limpeza do temporário usado por test_stdlib_files
+        if let Some(parent) = f.parent() {
+            let _ = std::fs::remove_file(parent.join("_tmp_saida.txt"));
+        }
+        if ok {
+            passed += 1;
+            report.push_str(&format!("✓ {}\n", display));
+        } else {
+            failed += 1;
+            report.push_str(&format!("✗ {}\n", display));
+        }
+    }
+    report.push_str(&format!("\n{} passaram, {} falharam\n", passed, failed));
+    (report, failed == 0)
 }
 
 /// Compila um programa inteiro (principal + todos os módulos importados,
 /// onde quer que o import apareça) para módulos IR.
-pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, ir::IRModule)>, String> {
+pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, ir::IRModule)>, error::NebError> {
     use std::collections::{HashSet, VecDeque};
-    let parse = |file: &str, src: &str| -> Result<Vec<ast::Stmt>, String> {
-        let tokens = lexer::Lexer::new(file, src).tokenize().map_err(|e| e.to_string())?;
-        parser::Parser::new_with_file(tokens, file).parse().map_err(|e| e.to_string())
+    let parse = |file: &str, src: &str| -> Result<Vec<ast::Stmt>, error::NebError> {
+        let tokens = lexer::Lexer::new(file, src).tokenize()?;
+        parser::Parser::new_with_file(tokens, file).parse()
     };
     let main_ast = parse(filename, source)?;
     let mut modules: Vec<(String, ir::IRModule)> = Vec::new();
-    modules.push((String::new(), ir::compile_ast(&main_ast, filename).map_err(|e| e.to_string())?));
+    modules.push((String::new(), ir::compile_ast(&main_ast, filename)?));
     let mut queue: VecDeque<(String, String)> = VecDeque::new();
     let mut names = Vec::new();
     collect_import_names(&main_ast, &mut names);
@@ -89,7 +198,7 @@ pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, 
     while let Some((name, importer)) = queue.pop_front() {
         if !seen.insert(name.clone()) { continue; }
         let (path, src) = interpreter::locate_module(&importer, &name)
-            .ok_or_else(|| format!("Módulo '{}' não encontrado (importado em {})", name, importer))?;
+            .ok_or_else(|| error::NebError::runtime(format!("Módulo '{}' não encontrado (importado em {})", name, importer), &importer, None))?;
         let mod_ast = parse(&path, &src)?;
         let mut sub = Vec::new();
         collect_import_names(&mod_ast, &mut sub);
@@ -100,21 +209,21 @@ pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, 
             ast::Stmt::Decl { value, .. } => nebrt::ops::is_pure(value),
             _ => false,
         }).collect();
-        let compiled = ir::compile_ast(&filtered, &path).map_err(|e| e.to_string())?;
+        let compiled = ir::compile_ast(&filtered, &path)?;
         modules.push((name, compiled));
     }
     Ok(modules)
 }
 
 /// Compila um programa inteiro para bytecode. Devolve os bytes codificados.
-pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, String> {
+pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, error::NebError> {
     let modules = compile_module_list(filename, source)?;
     Ok(bytecode::encode_program(&modules))
 }
 
 /// Compila um programa para a seção nativa (payload v3), com o bytecode embutido de fallback.
 pub fn build_native_payload(filename: &str, source: &str) -> Result<(String, Vec<u8>), String> {
-    let modules = compile_module_list(filename, source)?;
+    let modules = compile_module_list(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     let bytecode = bytecode::encode_program(&modules);
     let (section, _texts) = native::build_native_section(&modules, &bytecode)?;
     let name = std::path::Path::new(filename).file_name().and_then(|s| s.to_str()).unwrap_or("main.neb").to_string();
@@ -123,7 +232,7 @@ pub fn build_native_payload(filename: &str, source: &str) -> Result<(String, Vec
 
 /// Texto CLIF + hex do código gerado (para `neb build --emit-asm`).
 pub fn emit_asm(filename: &str, source: &str) -> Result<String, String> {
-    let modules = compile_module_list(filename, source)?;
+    let modules = compile_module_list(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     let bytecode = bytecode::encode_program(&modules);
     let (_section, texts) = native::build_native_section(&modules, &bytecode)?;
     let mut out = String::new();
@@ -144,7 +253,7 @@ fn hex_prefix(bytes: &[u8], max: usize) -> String {
 /// Executa um programa no backend nativo (com fallback ao bytecode embutido
 /// apenas quando o carregamento do código nativo falha).
 pub fn run_native(filename: &str, source: &str) -> Result<(), String> {
-    let modules = compile_module_list(filename, source)?;
+    let modules = compile_module_list(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     let bytecode = bytecode::encode_program(&modules);
     let (section, _texts) = native::build_native_section(&modules, &bytecode)?;
     execute_native_section(&section)
@@ -156,12 +265,12 @@ pub fn execute_native_section(section: &[u8]) -> Result<(), String> {
     let handle = std::thread::Builder::new()
         .stack_size(512 * 1024 * 1024)
         .spawn(move || match native::execute_native_section(&section) {
-            native::NativeRun::Ran(r) => r,
+            native::NativeRun::Ran(r) => r.map_err(|e| enrich(e, "", "", &std::collections::HashMap::new()).to_string()),
             native::NativeRun::LoadFailed(bc) => {
                 if bc.is_empty() {
                     Err("backend nativo indisponível nesta plataforma".to_string())
                 } else {
-                    bytecode::execute_program(&bc)
+                    bytecode::execute_program(&bc).map_err(|e| enrich(e, "", "", &std::collections::HashMap::new()).to_string())
                 }
             }
         })
@@ -171,14 +280,14 @@ pub fn execute_native_section(section: &[u8]) -> Result<(), String> {
 
 /// Como `compile_program_bytes`, devolvendo também o nome do arquivo principal (para o payload).
 pub fn encode_program_for_file(filename: &str, source: &str) -> Result<(String, Vec<u8>), String> {
-    let bytes = compile_program_bytes(filename, source)?;
+    let bytes = compile_program_bytes(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     let name = std::path::Path::new(filename).file_name().and_then(|s| s.to_str()).unwrap_or("main.neb").to_string();
     Ok((name, bytes))
 }
 
 /// Executa um programa Nebula no backend VM (bytecode). Pilha grande como no `run`.
 pub fn run_vm(filename: &str, source: &str) -> Result<(), String> {
-    let bytes = compile_program_bytes(filename, source)?;
+    let bytes = compile_program_bytes(filename, source).map_err(|e| enrich(e, filename, source, &std::collections::HashMap::new()).to_string())?;
     execute_program_bytes(&bytes)
 }
 
@@ -187,7 +296,7 @@ pub fn execute_program_bytes(bytes: &[u8]) -> Result<(), String> {
     let bytes = bytes.to_vec();
     let handle = std::thread::Builder::new()
         .stack_size(512 * 1024 * 1024)
-        .spawn(move || bytecode::execute_program(&bytes))
+        .spawn(move || bytecode::execute_program(&bytes).map_err(|e| enrich(e, "", "", &std::collections::HashMap::new()).to_string()))
         .map_err(|e| format!("não consegui criar a thread de execução: {}", e))?;
     handle.join().unwrap_or_else(|_| Err("a VM encerrou de forma inesperada".to_string()))
 }

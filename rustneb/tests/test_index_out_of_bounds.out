@@ -1,2 +1,4 @@
 Erro em Tempo de Execução: Índice fora do intervalo
   Arquivo tests/test_index_out_of_bounds.neb, linha 2, coluna 8
+  falar(l[5])
+         ^

@@ -40,6 +40,16 @@ inference; VM/IR int fast paths, direct slot access, cell reuse for
 non-captured DeclLocal, and member caches in IR/VM and native.
 Benchmarks in `../benches/` (locals, classes added).
 
+Stage 7: diagnostics — errors show the source line with a caret
+underline (when the source is available; built exes embed no source,
+so they show the classic two-line form), undefined-name suggestions
+(Levenshtein), and missing-`fim` messages naming the unclosed block.
+`neb check` additionally warns about unused names, unreachable code
+and literal-vs-annotation type mismatches (`check_*.neb` goldens).
+`neb fmt` formats programs idempotently (`fmt_*.neb` goldens);
+`neb test [dir]` runs a project's `test_*.neb`/`*_test.neb` files
+against their `.out` expectations.
+
 ## Current behavior recorded as spec (84 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,

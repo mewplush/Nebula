@@ -36,8 +36,15 @@ pub struct FuncInfo {
     pub capture_srcs: Vec<CaptureSrc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct Warning {
+    pub details: String,
+    pub pos: Pos,
+}
+
 #[derive(Default)]
 pub struct Resolution {
+    pub warnings: Vec<Warning>,
     pub vars: HashMap<Pos, VarRes>,
     pub assigns: HashMap<Pos, VarRes>,
     pub decls: HashMap<Pos, DeclRes>,
@@ -70,15 +77,18 @@ enum ScopeVar {
     Local { owner: usize, slot: usize },
 }
 
+#[derive(Clone)]
 struct Scope {
     vars: HashMap<String, ScopeVar>,
     defined: HashSet<String>,
+    decl_pos: HashMap<String, Pos>,
+    used: HashSet<String>,
     is_global_base: bool,
 }
 
 impl Scope {
-    fn new() -> Self { Self { vars: HashMap::new(), defined: HashSet::new(), is_global_base: false } }
-    fn global_base() -> Self { Self { vars: HashMap::new(), defined: HashSet::new(), is_global_base: true } }
+    fn new() -> Self { Self { vars: HashMap::new(), defined: HashSet::new(), decl_pos: HashMap::new(), used: HashSet::new(), is_global_base: false } }
+    fn global_base() -> Self { Self { vars: HashMap::new(), defined: HashSet::new(), decl_pos: HashMap::new(), used: HashSet::new(), is_global_base: true } }
 }
 
 struct Ctx {
@@ -107,6 +117,7 @@ pub fn resolve(stmts: &[Stmt], file: &str) -> Result<Resolution, NebError> {
         ctxs: vec![Ctx::new()], // ctx 0 = pseudo-função do módulo (<main>)
         out: Resolution::default(),
         open_globals: false,
+        ret_types: Vec::new(),
     };
     // Pré-declara os globais do nível superior (permite referências futuras/recursão).
     for st in stmts {
@@ -133,6 +144,7 @@ struct Resolver {
     ctxs: Vec<Ctx>,
     out: Resolution,
     open_globals: bool,
+    ret_types: Vec<Option<String>>,
 }
 
 impl Resolver {
@@ -140,7 +152,26 @@ impl Resolver {
         NebError::syntax(format!("Nome '{}' já foi declarado neste escopo", name), &self.file, Some(pos))
     }
     fn err_undef(&self, name: &str, pos: Pos) -> NebError {
-        NebError::name_err(format!("Nome '{}' não está definido", name), &self.file, Some(pos))
+        let mut best: Option<(usize, String)> = None;
+        let mut consider = |cand: &str, best: &mut Option<(usize, String)>| {
+            if cand == name { return; }
+            let d = levenshtein(name, cand);
+            if d <= 2 && best.as_ref().map(|(bd, _)| d < *bd).unwrap_or(true) {
+                *best = Some((d, cand.to_string()));
+            }
+        };
+        for scope in &self.scopes {
+            for cand in scope.vars.keys() {
+                consider(cand, &mut best);
+            }
+        }
+        for cand in BUILTIN_NAMES {
+            consider(cand, &mut best);
+        }
+        match best {
+            Some((_, cand)) => NebError::name_err(format!("Nome '{}' não está definido. Você quis dizer '{}'?", name, cand), &self.file, Some(pos)),
+            None => NebError::name_err(format!("Nome '{}' não está definido", name), &self.file, Some(pos)),
+        }
     }
     fn cur_ctx(&self) -> usize { self.ctxs.len() - 1 }
 
@@ -156,6 +187,7 @@ impl Resolver {
             return Err(self.err_dup(name, pos));
         }
         self.scopes.last_mut().unwrap().defined.insert(name.to_string());
+        self.scopes.last_mut().unwrap().decl_pos.insert(name.to_string(), pos);
         if self.scopes.last().unwrap().is_global_base {
             self.scopes.last_mut().unwrap().vars.insert(name.to_string(), ScopeVar::Global);
             Ok(DeclRes::Global)
@@ -170,8 +202,12 @@ impl Resolver {
 
     fn resolve_var(&mut self, name: &str, pos: Pos) -> Result<VarRes, NebError> {
         let mut found: Option<ScopeVar> = None;
-        for scope in self.scopes.iter().rev() {
-            if let Some(sv) = scope.vars.get(name) { found = Some(*sv); break; }
+        let mut found_at: Option<usize> = None;
+        for (idx, scope) in self.scopes.iter().enumerate().rev() {
+            if let Some(sv) = scope.vars.get(name) { found = Some(*sv); found_at = Some(idx); break; }
+        }
+        if let Some(si) = found_at {
+            self.scopes[si].used.insert(name.to_string());
         }
         match found {
             Some(ScopeVar::Global) => Ok(VarRes::Global),
@@ -197,22 +233,71 @@ impl Resolver {
         }
     }
 
+    fn warn_unused_scope(&mut self, scope: &Scope) {
+        if scope.is_global_base { return; }
+        let mut names: Vec<&String> = scope.defined.iter().collect();
+        names.sort();
+        for name in names {
+            if name == "esse" || name.starts_with('_') || scope.used.contains(name) { continue; }
+            if let Some(pos) = scope.decl_pos.get(name) {
+                self.out.warnings.push(Warning {
+                    details: format!("nome '{}' declarado mas nunca usado", name),
+                    pos: *pos,
+                });
+            }
+        }
+    }
+
     fn with_new_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, NebError>) -> Result<T, NebError> {
         self.scopes.push(Scope::new());
         let r = f(self);
+        if r.is_ok() {
+            let scope = self.scopes.last().unwrap().clone();
+            self.warn_unused_scope(&scope);
+        }
         self.scopes.pop();
         r
     }
 
     fn stmts(&mut self, stmts: &[Stmt]) -> Result<(), NebError> {
-        for st in stmts { self.stmt(st)?; }
+        let mut terminated: Option<&'static str> = None;
+        let mut warned = false;
+        for st in stmts {
+            if let Some(kw) = terminated {
+                if !warned {
+                    self.out.warnings.push(Warning {
+                        details: format!("código inalcançável após '{}'", kw),
+                        pos: stmt_pos_of(st),
+                    });
+                    warned = true;
+                }
+            }
+            self.stmt(st)?;
+            terminated = match st {
+                Stmt::Return(..) => Some("retornar"),
+                Stmt::Break(_) => Some("quebrar"),
+                Stmt::Continue(_) => Some("continuar"),
+                Stmt::Raise { .. } => Some("levantar"),
+                _ => terminated,
+            };
+        }
         Ok(())
     }
 
     /// Resolve os valores padrão como pseudo-funções capturando o escopo atual.
-    fn resolve_defaults(&mut self, defaults: &[Option<Expr>], owner_pos: Pos) -> Result<(), NebError> {
+    fn resolve_defaults(&mut self, defaults: &[Option<Expr>], param_types: &[Option<String>], owner_pos: Pos) -> Result<(), NebError> {
         for (i, d) in defaults.iter().enumerate() {
             if let Some(e) = d {
+                if let Some(ty) = param_types.get(i).and_then(|t| t.as_ref()) {
+                    if let Some(lt) = lit_type(e) {
+                        if !compatible_type(ty, lt) {
+                            self.out.warnings.push(Warning {
+                                details: format!("anotação '{}' incompatível com o valor padrão do tipo '{}'", ty, lt),
+                                pos: owner_pos,
+                            });
+                        }
+                    }
+                }
                 self.ctxs.push(Ctx::new());
                 let r = self.expr(e);
                 let ctx = self.ctxs.pop().unwrap();
@@ -223,8 +308,8 @@ impl Resolver {
         Ok(())
     }
 
-    fn resolve_function(&mut self, params: &[String], defaults: &[Option<Expr>], body: &[Stmt], pos: Pos, is_method: bool) -> Result<(), NebError> {
-        self.resolve_defaults(defaults, pos)?;
+    fn resolve_function(&mut self, params: &[String], defaults: &[Option<Expr>], param_types: &[Option<String>], return_type: &Option<String>, body: &[Stmt], pos: Pos, is_method: bool) -> Result<(), NebError> {
+        self.resolve_defaults(defaults, param_types, pos)?;
         self.ctxs.push(Ctx::new());
         self.scopes.push(Scope::new());
         let owner = self.cur_ctx();
@@ -248,19 +333,26 @@ impl Resolver {
             let slot = self.alloc_slot();
             let sc = self.scopes.last_mut().unwrap();
             sc.defined.insert(p.clone());
+            sc.decl_pos.insert(p.clone(), pos);
             sc.vars.insert(p.clone(), ScopeVar::Local { owner, slot });
         }
         let _ = esse_slot;
+        self.ret_types.push(return_type.clone());
         let r = self.stmts(body);
+        self.ret_types.pop();
         let ctx = self.ctxs.pop().unwrap();
+        if r.is_ok() {
+            let scope = self.scopes.last().unwrap().clone();
+            self.warn_unused_scope(&scope);
+        }
         self.scopes.pop();
         r?;
         self.out.funcs.insert(pos, ctx.into_info());
         Ok(())
     }
 
-    fn resolve_lambda(&mut self, params: &[String], defaults: &[Option<Expr>], body: &Stmt, pos: Pos) -> Result<(), NebError> {
-        self.resolve_defaults(defaults, pos)?;
+    fn resolve_lambda(&mut self, params: &[String], defaults: &[Option<Expr>], param_types: &[Option<String>], body: &Stmt, pos: Pos) -> Result<(), NebError> {
+        self.resolve_defaults(defaults, param_types, pos)?;
         self.ctxs.push(Ctx::new());
         self.scopes.push(Scope::new());
         let owner = self.cur_ctx();
@@ -273,6 +365,7 @@ impl Resolver {
             let slot = self.alloc_slot();
             let sc = self.scopes.last_mut().unwrap();
             sc.defined.insert(p.clone());
+            sc.decl_pos.insert(p.clone(), pos);
             sc.vars.insert(p.clone(), ScopeVar::Local { owner, slot });
         }
         let r = match body {
@@ -282,6 +375,10 @@ impl Resolver {
             other => self.stmt(other),
         };
         let ctx = self.ctxs.pop().unwrap();
+        if r.is_ok() {
+            let scope = self.scopes.last().unwrap().clone();
+            self.warn_unused_scope(&scope);
+        }
         self.scopes.pop();
         r?;
         self.out.funcs.insert(pos, ctx.into_info());
@@ -291,9 +388,19 @@ impl Resolver {
     fn stmt(&mut self, stmt: &Stmt) -> Result<(), NebError> {
         match stmt {
             Stmt::Expr(e) => self.expr(e),
-            Stmt::Decl { name, value, pos, .. } => {
+            Stmt::Decl { name, ty, value, pos, .. } => {
                 let res = self.declare(name, *pos)?;
                 self.out.decls.insert(*pos, res);
+                if let Some(ann) = ty {
+                    if let Some(lt) = lit_type(value) {
+                        if !compatible_type(ann, lt) {
+                            self.out.warnings.push(Warning {
+                                details: format!("anotação '{}' incompatível com o valor do tipo '{}'", ann, lt),
+                                pos: *pos,
+                            });
+                        }
+                    }
+                }
                 self.expr(value)
             }
             Stmt::Assign { name, value, pos } => {
@@ -314,12 +421,24 @@ impl Resolver {
                 self.expr(cond)?;
                 self.with_new_scope(|s| s.stmts(body))
             }
-            Stmt::FuncDef { name, params, defaults, body, pos, .. } => {
+            Stmt::FuncDef { name, params, defaults, param_types, return_type, body, pos, .. } => {
                 let res = self.declare(name, *pos)?;
                 self.out.decls.insert(*pos, res);
-                self.resolve_function(params, defaults, body, *pos, false)
+                self.resolve_function(params, defaults, param_types, return_type, body, *pos, false)
             }
-            Stmt::Return(Some(e), _) => self.expr(e),
+            Stmt::Return(Some(e), rpos) => {
+                if let Some(Some(ann)) = self.ret_types.last() {
+                    if let Some(lt) = lit_type(e) {
+                        if !compatible_type(ann, lt) {
+                            self.out.warnings.push(Warning {
+                                details: format!("retorno anotado como '{}', mas retorna valor do tipo '{}'", ann, lt),
+                                pos: *rpos,
+                            });
+                        }
+                    }
+                }
+                self.expr(e)
+            }
             Stmt::Return(None, _) => Ok(()),
             Stmt::Block(stmts) => self.with_new_scope(|s| s.stmts(stmts)),
             Stmt::ClassDef { name, parent, methods, pos } => {
@@ -362,11 +481,11 @@ impl Resolver {
                 }
                 let mut method_names: HashSet<String> = HashSet::new();
                 for m in methods {
-                    if let Stmt::FuncDef { name: mn, params, defaults, body, pos: mp, .. } = m {
+                    if let Stmt::FuncDef { name: mn, params, defaults, param_types, return_type, body, pos: mp, .. } = m {
                         if !method_names.insert(mn.clone()) {
                             return Err(self.err_dup(mn, *mp));
                         }
-                        self.resolve_function(params, defaults, body, *mp, true)?;
+                        self.resolve_function(params, defaults, param_types, return_type, body, *mp, true)?;
                     }
                 }
                 Ok(())
@@ -480,8 +599,8 @@ impl Resolver {
             }
             Expr::Index { target, index, .. } => { self.expr(target)?; self.expr(index) }
             Expr::Member { target, .. } => self.expr(target),
-            Expr::Lambda { params, defaults, body, pos, .. } => {
-                self.resolve_lambda(params, defaults, body, *pos)
+            Expr::Lambda { params, defaults, param_types, body, pos, .. } => {
+                self.resolve_lambda(params, defaults, param_types, body, *pos)
             }
             Expr::IfExpr { cond, then_b, else_b, .. } => {
                 self.expr(cond)?;
@@ -489,5 +608,68 @@ impl Resolver {
                 self.expr(else_b)
             }
         }
+    }
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut cur = vec![0usize; b.len() + 1];
+    for i in 1..=a.len() {
+        cur[0] = i;
+        for j in 1..=b.len() {
+            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut cur);
+    }
+    prev[b.len()]
+}
+
+fn lit_type(e: &Expr) -> Option<&'static str> {
+    match e {
+        Expr::Int(..) => Some("inteiro"),
+        Expr::Float(..) => Some("real"),
+        Expr::Str(..) => Some("texto"),
+        Expr::Bool(..) => Some("booleano"),
+        Expr::Nulo(_) => Some("nulo"),
+        Expr::List(..) => Some("lista"),
+        Expr::Dict(..) => Some("dicionário"),
+        Expr::Lambda { .. } => Some("função"),
+        _ => None,
+    }
+}
+
+fn compatible_type(ann: &str, lit: &str) -> bool {
+    let base_raw = ann.split('[').next().unwrap_or(ann).trim();
+    let base = if base_raw == "string" { "texto" } else { base_raw };
+    if base == "qualquer" { return true; }
+    if base == lit { return true; }
+    if base == "numero" && (lit == "inteiro" || lit == "real") { return true; }
+    if base == "real" && lit == "inteiro" { return true; }
+    false
+}
+
+fn stmt_pos_of(st: &Stmt) -> Pos {
+    fn expr_pos(e: &Expr) -> Pos {
+        match e {
+            Expr::Int(_, p) | Expr::Float(_, p) | Expr::Str(_, p) | Expr::Bool(_, p)
+            | Expr::Nulo(p) | Expr::Var(_, p) | Expr::Super(p) => *p,
+            Expr::Unary { pos, .. } | Expr::Binary { pos, .. } | Expr::Assign { pos, .. }
+            | Expr::Call { pos, .. } | Expr::Index { pos, .. } | Expr::Member { pos, .. }
+            | Expr::Lambda { pos, .. } | Expr::IfExpr { pos, .. } => *pos,
+            Expr::List(_, p) | Expr::Dict(_, p) => *p,
+        }
+    }
+    match st {
+        Stmt::Expr(e) => expr_pos(e),
+        Stmt::Decl { pos, .. } | Stmt::Assign { pos, .. } | Stmt::MemberAssign { pos, .. }
+        | Stmt::IndexAssign { pos, .. } | Stmt::If { pos, .. } | Stmt::While { pos, .. }
+        | Stmt::FuncDef { pos, .. } | Stmt::ClassDef { pos, .. } | Stmt::ForEach { pos, .. }
+        | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. }
+        | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. } | Stmt::Switch { pos, .. } => *pos,
+        Stmt::Return(_, p) | Stmt::Break(p) | Stmt::Continue(p) => *p,
+        Stmt::Block(stmts) => stmts.first().map(stmt_pos_of).unwrap_or_else(|| Pos::new(0, 0)),
     }
 }

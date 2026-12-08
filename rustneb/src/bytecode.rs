@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 use crate::ast::{BinOp, UnOp};
-use crate::error::Pos;
+use crate::error::{NebError, Pos};
 use crate::ir::{EsseSrc, Instr, IRFunction, IRModule, IRInterp, MakeMethod, Term};
 use crate::resolver::{CaptureSrc, DeclRes};
 
@@ -461,8 +461,9 @@ pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
 }
 
 /// Executa um programa codificado (usado por `neb run` no modo VM e pelo .exe gerado).
-pub fn execute_program(bytes: &[u8]) -> Result<(), String> {
-    let program = decode_program(bytes)?;
+pub fn execute_program(bytes: &[u8]) -> Result<(), NebError> {
+    let program = decode_program(bytes)
+        .map_err(|m| NebError::new("Erro de Bytecode", m, "<bytecode>", None))?;
     let mut interp = IRInterp::new(HashMap::new());
     interp.run_bytecode(program.funcs, program.main_file, program.module_mains, program.entry)
 }

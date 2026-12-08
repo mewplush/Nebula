@@ -177,7 +177,7 @@ impl Parser {
                 else_body = self.block_body(&["fim"])?;
             }
         }
-        self.expect_kw_fim("se")?;
+        self.expect_kw_fim_at("se", p)?;
         Ok(Stmt::If { cond, then_body, else_body, pos: p })
     }
 
@@ -186,7 +186,7 @@ impl Parser {
         let cond = self.expr()?;
         if self.at_kw("faça") || self.at_kw("faca") { self.advance(); }
         let body = self.block_body(&["fim"])?;
-        self.expect_kw_fim("enquanto")?;
+        self.expect_kw_fim_at("enquanto", p)?;
         Ok(Stmt::While { cond, body, pos: p })
     }
 
@@ -198,7 +198,7 @@ impl Parser {
         let iter = self.expr()?;
         if self.at_kw("faça") || self.at_kw("faca") { self.advance(); }
         let body = self.block_body(&["fim"])?;
-        self.expect_kw_fim("para")?;
+        self.expect_kw_fim_at("para", p)?;
         Ok(Stmt::ForEach { var, iter, body, pos: p })
     }
 
@@ -215,7 +215,7 @@ impl Parser {
         if self.at_kw("mudando") || self.at_kw("passo") { self.advance(); step = Some(self.expr()?); }
         if self.at_kw("faça") || self.at_kw("faca") { self.advance(); }
         let body = self.block_body(&["fim"])?;
-        self.expect_kw_fim("caminhando")?;
+        self.expect_kw_fim_at("caminhando", p)?;
         Ok(Stmt::ForRange { var, start, end, step, body, pos: p })
     }
 
@@ -231,7 +231,7 @@ impl Parser {
             }
             catch_body = self.block_body(&["fim"])?;
         }
-        self.expect_kw_fim("tentar")?;
+        self.expect_kw_fim_at("tentar", p)?;
         Ok(Stmt::TryCatch { try_body, err_name, catch_body, pos: p })
     }
 
@@ -253,7 +253,7 @@ impl Parser {
             self.advance();
             default = Some(self.block_body(&["fim"])?);
         }
-        self.expect_kw_fim("comparar")?;
+        self.expect_kw_fim_at("comparar", p)?;
         Ok(Stmt::Switch { expr, cases, default, pos: p })
     }
 
@@ -268,7 +268,16 @@ impl Parser {
     }
 
     fn expect_kw_fim(&mut self, _ctx: &str) -> Result<(), NebError> {
-        if self.at_kw("fim") { self.advance(); Ok(()) } else { Err(self.err("Esperava-se 'fim'")) }
+        self.expect_kw_fim_at(_ctx, self.peek_pos())
+    }
+
+    fn expect_kw_fim_at(&mut self, ctx: &str, start: Pos) -> Result<(), NebError> {
+        if self.at_kw("fim") {
+            self.advance();
+            Ok(())
+        } else {
+            Err(self.err(format!("Esperava-se 'fim' para fechar '{}' (iniciado na linha {})", ctx, start.line)))
+        }
     }
 
     fn func_def(&mut self, _is_method: bool) -> Result<Stmt, NebError> {
@@ -287,7 +296,7 @@ impl Parser {
             return Ok(Stmt::FuncDef { name, params, param_types, return_type, defaults, body: vec![Stmt::Return(Some(e), p)], pos: p });
         }
         let body = self.block_body(&["fim"])?;
-        self.expect_kw_fim("função")?;
+        self.expect_kw_fim_at("função", p)?;
         Ok(Stmt::FuncDef { name, params, param_types, return_type, defaults, body, pos: p })
     }
 
@@ -295,7 +304,7 @@ impl Parser {
         let p=self.peek_pos(); self.advance(); // construtor
         let (params, defaults, param_types, return_type) = self.param_list()?;
         let body = self.block_body(&["fim"])?;
-        self.expect_kw_fim("construtor")?;
+        self.expect_kw_fim_at("construtor", p)?;
         Ok(Stmt::FuncDef { name: "construtor".to_string(), params, param_types, return_type, defaults, body, pos: p })
     }
 
@@ -379,7 +388,7 @@ impl Parser {
             else { return Err(self.err("Esperava-se 'função', 'construtor' ou 'fim' dentro da classe")); }
             self.eat_newlines();
         }
-        self.expect_kw_fim("classe")?;
+        self.expect_kw_fim_at("classe", p)?;
         Ok(Stmt::ClassDef { name, parent, methods, pos: p })
     }
 
@@ -517,7 +526,7 @@ impl Parser {
                     return Ok(Expr::Lambda { params, param_types, defaults, body: Box::new(Stmt::Return(Some(e), p)), is_expr: true, pos: p });
                 }
                 let body = self.block_body(&["fim"])?;
-                self.expect_kw_fim("função")?;
+                self.expect_kw_fim_at("função", p)?;
                 Ok(Expr::Lambda { params, param_types, defaults, body: Box::new(Stmt::Block(body)), is_expr: false, pos: p })
             }
             TokKind::LBracket => self.list_expr(),

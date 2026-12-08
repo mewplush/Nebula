@@ -1,0 +1,9 @@
+Aviso: nome 'b' declarado mas nunca usado
+  Arquivo tests/check_unused.neb, linha 1, coluna 1
+  funcao soma(a, b)
+  ^^^^^^
+Aviso: nome 'total' declarado mas nunca usado
+  Arquivo tests/check_unused.neb, linha 2, coluna 3
+    declarar total = a + 1
+    ^^^^^^^^
+✔ Sem erros de sintaxe (2 aviso(s))

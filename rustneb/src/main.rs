@@ -149,6 +149,34 @@ fn main() {
             println!("✔ Executável gerado: {}", out_path);
             println!("  Rode: {}", out_path);
         }
+        Some("fmt") => {
+            let rest: Vec<String> = args.collect();
+            let write = rest.iter().any(|a| a == "-w" || a == "--write");
+            let path = rest.iter().find(|a| !a.starts_with("-")).cloned()
+                .unwrap_or_else(|| { eprintln!("Uso: neb fmt [-w] <arquivo.neb>"); std::process::exit(1); });
+            let src = read_file(&path);
+            match rustneb::format_source(&path, &src) {
+                Ok(text) => {
+                    if write {
+                        if let Err(e) = std::fs::write(&path, &text) {
+                            eprintln!("Erro ao escrever '{}': {}", path, e);
+                            std::process::exit(1);
+                        }
+                    } else {
+                        print!("{}", text);
+                    }
+                }
+                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            }
+        }
+        Some("test") => {
+            let dir = args.next().unwrap_or_else(|| ".".to_string());
+            let (report, ok) = rustneb::run_tests_in_dir(&dir);
+            print!("{}", report);
+            if !ok {
+                std::process::exit(1);
+            }
+        }
         Some("tokens") => {
             let path = arg_or(&mut args, "Uso: neb tokens <arquivo.neb>");
             let src = read_file(&path);
@@ -161,7 +189,14 @@ fn main() {
             let path = arg_or(&mut args, "Uso: neb check <arquivo.neb>");
             let src = read_file(&path);
             match rustneb::check(&path, &src) {
-                Ok(()) => println!("✔ Sem erros de sintaxe"),
+                Ok(warnings) => {
+                    for w in &warnings { println!("{}", w); }
+                    if warnings.is_empty() {
+                        println!("✔ Sem erros de sintaxe");
+                    } else {
+                        println!("✔ Sem erros de sintaxe ({} aviso(s))", warnings.len());
+                    }
+                }
                 Err(e) => { eprintln!("{}", e); std::process::exit(1); }
             }
         }
@@ -502,7 +537,9 @@ fn print_help() {
     println!("  neb build --emit-asm <arquivo.neb>    Mostra o código gerado (CLIF + hex)");
     println!("  neb build --emit-ir <arquivo.neb>  Imprime a IR do programa");
     println!("  neb ir <arquivo.neb>               Imprime a IR do programa");
-    println!("  neb check <arquivo.neb>            Verifica a sintaxe");
+    println!("  neb check <arquivo.neb>            Verifica a sintaxe (com avisos)");
+    println!("  neb fmt [-w] <arquivo.neb>          Formata o programa");
+    println!("  neb test [dir]                     Roda os testes do projeto");
     println!("  neb tokens <arquivo.neb>           Mostra os tokens (debug)");
     println!("  neb <arquivo.neb>                  Atalho para 'run'");
     println!("  neb help                           Mostra esta ajuda");

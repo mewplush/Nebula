@@ -1,2 +1,4 @@
 Erro de Nome: Nome '_segredo' não está definido
   Arquivo tests/test_import_private_excluded.neb, linha 2, coluna 7
+  falar(_segredo())
+        ^^^^^^^^

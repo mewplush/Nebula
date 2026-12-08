@@ -1,0 +1,5 @@
+funcao soma(a, b)
+  declarar total = a + 1
+  retornar a
+fim
+falar(soma(1, 2))

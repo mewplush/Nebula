@@ -872,7 +872,7 @@ impl IRInterp {
         Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0, vm_modules: None, regs_pool: Vec::new(), member_cache: HashMap::new() }
     }
 
-    pub fn run_compiled(&mut self, module: IRModule) -> Result<(), String> {
+    pub fn run_compiled(&mut self, module: IRModule) -> Result<(), NebError> {
         self.modules.push(Rc::new(module));
         let globals = builtins_globals();
         let main = IRClosure {
@@ -880,17 +880,17 @@ impl IRInterp {
             captures: Vec::new(), default_closures: Vec::new(), bound: None,
             globals: globals.clone(),
         };
-        self.exec_func(&Rc::new(main), Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+        self.exec_func(&Rc::new(main), Vec::new(), Pos::new(0, 0))?;
         let principal = globals.borrow().vars.get("principal").cloned();
         if let Some(Value::IRClosure(c)) = principal {
-            self.exec_func(&c, Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+            self.exec_func(&c, Vec::new(), Pos::new(0, 0))?;
         }
         Ok(())
     }
 
     /// Executa um programa decodificado do bytecode (Stage 3): pool único de
     /// funções, módulos resolvidos pela tabela `module_mains` (nome -> func principal).
-    pub fn run_bytecode(&mut self, funcs: Vec<IRFunction>, main_file: String, module_mains: HashMap<String, usize>, entry_func: usize) -> Result<(), String> {
+    pub fn run_bytecode(&mut self, funcs: Vec<IRFunction>, main_file: String, module_mains: HashMap<String, usize>, entry_func: usize) -> Result<(), NebError> {
         self.modules.push(Rc::new(IRModule { file: Rc::from(main_file.as_str()), functions: funcs }));
         self.vm_modules = Some(module_mains);
         let globals = builtins_globals();
@@ -899,10 +899,10 @@ impl IRInterp {
             captures: Vec::new(), default_closures: Vec::new(), bound: None,
             globals: globals.clone(),
         };
-        self.exec_func(&Rc::new(clos), Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+        self.exec_func(&Rc::new(clos), Vec::new(), Pos::new(0, 0))?;
         let principal = globals.borrow().vars.get("principal").cloned();
         if let Some(Value::IRClosure(c)) = principal {
-            self.exec_func(&c, Vec::new(), Pos::new(0, 0)).map_err(|e| e.to_string())?;
+            self.exec_func(&c, Vec::new(), Pos::new(0, 0))?;
         }
         Ok(())
     }

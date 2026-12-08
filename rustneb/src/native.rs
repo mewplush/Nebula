@@ -2510,7 +2510,7 @@ impl NativeInterp {
 /// Resultado da tentativa de execução nativa.
 /// `LoadFailed` carrega os bytes do bytecode embutidos para fallback.
 pub enum NativeRun {
-    Ran(Result<(), String>),
+    Ran(Result<(), NebError>),
     LoadFailed(Vec<u8>),
 }
 
@@ -2614,6 +2614,6 @@ pub fn execute_native_section(section: &[u8]) -> NativeRun {
     let _ = main_file;
     match result {
         Ok(()) => NativeRun::Ran(Ok(())),
-        Err(e) => NativeRun::Ran(Err(e.to_string())),
+        Err(e) => NativeRun::Ran(Err(e)),
     }
 }

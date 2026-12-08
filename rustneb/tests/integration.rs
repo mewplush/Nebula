@@ -154,6 +154,85 @@ fn sair_sets_exit_code() {
 }
 
 #[test]
+fn check_goldens() {
+    let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files: Vec<_> = fs::read_dir(&test_dir).expect("read tests")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x == "neb").unwrap_or(false)
+            && p.file_stem().and_then(|s| s.to_str()).map(|s| s.starts_with("check_")).unwrap_or(false))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    for f in &files {
+        let display = format!("tests/{}", f.file_name().unwrap().to_string_lossy());
+        let out = Command::new(NEB_BIN).args(["check"]).arg(&display).output().expect("run neb check");
+        let combined = if out.status.success() {
+            String::from_utf8_lossy(&out.stdout).to_string()
+        } else {
+            String::from_utf8_lossy(&out.stderr).to_string()
+        };
+        let expected = fs::read_to_string(f.with_extension("out")).expect("read check .out");
+        assert_eq!(
+            combined.replace("\r\n", "\n").trim_end(),
+            expected.replace("\r\n", "\n").trim_end(),
+            "check mismatch for {}", display
+        );
+    }
+}
+
+#[test]
+fn fmt_goldens() {
+    let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut files: Vec<_> = fs::read_dir(&test_dir).expect("read tests")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().map(|x| x == "neb").unwrap_or(false)
+            && p.file_stem().and_then(|s| s.to_str()).map(|s| s.starts_with("fmt_")).unwrap_or(false))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty());
+    for f in &files {
+        let display = format!("tests/{}", f.file_name().unwrap().to_string_lossy());
+        let out = Command::new(NEB_BIN).args(["fmt"]).arg(&display).output().expect("run neb fmt");
+        assert!(out.status.success(), "fmt failed for {}", display);
+        let formatted = String::from_utf8_lossy(&out.stdout).to_string();
+        let expected = fs::read_to_string(f.with_extension("out")).expect("read fmt .out");
+        assert_eq!(formatted.replace("\r\n", "\n"), expected.replace("\r\n", "\n"), "fmt mismatch for {}", display);
+        // idempotência: formatar de novo não muda nada
+        let tmp = std::env::temp_dir().join(format!("neb_fmt_idem_{}.neb", f.file_stem().unwrap().to_string_lossy()));
+        fs::write(&tmp, &formatted).expect("write tmp");
+        let out2 = Command::new(NEB_BIN).args(["fmt"]).arg(&tmp).output().expect("run neb fmt again");
+        let _ = fs::remove_file(&tmp);
+        assert!(out2.status.success());
+        assert_eq!(String::from_utf8_lossy(&out2.stdout), formatted, "fmt not idempotent for {}", display);
+    }
+}
+
+#[test]
+fn neb_test_command() {
+    let base = std::env::temp_dir().join(format!("neb_test_smoke_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).expect("mkdir");
+    fs::write(base.join("test_ok.neb"), "falar(1 + 1)\n").expect("write ok");
+    fs::write(base.join("test_ok.out"), "2\n").expect("write ok out");
+    fs::write(base.join("test_ruim.neb"), "falar(9)\n").expect("write ruim");
+    fs::write(base.join("test_ruim.out"), "9\n").expect("write ruim out");
+    // tudo passando
+    let out = Command::new(NEB_BIN).args(["test"]).arg(&base).output().expect("run neb test");
+    assert!(out.status.success(), "stdout: {} stderr: {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let report = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(report.contains("2 passaram, 0 falharam"), "report: {}", report);
+    // um teste falhando muda a saída esperada
+    fs::write(base.join("test_ruim.out"), "8\n").expect("corrupt out");
+    let out2 = Command::new(NEB_BIN).args(["test"]).arg(&base).output().expect("run neb test again");
+    assert!(!out2.status.success());
+    let report2 = String::from_utf8_lossy(&out2.stdout).to_string();
+    assert!(report2.contains("1 passaram, 1 falharam"), "report2: {}", report2);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn stdlib_search_path() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let prog = std::env::temp_dir().join("neb_stage1_stdlib.neb");

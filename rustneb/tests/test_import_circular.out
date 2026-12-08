@@ -1,2 +1,4 @@
 Erro em Tempo de Execução: Importação circular do módulo 'modcirca'
   Arquivo tests\modcirb.neb, linha 1, coluna 1
+  importar algoA de modcirca
+  ^^^^^^^^
