@@ -7,6 +7,7 @@ pub mod interpreter;
 pub mod resolver;
 pub mod ir;
 pub mod bytecode;
+pub mod native;
 
 /// Executa um programa Nebula. Roda numa thread com pilha grande para que
 /// recursão profunda dê um erro do Nebula em vez de estourar a pilha do processo.
@@ -70,8 +71,8 @@ pub fn check(filename: &str, source: &str) -> Result<(), String> {
 }
 
 /// Compila um programa inteiro (principal + todos os módulos importados,
-/// onde quer que o import apareça) para bytecode. Devolve os bytes codificados.
-pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, String> {
+/// onde quer que o import apareça) para módulos IR.
+pub fn compile_module_list(filename: &str, source: &str) -> Result<Vec<(String, ir::IRModule)>, String> {
     use std::collections::{HashSet, VecDeque};
     let parse = |file: &str, src: &str| -> Result<Vec<ast::Stmt>, String> {
         let tokens = lexer::Lexer::new(file, src).tokenize().map_err(|e| e.to_string())?;
@@ -102,7 +103,70 @@ pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, St
         let compiled = ir::compile_ast(&filtered, &path).map_err(|e| e.to_string())?;
         modules.push((name, compiled));
     }
+    Ok(modules)
+}
+
+/// Compila um programa inteiro para bytecode. Devolve os bytes codificados.
+pub fn compile_program_bytes(filename: &str, source: &str) -> Result<Vec<u8>, String> {
+    let modules = compile_module_list(filename, source)?;
     Ok(bytecode::encode_program(&modules))
+}
+
+/// Compila um programa para a seção nativa (payload v3), com o bytecode embutido de fallback.
+pub fn build_native_payload(filename: &str, source: &str) -> Result<(String, Vec<u8>), String> {
+    let modules = compile_module_list(filename, source)?;
+    let bytecode = bytecode::encode_program(&modules);
+    let (section, _texts) = native::build_native_section(&modules, &bytecode)?;
+    let name = std::path::Path::new(filename).file_name().and_then(|s| s.to_str()).unwrap_or("main.neb").to_string();
+    Ok((name, section))
+}
+
+/// Texto CLIF + hex do código gerado (para `neb build --emit-asm`).
+pub fn emit_asm(filename: &str, source: &str) -> Result<String, String> {
+    let modules = compile_module_list(filename, source)?;
+    let bytecode = bytecode::encode_program(&modules);
+    let (_section, texts) = native::build_native_section(&modules, &bytecode)?;
+    let mut out = String::new();
+    for (i, (text, code)) in texts.iter().enumerate() {
+        out.push_str(&format!("; funcao #{} ({} bytes)\n{}\n; hex: {}\n\n", i, code.len(), text, hex_prefix(code, 48)));
+    }
+    Ok(out)
+}
+
+fn hex_prefix(bytes: &[u8], max: usize) -> String {
+    let n = bytes.len().min(max);
+    let mut s = String::new();
+    for b in &bytes[..n] { s.push_str(&format!("{:02x} ", b)); }
+    if bytes.len() > max { s.push_str("..."); }
+    s.trim_end().to_string()
+}
+
+/// Executa um programa no backend nativo (com fallback ao bytecode embutido
+/// apenas quando o carregamento do código nativo falha).
+pub fn run_native(filename: &str, source: &str) -> Result<(), String> {
+    let modules = compile_module_list(filename, source)?;
+    let bytecode = bytecode::encode_program(&modules);
+    let (section, _texts) = native::build_native_section(&modules, &bytecode)?;
+    execute_native_section(&section)
+}
+
+/// Executa uma seção nativa (payload v3) na thread de execução.
+pub fn execute_native_section(section: &[u8]) -> Result<(), String> {
+    let section = section.to_vec();
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || match native::execute_native_section(&section) {
+            native::NativeRun::Ran(r) => r,
+            native::NativeRun::LoadFailed(bc) => {
+                if bc.is_empty() {
+                    Err("backend nativo indisponível nesta plataforma".to_string())
+                } else {
+                    bytecode::execute_program(&bc)
+                }
+            }
+        })
+        .map_err(|e| format!("não consegui criar a thread de execução: {}", e))?;
+    handle.join().unwrap_or_else(|_| Err("o backend nativo encerrou de forma inesperada".to_string()))
 }
 
 /// Como `compile_program_bytes`, devolvendo também o nome do arquivo principal (para o payload).

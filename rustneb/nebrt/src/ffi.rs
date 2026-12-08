@@ -80,9 +80,40 @@ pub const RT_ARG: i32 = 2;
 
 thread_local! {
     static LAST_ERROR: RefCell<CString> = RefCell::new(CString::new("").unwrap());
+    static LAST_PARTS: RefCell<(String, String, String, i64, i64)> =
+        RefCell::new((String::new(), String::new(), "<native>".to_string(), 0, 0));
     static CUR_FILE: RefCell<String> = RefCell::new("<native>".to_string());
     static CUR_POS: Cell<(i64, i64)> = Cell::new((0, 0));
     static HOST_CALL: Cell<Option<HostCallFn>> = const { Cell::new(None) };
+}
+
+/// Registra as partes estruturadas do último erro (nome, detalhes, arquivo, linha, coluna).
+pub fn set_last_error_parts(name: &str, details: &str, file: &str, line: i64, col: i64) {
+    LAST_PARTS.with(|p| *p.borrow_mut() = (name.to_string(), details.to_string(), file.to_string(), line, col));
+    set_error(format!("{}: {}\n  Arquivo {}, linha {}, coluna {}", name, details, file, line, col));
+}
+
+/// Partes estruturadas do último erro: (nome, detalhes, arquivo, linha, coluna).
+pub fn last_error_parts() -> (String, String, String, i64, i64) {
+    LAST_PARTS.with(|p| p.borrow().clone())
+}
+
+/// Converte uma TValue (invariantes da ABI) para `Value`.
+/// SAFETY: `t` deve satisfazer as invariantes documentadas no cabeçalho do módulo.
+pub unsafe fn tvalue_to_value(t: &TValue) -> Value {
+    unsafe { value_from(t) }
+}
+
+/// Converte um `Value` para `TValue`; valores de heap vêm numa caixa que o
+/// chamador deve liberar com [`release_tvalue`] exatamente uma vez.
+pub fn value_to_tvalue(v: Value) -> TValue {
+    heap_box(v)
+}
+
+/// Libera a caixa de uma TValue de heap (no-op para escalares).
+/// SAFETY: `t` deve ser uma TValue de heap desta ABI ainda não liberada.
+pub unsafe fn release_tvalue(t: &TValue) {
+    unsafe { release_heap(t) }
 }
 
 pub type HostCallFn = unsafe extern "C" fn(*const TValue, *const TValue, u32, *mut TValue) -> i32;
@@ -109,7 +140,7 @@ fn heap_box(v: Value) -> TValue {
         Value::Str(_) => TAG_STR,
         Value::List(_) => TAG_LIST,
         Value::Dict(_) => TAG_DICT,
-        Value::Func(_) | Value::Native(_) | Value::IRClosure(_) => TAG_FUNC,
+        Value::Func(_) | Value::Native(_) | Value::IRClosure(_) | Value::NativeClosure(_) => TAG_FUNC,
         Value::Class(_) => TAG_CLASS,
         Value::Instance(_) => TAG_INSTANCE,
         Value::Module(_) => TAG_MODULE,
@@ -162,7 +193,8 @@ fn write_out(out: *mut TValue, v: Value) -> i32 {
 }
 
 fn err(e: NebError) -> i32 {
-    set_error(e.to_string());
+    let (line, col) = match e.pos { Some(p) => (p.line as i64, p.col as i64), None => (0, 0) };
+    set_last_error_parts(&e.name, &e.details, &e.file, line, col);
     RT_ERR
 }
 
@@ -272,6 +304,29 @@ macro_rules! arith_fn {
     };
 }
 
+/// Concatena duas strings sem clonar os operandos (empréstimos).
+/// Erro se algum operando não for string.
+#[no_mangle]
+pub unsafe extern "C" fn rt_str_concat(a: *const TValue, b: *const TValue, out: *mut TValue) -> i32 {
+    if a.is_null() || b.is_null() || out.is_null() { return RT_ARG; }
+    // SAFETY: invariantes 1 e 2 — lemos os Box<Value> sem cloná-los.
+    let mut r = unsafe {
+        let (ta, tb) = (&*a, &*b);
+        if ta.tag != TAG_STR || tb.tag != TAG_STR || ta.bits == 0 || tb.bits == 0 { return RT_ERR; }
+        match (&*(ta.bits as *const Value), &*(tb.bits as *const Value)) {
+            (Value::Str(x), Value::Str(y)) => {
+                let mut s = String::with_capacity(x.len() + y.len());
+                s.push_str(x);
+                s.push_str(y);
+                s
+            }
+            _ => return RT_ERR,
+        }
+    };
+    write_out(out, Value::Str(r))
+}
+
+arith_fn!(rt_in, BinOp::In);
 arith_fn!(rt_add, BinOp::Add);
 arith_fn!(rt_sub, BinOp::Sub);
 arith_fn!(rt_mul, BinOp::Mul);
@@ -419,16 +474,22 @@ pub unsafe extern "C" fn rt_call(callee: *const TValue, args: *const TValue, len
     if callee.is_null() || out.is_null() || (args.is_null() && len > 0) { return RT_ARG; }
     // SAFETY: invariantes 1 e 2.
     let cal = unsafe { value_from(&*callee) };
-    let mut argv: Vec<Value> = Vec::new();
-    if len > 0 {
-        // SAFETY: invariante 2.
-        let slice = unsafe { std::slice::from_raw_parts(args, len as usize) };
-        for a in slice { argv.push(unsafe { value_from(a) }); }
-    }
     match cal {
-        Value::Native(f) => match f(argv) {
+        Value::Native(f) => {
+            let mut argv: Vec<Value> = Vec::new();
+            if len > 0 {
+                // SAFETY: invariante 2.
+                let slice = unsafe { std::slice::from_raw_parts(args, len as usize) };
+                for a in slice { argv.push(unsafe { value_from(a) }); }
+            }
+            match f(argv) {
             Ok(v) => write_out(out, v),
-            Err(m) => { set_error(m); RT_ERR }
+            Err(m) => {
+                let pos = cur_pos();
+                with_file(|fl| set_last_error_parts("Erro em Tempo de Execução", &m, fl, pos.line as i64, pos.col as i64));
+                RT_ERR
+            }
+            }
         },
         _ => {
             let host = HOST_CALL.with(|c| c.get());
@@ -474,8 +535,15 @@ pub unsafe extern "C" fn rt_throw(name: *const c_char, details: *const c_char) -
     // SAFETY: invariante 3 (strings terminadas em NUL).
     let n = unsafe { CStr::from_ptr(name) }.to_string_lossy();
     let d = unsafe { CStr::from_ptr(details) }.to_string_lossy();
-    set_error(format!("{}: {}", n, d));
+    let pos = cur_pos();
+    with_file(|f| set_last_error_parts(&n, &d, f, pos.line as i64, pos.col as i64));
     RT_ERR
+}
+
+/// Define arquivo/linha/coluna correntes para os erros seguintes (API Rust).
+pub fn set_cur_position(file: &str, line: i64, col: i64) {
+    CUR_FILE.with(|c| *c.borrow_mut() = file.to_string());
+    CUR_POS.with(|p| p.set((line, col)));
 }
 
 /// Mensagem do último erro (válida até a próxima chamada rt_* nesta thread).
@@ -536,9 +604,16 @@ pub unsafe extern "C" fn rt_to_string(a: *const TValue, out: *mut TValue) -> i32
     write_out(out, Value::Str(val_to_string(&v)))
 }
 
-/// Versão da ABI (1).
+/// Versão da ABI.
 #[no_mangle]
-pub unsafe extern "C" fn rt_version() -> u32 { 1 }
+pub unsafe extern "C" fn rt_version() -> u32 { 3 }
+
+/// Posição corrente (arquivo, linha, coluna) definida por `rt_set_position`.
+pub fn cur_position() -> (String, i64, i64) {
+    let file = CUR_FILE.with(|c| c.borrow().clone());
+    let (line, col) = CUR_POS.with(|p| p.get());
+    (file, line, col)
+}
 
 // ---------- a tabela ----------
 
@@ -586,10 +661,12 @@ pub struct RuntimeTable {
     pub len: unsafe extern "C" fn(*const TValue, *mut TValue) -> i32,
     pub type_name: unsafe extern "C" fn(*const TValue, *mut TValue) -> i32,
     pub to_string: unsafe extern "C" fn(*const TValue, *mut TValue) -> i32,
+    pub in_op: BinFn,
+    pub str_concat: BinFn,
 }
 
 static TABLE: RuntimeTable = RuntimeTable {
-    version: 1,
+    version: 3,
     add: rt_add,
     sub: rt_sub,
     mul: rt_mul,
@@ -626,6 +703,8 @@ static TABLE: RuntimeTable = RuntimeTable {
     len: rt_len,
     type_name: rt_type_name,
     to_string: rt_to_string,
+    in_op: rt_in,
+    str_concat: rt_str_concat,
 };
 
 /// Tabela completa do runtime (ponteiro estático para esta ABI).
@@ -645,7 +724,7 @@ mod tests {
     #[test]
     fn table_add_and_release() {
         let tab = unsafe { &*rt_table() };
-        assert_eq!(tab.version, 1);
+        assert_eq!(tab.version, 3);
         let mut a = TValue { tag: 0, _pad: 0, bits: 0 };
         let mut b = TValue { tag: 0, _pad: 0, bits: 0 };
         let mut out = TValue { tag: 0, _pad: 0, bits: 0 };

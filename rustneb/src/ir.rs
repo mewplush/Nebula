@@ -1358,7 +1358,7 @@ impl IRInterp {
                 }
                 let cls = Rc::new(Class {
                     name: name.clone(), parent,
-                    methods: HashMap::new(), ir_methods,
+                    methods: HashMap::new(), ir_methods, native_methods: HashMap::new(),
                 });
                 fr.set(*dst, Value::Class(cls));
             }

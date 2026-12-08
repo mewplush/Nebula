@@ -247,6 +247,7 @@ fn eq_val_inner(a: &Value, b: &Value, depth: usize) -> bool {
         (Value::Class(x), Value::Class(y)) => Rc::ptr_eq(x, y),
         (Value::Func(x), Value::Func(y)) => Rc::ptr_eq(x, y),
         (Value::IRClosure(x), Value::IRClosure(y)) => Rc::ptr_eq(x, y),
+        (Value::NativeClosure(x), Value::NativeClosure(y)) => Rc::ptr_eq(x, y),
         (Value::Module(x), Value::Module(y)) => Rc::ptr_eq(x, y),
         (Value::SuperInst(x, _), Value::SuperInst(y, _)) => Rc::ptr_eq(x, y),
         _ => false,

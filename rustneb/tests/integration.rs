@@ -28,6 +28,13 @@ fn vm_run_all_tests() {
     assert!(failed.is_empty(), "{} VM test(s) failed: {:?}", failed.len(), failed);
 }
 
+#[test]
+fn native_run_all_tests() {
+    let (passed, failed) = check_all("native");
+    println!("\nNative Passed: {}, Failed: {}", passed, failed.len());
+    assert!(failed.is_empty(), "{} native test(s) failed: {:?}", failed.len(), failed);
+}
+
 fn check_all(mode: &str) -> (usize, Vec<String>) {
     let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut failed = Vec::new();
@@ -57,7 +64,8 @@ fn check_all(mode: &str) -> (usize, Vec<String>) {
             match mode {
                 "ir" => { cmd.arg("--ir"); }
                 "interp" => { cmd.arg("--interp"); }
-                _ => {} // "vm" é o padrão
+                "vm" => { cmd.args(["--backend", "vm"]); }
+                _ => {} // "native" é o padrão
             }
             let output = cmd
                 .arg(&path)

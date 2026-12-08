@@ -20,6 +20,19 @@ pub enum Value {
     SuperInst(Rc<RefCell<Instance>>, Rc<Class>), // (instance, parent_class)
     Module(Rc<Module>),
     IRClosure(Rc<IRClosure>),
+    NativeClosure(Rc<NativeClosure>),
+}
+
+/// Fecha-livro de código nativo (Stage 5): guarda as células capturadas como
+/// ponteiros para `TValue` na heap (alocadas pela ABI e nunca liberadas
+/// enquanto o fechamento estiver vivo).
+pub struct NativeClosure {
+    pub name: String,
+    pub func: usize,
+    pub captures: Vec<*mut crate::ffi::TValue>,
+    pub default_closures: Vec<Option<Value>>,
+    pub bound: Option<Value>,
+    pub globals: Rc<RefCell<Globals>>,
 }
 
 /// Globais de um módulo na IR: variáveis + conjunto de constantes.
@@ -181,6 +194,8 @@ pub struct Class {
     pub methods: HashMap<String, Rc<Func>>,
     /// Métodos compilados pelo backend IR (vazio nas classes do interpretador de referência).
     pub ir_methods: HashMap<String, IRMethodRef>,
+    /// Métodos compilados pelo backend nativo (Stage 5).
+    pub native_methods: HashMap<String, Rc<NativeClosure>>,
 }
 
 #[derive(Clone)]
@@ -265,6 +280,7 @@ impl fmt::Display for Value {
             }
             Value::Module(m) => write!(f, "<modulo {}>", m.name),
             Value::IRClosure(c) => write!(f, "<função {}>", c.name),
+            Value::NativeClosure(c) => write!(f, "<função {}>", c.name),
             Value::Func(fun) => write!(f, "<função {}>", fun.name),
             Value::Native(_) => write!(f, "<função nativa>"),
             Value::Instance(inst) => write!(f, "<instância de {}>", inst.borrow().class.name),
@@ -284,7 +300,7 @@ impl Value {
             Value::Str(_) => "string",
             Value::List(_) => "lista",
             Value::Dict(_) => "dicionário",
-            Value::Func(_) | Value::Native(_) | Value::IRClosure(_) => "função",
+            Value::Func(_) | Value::Native(_) | Value::IRClosure(_) | Value::NativeClosure(_) => "função",
             Value::Class(_) => "classe",
             Value::Module(_) => "módulo",
             Value::SuperInst(_, _) => "super",

@@ -49,7 +49,7 @@ pub fn install_builtins_into(g: &Env) {
             let t = match args.get(0).unwrap_or(&Value::Null) {
                 Value::Null=>"nulo", Value::Int(_)|Value::Float(_)=>"número", Value::Bool(_)=>"booleano",
                 Value::Str(_)=>"string", Value::List(_)=>"lista", Value::Dict(_)=>"dicionário",
-                Value::Func(_)|Value::Native(_)|Value::IRClosure(_)=>"função",
+                Value::Func(_)|Value::Native(_)|Value::IRClosure(_)|Value::NativeClosure(_)=>"função",
                 Value::Class(_)=>"classe", Value::SuperInst(_,_)=>"super", Value::Module(_)=>"módulo",
                 Value::Instance(inst)=>{ return Ok(Value::Str(inst.borrow().class.name.clone())); }
             };

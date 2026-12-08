@@ -13,6 +13,12 @@ fn magic_v2() -> Vec<u8> {
     m
 }
 
+fn magic_v3() -> Vec<u8> {
+    let mut m = b"\0NEBULA_".to_vec();
+    m.extend_from_slice(b"EXE_PAYLOAD_V3\0\n");
+    m
+}
+
 fn fnv1a(data: &[u8]) -> u32 {
     let mut h: u32 = 0x811c9dc5;
     for b in data {
@@ -23,6 +29,21 @@ fn fnv1a(data: &[u8]) -> u32 {
 }
 
 fn main() {
+    // Se este executável tiver um payload v3 (nativo), executa o código nativo dele
+    match read_embedded_payload_v3() {
+        Ok(Some((_name, section))) => {
+            if let Err(e) = rustneb::execute_native_section(&section) {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+            return;
+        }
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    }
     // Se este executável tiver um payload v2 embutido, executa o bytecode dele
     match read_embedded_payload_v2() {
         Ok(Some((_name, prog))) => {
@@ -45,12 +66,14 @@ fn main() {
             let rest: Vec<String> = args.collect();
             let use_ir = rest.iter().any(|a| a == "--ir");
             let use_interp = rest.iter().any(|a| a == "--interp");
-            let path = rest.iter().find(|a| !a.starts_with("--")).cloned()
-                .unwrap_or_else(|| { eprintln!("Uso: neb run [--interp|--ir] <arquivo.neb>"); std::process::exit(1); });
+            let backend = backend_of(&rest);
+            let path = args_backend_stripped(&rest).into_iter().find(|a| !a.starts_with("--"))
+                .unwrap_or_else(|| { eprintln!("Uso: neb run [--backend vm] [--interp|--ir] <arquivo.neb>"); std::process::exit(1); });
             let src = read_file(&path);
             let result = if use_ir { rustneb::run_ir(&path, &src) }
                 else if use_interp { rustneb::run(&path, &src) }
-                else { rustneb::run_vm(&path, &src) };
+                else if backend == "vm" { rustneb::run_vm(&path, &src) }
+                else { rustneb::run_native(&path, &src) };
             if let Err(e) = result {
                 eprintln!("{}", e);
                 std::process::exit(1);
@@ -66,8 +89,17 @@ fn main() {
         }
         Some("build") => {
             let rest: Vec<String> = args.collect();
+            if rest.iter().any(|a| a == "--emit-asm") {
+                let path = args_backend_stripped(&rest).into_iter().find(|a| !a.starts_with("--"))
+                    .unwrap_or_else(|| { eprintln!("Uso: neb build --emit-asm <arquivo.neb>"); std::process::exit(1); });
+                let src = read_file(&path);
+                match rustneb::emit_asm(&path, &src) {
+                    Ok(text) => { print!("{}", text); return; }
+                    Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+                }
+            }
             if rest.iter().any(|a| a == "--emit-ir") {
-                let path = rest.iter().find(|a| !a.starts_with("--")).cloned()
+                let path = args_backend_stripped(&rest).into_iter().find(|a| !a.starts_with("--"))
                     .unwrap_or_else(|| { eprintln!("Uso: neb build --emit-ir <arquivo.neb>"); std::process::exit(1); });
                 let src = read_file(&path);
                 match rustneb::emit_ir(&path, &src) {
@@ -75,14 +107,21 @@ fn main() {
                     Err(e) => { eprintln!("{}", e); std::process::exit(1); }
                 }
             }
-            let mut iter = rest.into_iter();
-            let path = iter.next().unwrap_or_else(|| { eprintln!("Uso: neb build <arquivo.neb> [-o saida.exe]"); std::process::exit(1); });
+            let backend = backend_of(&rest);
+            let all = args_backend_stripped(&rest);
+            let path = all.first().cloned().unwrap_or_else(|| {
+                eprintln!("Uso: neb build [--backend vm] <arquivo.neb> [-o saida.exe]");
+                std::process::exit(1);
+            });
             let mut out: Option<String> = None;
-            while let Some(a) = iter.next() {
-                if a == "-o" || a == "--out" {
-                    out = iter.next();
-                } else if out.is_none() {
-                    out = Some(a);
+            {
+                let mut it = all.iter().skip(1);
+                while let Some(a) = it.next() {
+                    if a == "-o" || a == "--out" {
+                        out = it.next().cloned();
+                    } else if out.is_none() {
+                        out = Some(a.clone());
+                    }
                 }
             }
             let src = read_file(&path);
@@ -92,11 +131,18 @@ fn main() {
                 std::process::exit(1);
             }
             let out_path = out.unwrap_or_else(|| default_exe_name(&path));
-            let (prog_name, prog_bytes) = match rustneb::encode_program_for_file(&path, &src) {
-                Ok(v) => v,
-                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            let build_result = if backend == "vm" {
+                match rustneb::encode_program_for_file(&path, &src) {
+                    Ok((prog_name, prog_bytes)) => build_exe(&prog_name, &prog_bytes, &out_path),
+                    Err(e) => Err(e),
+                }
+            } else {
+                match rustneb::build_native_payload(&path, &src) {
+                    Ok((prog_name, section)) => build_exe_v3(&prog_name, &section, &out_path),
+                    Err(e) => Err(e),
+                }
             };
-            if let Err(e) = build_exe(&prog_name, &prog_bytes, &out_path) {
+            if let Err(e) = build_result {
                 eprintln!("Erro ao gerar executável: {}", e);
                 std::process::exit(1);
             }
@@ -131,7 +177,8 @@ fn main() {
                 let src = read_file(other);
                 let result = if rest.iter().any(|a| a == "--ir") { rustneb::run_ir(other, &src) }
                     else if rest.iter().any(|a| a == "--interp") { rustneb::run(other, &src) }
-                    else { rustneb::run_vm(other, &src) };
+                    else if backend_of(&rest) == "vm" { rustneb::run_vm(other, &src) }
+                    else { rustneb::run_native(other, &src) };
                 if let Err(e) = result {
                     eprintln!("{}", e);
                     std::process::exit(1);
@@ -142,6 +189,40 @@ fn main() {
             }
         }
     }
+}
+
+/// Valor de --backend (padrão "native").
+fn backend_of(args: &[String]) -> String {
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--backend" {
+            return args.get(i + 1).cloned().unwrap_or_else(|| "native".to_string());
+        }
+        if let Some(v) = args[i].strip_prefix("--backend=") {
+            return v.to_string();
+        }
+        i += 1;
+    }
+    "native".to_string()
+}
+
+/// Argumentos sem flags --backend (nem o valor dela), para achar caminho e -o.
+fn args_backend_stripped(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--backend" {
+            i += 2;
+            continue;
+        }
+        if args[i].starts_with("--backend=") {
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
 }
 
 fn arg_or(args: &mut impl Iterator<Item = String>, usage: &str) -> String {
@@ -214,6 +295,14 @@ fn find_last_before(buf: &[u8], needle: &[u8], before: usize) -> Option<usize> {
 }
 
 fn strip_old_payload(buf: &mut Vec<u8>) {
+    let mut from = buf.len();
+    while let Some(pos) = find_last_before(buf, &magic_v3(), from) {
+        if parse_payload_v3(buf, pos).is_some() {
+            buf.truncate(pos);
+            return;
+        }
+        from = pos;
+    }
     let mut from = buf.len();
     while let Some(pos) = find_last_before(buf, &magic_v2(), from) {
         if parse_payload_v2(buf, pos).is_some() {
@@ -324,12 +413,93 @@ fn parse_payload_v2(buf: &[u8], pos: usize) -> Option<(String, Vec<u8>)> {
     Some((name, payload[j..j + prog_len].to_vec()))
 }
 
+fn build_exe_v3(name: &str, section: &[u8], out_path: &str) -> Result<(), String> {
+    let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut runner = std::fs::read(&self_exe).map_err(|e| format!("não consegui ler o runner '{}': {}", self_exe.display(), e))?;
+    strip_old_payload(&mut runner);
+    let mut payload: Vec<u8> = Vec::new();
+    payload.extend_from_slice(&(name.len() as u32).to_le_bytes());
+    payload.extend_from_slice(name.as_bytes());
+    payload.extend_from_slice(&(section.len() as u64).to_le_bytes());
+    payload.extend_from_slice(section);
+    let version: u32 = 3;
+    let mut checked: Vec<u8> = Vec::new();
+    checked.extend_from_slice(&version.to_le_bytes());
+    checked.extend_from_slice(&payload);
+    let checksum = fnv1a(&checked);
+    runner.extend_from_slice(&magic_v3());
+    runner.extend_from_slice(&version.to_le_bytes());
+    runner.extend_from_slice(&checksum.to_le_bytes());
+    runner.extend_from_slice(&payload);
+    std::fs::write(out_path, &runner).map_err(|e| format!("não consegui escrever '{}': {}", out_path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(out_path).map_err(|e| e.to_string())?.permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(out_path, perms).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn parse_payload_v3(buf: &[u8], pos: usize) -> Option<(String, Vec<u8>)> {
+    let i = pos + magic_v3().len();
+    if i + 8 > buf.len() { return None; }
+    let version = u32::from_le_bytes(buf[i..i + 4].try_into().ok()?);
+    if version != 3 { return None; }
+    let checksum = u32::from_le_bytes(buf[i + 4..i + 8].try_into().ok()?);
+    let payload = &buf[i + 8..];
+    let mut checked: Vec<u8> = Vec::with_capacity(4 + payload.len());
+    checked.extend_from_slice(&version.to_le_bytes());
+    checked.extend_from_slice(payload);
+    if fnv1a(&checked) != checksum { return None; }
+    let mut j = 0usize;
+    if j + 4 > payload.len() { return None; }
+    let name_len = u32::from_le_bytes(payload[j..j + 4].try_into().ok()?) as usize;
+    j += 4;
+    if name_len == 0 || name_len > 4096 || j + name_len > payload.len() { return None; }
+    let name = String::from_utf8(payload[j..j + name_len].to_vec()).ok()?;
+    j += name_len;
+    if j + 8 > payload.len() { return None; }
+    let sec_len = u64::from_le_bytes(payload[j..j + 8].try_into().ok()?) as usize;
+    j += 8;
+    if j + sec_len != payload.len() { return None; }
+    Some((name, payload[j..j + sec_len].to_vec()))
+}
+
+fn read_embedded_payload_v3() -> Result<Option<(String, Vec<u8>)>, String> {
+    let self_exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut f = std::fs::File::open(self_exe).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    let magic = magic_v3();
+    let mut from = buf.len();
+    let mut saw_version3 = false;
+    while let Some(pos) = find_last_before(&buf, &magic, from) {
+        let vpos = pos + magic.len();
+        if vpos + 4 <= buf.len() && buf[vpos..vpos + 4] == 3u32.to_le_bytes() {
+            saw_version3 = true;
+        }
+        if let Some(parsed) = parse_payload_v3(&buf, pos) {
+            return Ok(Some(parsed));
+        }
+        from = pos;
+    }
+    if saw_version3 {
+        Err("Erro: executável gerado está corrompido (formato ou checksum inválido)".to_string())
+    } else {
+        Ok(None)
+    }
+}
+
+
 fn print_help() {
     println!("neb — a linguagem Nebula");
     println!();
     println!("Uso:");
-    println!("  neb run [--interp|--ir] <arquivo.neb>  Executa um programa (padrão: VM)");
-    println!("  neb build <arquivo.neb> [-o app]   Gera um .exe executável");
+    println!("  neb run [--backend vm] <arquivo.neb>   Executa um programa (padrão: nativo)");
+    println!("  neb build [--backend vm] <arquivo.neb> [-o app]  Gera um .exe executável");
+    println!("  neb build --emit-asm <arquivo.neb>    Mostra o código gerado (CLIF + hex)");
     println!("  neb build --emit-ir <arquivo.neb>  Imprime a IR do programa");
     println!("  neb ir <arquivo.neb>               Imprime a IR do programa");
     println!("  neb check <arquivo.neb>            Verifica a sintaxe");

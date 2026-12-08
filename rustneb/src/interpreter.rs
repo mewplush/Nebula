@@ -183,7 +183,7 @@ impl Interpreter {
                 // Easiest: bake defaults into a Native-like init marker by storing on a thread-local? no.
                 // Pragmatic: keep defaults in a special method name "__defaults__" that returns nothing but we can't.
                 // We'll instead just register the class and also store defaults by defining a hidden function.
-                let class = Rc::new(Class { name: name.clone(), parent: parent_class, methods: m, ir_methods: HashMap::new() });
+                let class = Rc::new(Class { name: name.clone(), parent: parent_class, methods: m, ir_methods: HashMap::new(), native_methods: HashMap::new() });
                 // stash defaults on globals with mangled name
                 if !defaults.is_empty() {
                     // build a synthetic Func that sets fields
@@ -194,7 +194,7 @@ impl Interpreter {
                     // store as a method by recreating class
                     let mut methods2 = class.methods.clone();
                     methods2.insert("__defaults__".to_string(), f);
-                    let class2 = Rc::new(Class { name: name.clone(), parent: class.parent.clone(), methods: methods2, ir_methods: HashMap::new() });
+                    let class2 = Rc::new(Class { name: name.clone(), parent: class.parent.clone(), methods: methods2, ir_methods: HashMap::new(), native_methods: HashMap::new() });
                     env.define(name, Value::Class(class2));
                 } else {
                     env.define(name, Value::Class(class));

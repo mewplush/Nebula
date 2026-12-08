@@ -23,19 +23,19 @@ pub struct Program {
     pub main_file: String,
 }
 
-struct W { buf: Vec<u8> }
+pub(crate) struct W { pub(crate) buf: Vec<u8> }
 
 impl W {
-    fn u8(&mut self, v: u8) { self.buf.push(v); }
-    fn u32(&mut self, v: u32) { self.buf.extend_from_slice(&v.to_le_bytes()); }
-    fn i64(&mut self, v: i64) { self.buf.extend_from_slice(&v.to_le_bytes()); }
-    fn f64(&mut self, v: f64) { self.buf.extend_from_slice(&v.to_bits().to_le_bytes()); }
-    fn s(&mut self, v: &str) {
+    pub(crate) fn u8(&mut self, v: u8) { self.buf.push(v); }
+    pub(crate) fn u32(&mut self, v: u32) { self.buf.extend_from_slice(&v.to_le_bytes()); }
+    pub(crate) fn i64(&mut self, v: i64) { self.buf.extend_from_slice(&v.to_le_bytes()); }
+    pub(crate) fn f64(&mut self, v: f64) { self.buf.extend_from_slice(&v.to_bits().to_le_bytes()); }
+    pub(crate) fn s(&mut self, v: &str) {
         self.u32(v.len() as u32);
         self.buf.extend_from_slice(v.as_bytes());
     }
-    fn pos(&mut self, p: Pos) { self.u32(p.line as u32); self.u32(p.col as u32); }
-    fn captures(&mut self, srcs: &[CaptureSrc]) {
+    pub(crate) fn pos(&mut self, p: Pos) { self.u32(p.line as u32); self.u32(p.col as u32); }
+    pub(crate) fn captures(&mut self, srcs: &[CaptureSrc]) {
         self.u32(srcs.len() as u32);
         for s in srcs {
             match s {
@@ -44,7 +44,7 @@ impl W {
             }
         }
     }
-    fn defaults(&mut self, defs: &[Option<(usize, Vec<CaptureSrc>)>], offset: usize) {
+    pub(crate) fn defaults(&mut self, defs: &[Option<(usize, Vec<CaptureSrc>)>], offset: usize) {
         self.u32(defs.len() as u32);
         for d in defs {
             match d {
@@ -198,40 +198,40 @@ pub fn encode_program(modules: &[(String, IRModule)]) -> Vec<u8> {
     w.buf
 }
 
-struct R<'a> { buf: &'a [u8], pos: usize }
+pub(crate) struct R<'a> { pub(crate) buf: &'a [u8], pub(crate) pos: usize }
 
 impl<'a> R<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let end = self.pos.checked_add(n).ok_or("bytecode corrompido: tamanho")?;
         if end > self.buf.len() { return Err("bytecode corrompido: fim inesperado".to_string()); }
         let s = &self.buf[self.pos..end];
         self.pos = end;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8, String> { Ok(self.take(1)?[0]) }
-    fn u32(&mut self) -> Result<u32, String> {
+    pub(crate) fn u8(&mut self) -> Result<u8, String> { Ok(self.take(1)?[0]) }
+    pub(crate) fn u32(&mut self) -> Result<u32, String> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes(b.try_into().unwrap()))
     }
-    fn i64(&mut self) -> Result<i64, String> {
+    pub(crate) fn i64(&mut self) -> Result<i64, String> {
         let b = self.take(8)?;
         Ok(i64::from_le_bytes(b.try_into().unwrap()))
     }
-    fn f64(&mut self) -> Result<f64, String> {
+    pub(crate) fn f64(&mut self) -> Result<f64, String> {
         let b = self.take(8)?;
         Ok(f64::from_bits(u64::from_le_bytes(b.try_into().unwrap())))
     }
-    fn s(&mut self) -> Result<String, String> {
+    pub(crate) fn s(&mut self) -> Result<String, String> {
         let n = self.u32()? as usize;
         let b = self.take(n)?;
         String::from_utf8(b.to_vec()).map_err(|_| "bytecode corrompido: utf-8 inválido".to_string())
     }
-    fn pos(&mut self) -> Result<Pos, String> {
+    pub(crate) fn pos(&mut self) -> Result<Pos, String> {
         let line = self.u32()? as usize;
         let col = self.u32()? as usize;
         Ok(Pos::new(line, col))
     }
-    fn captures(&mut self) -> Result<Vec<CaptureSrc>, String> {
+    pub(crate) fn captures(&mut self) -> Result<Vec<CaptureSrc>, String> {
         let n = self.u32()?;
         let mut out = Vec::new();
         for _ in 0..n {
@@ -243,7 +243,7 @@ impl<'a> R<'a> {
         }
         Ok(out)
     }
-    fn defaults(&mut self) -> Result<Vec<Option<(usize, Vec<CaptureSrc>)>>, String> {
+    pub(crate) fn defaults(&mut self) -> Result<Vec<Option<(usize, Vec<CaptureSrc>)>>, String> {
         let n = self.u32()?;
         let mut out = Vec::new();
         for _ in 0..n {
@@ -259,7 +259,7 @@ impl<'a> R<'a> {
         }
         Ok(out)
     }
-    fn instr(&mut self) -> Result<Instr, String> {
+    pub(crate) fn instr(&mut self) -> Result<Instr, String> {
         Ok(match self.u8()? {
             0 => Instr::ConstInt { dst: self.u32()? as usize, val: self.i64()? },
             1 => Instr::ConstFloat { dst: self.u32()? as usize, val: self.f64()? },

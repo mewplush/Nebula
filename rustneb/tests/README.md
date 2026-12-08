@@ -28,6 +28,12 @@ C-ABI table in `nebrt/src/ffi.rs`). `test_list_equality` (deep list
 equality, identity for objects) and `test_import_in_function`
 (whole-module import inside a function stays local) added.
 
+Stage 5: native backend (Cranelift, no linker). `neb run` defaults to
+native; `--backend vm` keeps the bytecode VM. `native_run_all_tests`
+runs the whole suite through the native backend. `neb build` writes a
+v3 payload (native section + embedded bytecode fallback, checksummed,
+no source). See `../bench.py`.
+
 ## Current behavior recorded as spec (83 programs)
 
 Stage 1 additions: `test_dict_hash_keys`, `test_dict_unhashable_key`,
