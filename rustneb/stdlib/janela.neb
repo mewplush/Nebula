@@ -1,0 +1,173 @@
+# neblib 0.1.0 — janela: janela, eventos e canvas de pixels (Stage 11.2, desde 0.1.0)
+# Fachada Nebula sobre o objeto opaco nativo (Win32). Eventos sao
+# devolvidos por sondagem com timeout: esperar_evento(ms) nunca bloqueia
+# alem de ms.
+
+declarar _FONTE = {
+  "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  "B": ["11110", "10001", "10001", "11110", "10001", "10001", "11110"],
+  "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+  "D": ["11100", "10010", "10001", "10001", "10001", "10010", "11100"],
+  "E": ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  "F": ["11111", "10000", "10000", "11110", "10000", "10000", "10000"],
+  "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
+  "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+  "J": ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+  "K": ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+  "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+  "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+  "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+  "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+  "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+  "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+  "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+  "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+  "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+  "X": ["10001", "01010", "00100", "00100", "00100", "01010", "10001"],
+  "Y": ["10001", "01010", "00100", "00100", "00100", "00100", "00100"],
+  "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+  "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+  "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+  "2": ["01110", "10001", "00001", "00010", "00100", "01000", "11111"],
+  "3": ["01110", "10001", "00001", "00110", "00001", "10001", "01110"],
+  "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+  "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+  "6": ["01110", "10000", "10000", "11110", "10001", "10001", "01110"],
+  "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+  "8": ["01110", "10001", "10001", "01110", "10001", "10001", "01110"],
+  "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+  " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+  ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+  ",": ["00000", "00000", "00000", "00000", "01100", "00100", "01000"],
+  "!": ["00100", "00100", "00100", "00100", "00100", "00000", "00100"],
+  "?": ["01110", "10001", "00001", "00110", "00100", "00000", "00100"],
+  ":": ["00000", "01100", "01100", "00000", "01100", "01100", "00000"],
+  "-": ["00000", "00000", "00000", "01110", "00000", "00000", "00000"],
+  "+": ["00000", "00100", "00100", "01110", "00100", "00100", "00000"],
+  "/": ["00001", "00001", "00010", "00100", "01000", "10000", "10000"],
+  "(": ["00010", "00100", "01000", "01000", "01000", "00100", "00010"],
+  ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"]
+}
+
+classe Evento
+  construtor(esse, tipo, tecla = nulo, x = 0, y = 0, botao = nulo, pressionado = falso)
+    esse.tipo = tipo
+    esse.tecla = tecla
+    esse.x = x
+    esse.y = y
+    esse.botao = botao
+    esse.pressionado = pressionado
+  fim
+
+  funcao texto usando (esse)
+    declarar r = esse.tipo
+    se esse.tecla != nulo então
+      r = r + "(" + esse.tecla + ")"
+    fim
+    se esse.botao != nulo então
+      r = r + "(" + esse.botao + ")"
+    fim
+    retornar r
+  fim
+fim
+
+funcao _glifo usando (c)
+  declarar u = maiusculo(c)
+  se _FONTE.tem(u) então
+    retornar _FONTE[u]
+  fim
+  retornar _FONTE["?"]
+fim
+
+classe Janela
+  construtor(esse, largura, altura, titulo = "Nebula")
+    esse.__obj = janela_criar(titulo, largura, altura)
+    esse.__largura = largura
+    esse.__altura = altura
+  fim
+
+  funcao fechar usando (esse)
+    esse.__obj.fechar()
+    retornar esse
+  fim
+
+  funcao esta_aberta usando (esse) => esse.__obj.esta_aberta()
+  funcao largura usando (esse) => esse.__largura
+  funcao altura usando (esse) => esse.__altura
+  funcao mostrar usando (esse)
+    esse.__obj.mostrar()
+    retornar esse
+  fim
+
+  # Devolve Evento ou nulo apos `ms` milissegundos (padrao 16 ≈ 60fps).
+  funcao esperar_evento usando (esse, ms = 16)
+    declarar d = esse.__obj.esperar_evento(ms)
+    se d == nulo então
+      retornar nulo
+    fim
+    retornar Evento(d["tipo"], d["tecla"], d["x"], d["y"], d["botao"], d["pressionado"])
+  fim
+
+  funcao tecla_pressionada usando (esse, nome) => esse.__obj.tecla_pressionada(nome)
+  funcao mouse_x usando (esse) => esse.__obj.mouse_x()
+  funcao mouse_y usando (esse) => esse.__obj.mouse_y()
+  funcao mouse_botao_pressionado usando (esse, botao) => esse.__obj.mouse_botao_pressionado(botao)
+
+  funcao definir_pixel usando (esse, x, y, cor)
+    esse.__obj.definir_pixel(x, y, cor)
+    retornar esse
+  fim
+
+  funcao obter_pixel usando (esse, x, y) => esse.__obj.obter_pixel(x, y)
+
+  funcao limpar usando (esse, cor)
+    esse.__obj.limpar(cor)
+    retornar esse
+  fim
+
+  funcao retangulo_preenchido usando (esse, x, y, larg, alt, cor)
+    esse.__obj.retangulo_preenchido(x, y, larg, alt, cor)
+    retornar esse
+  fim
+
+  funcao desenhar_imagem usando (esse, caminho, x, y)
+    esse.__obj.desenhar_imagem(caminho, x, y)
+    retornar esse
+  fim
+
+  # Texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuacao basica).
+  funcao desenhar_texto usando (esse, x, y, texto, cor)
+    declarar cx = x
+    declarar cy = y
+    para cada c em texto faca
+      se c == "\n" então
+        cx = x
+        cy = cy + 9
+      senão
+        declarar glifo = _glifo(c)
+        declarar linha_i = 0
+        enquanto linha_i < 7 faca
+          declarar linha = glifo[linha_i]
+          declarar col = 0
+          enquanto col < 5 faca
+            se subtexto(linha, col, col + 1) == "1" então
+              declarar px = cx + col
+              declarar py = cy + linha_i
+              se px >= 0 e py >= 0 e px < esse.__largura e py < esse.__altura então
+                esse.__obj.definir_pixel(px, py, cor)
+              fim
+            fim
+            col = col + 1
+          fim
+          linha_i = linha_i + 1
+        fim
+        cx = cx + 6
+      fim
+    fim
+    retornar esse
+  fim
+fim

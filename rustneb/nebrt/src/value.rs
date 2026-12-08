@@ -40,6 +40,51 @@ impl From<String> for NativeError {
 
 pub type NativeResult = Result<Value, NativeError>;
 
+/// Método de um objeto opaco nativo (ver `NativeObject`).
+pub struct NativeMethod {
+    pub name: &'static str,
+    pub min_args: usize,
+    pub max_args: usize,
+    pub f: Rc<dyn Fn(&NativeObject, Vec<Value>) -> NativeResult>,
+}
+
+/// Objeto opaco criado por código nativo (ex.: janela do Stage 11.2):
+/// métodos despachados por `member_get_value`, estado em `inner`
+/// (single-thread, como todo o runtime `Rc`), limpeza no drop via
+/// `on_drop` quando o último `Rc` morre.
+pub struct NativeObject {
+    pub type_name: String,
+    pub inner: Rc<RefCell<dyn std::any::Any>>,
+    pub methods: Rc<Vec<NativeMethod>>,
+    pub on_drop: Option<Rc<dyn Fn(&mut (dyn std::any::Any + 'static))>>,
+}
+
+impl NativeObject {
+    pub fn new(type_name: &str, inner: impl std::any::Any + 'static, methods: Vec<NativeMethod>) -> Rc<NativeObject> {
+        Rc::new(NativeObject {
+            type_name: type_name.to_string(),
+            inner: Rc::new(RefCell::new(inner)),
+            methods: Rc::new(methods),
+            on_drop: None,
+        })
+    }
+
+    pub fn with_drop(mut this: Rc<NativeObject>, on_drop: Rc<dyn Fn(&mut (dyn std::any::Any + 'static))>) -> Rc<NativeObject> {
+        Rc::get_mut(&mut this).expect("NativeObject recém-criado").on_drop = Some(on_drop);
+        this
+    }
+}
+
+impl Drop for NativeObject {
+    fn drop(&mut self) {
+        if let Some(f) = &self.on_drop {
+            if let Ok(mut g) = self.inner.try_borrow_mut() {
+                f(&mut *g);
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Value {
     Null,
@@ -57,6 +102,7 @@ pub enum Value {
     Module(Rc<Module>),
     IRClosure(Rc<IRClosure>),
     NativeClosure(Rc<NativeClosure>),
+    NativeObject(Rc<NativeObject>),
 }
 
 /// Fecha-livro de código nativo (Stage 5): guarda as células capturadas como
@@ -325,6 +371,7 @@ impl fmt::Display for Value {
             Value::Instance(inst) => write!(f, "<instância de {}>", inst.borrow().class.name),
             Value::Class(c) => write!(f, "<classe {}>", c.name),
             Value::SuperInst(_, c) => write!(f, "<super de {}>", c.name),
+            Value::NativeObject(o) => write!(f, "<{}>", o.type_name),
         }
     }
 }
@@ -343,6 +390,7 @@ impl Value {
             Value::Class(_) => "classe",
             Value::Module(_) => "módulo",
             Value::SuperInst(_, _) => "super",
+            Value::NativeObject(o) => &o.type_name,
             Value::Instance(_) => "instância",
         }
     }

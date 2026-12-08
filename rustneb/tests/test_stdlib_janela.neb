@@ -1,0 +1,24 @@
+importar Janela de janela
+declarar j = Janela(320, 240, "teste")
+falar(j.esta_aberta())
+j.limpar(1056816)
+falar(j.obter_pixel(5, 5))
+j.definir_pixel(3, 4, 16711680)
+falar(j.obter_pixel(3, 4))
+j.retangulo_preenchido(10, 10, 5, 5, 255)
+falar(j.obter_pixel(12, 12))
+j.desenhar_texto(5, 20, "OI 123", 16777215)
+falar(j.obter_pixel(6, 20))
+falar(j.obter_pixel(5, 20))
+declarar ev = j.esperar_evento(0)
+falar(ev == nulo ou tipo(ev) == "Evento")
+j.mostrar()
+j.fechar()
+falar(j.esta_aberta())
+declarar i = 0
+enquanto i < 20 faca
+  declarar tmp = Janela(64, 48, "loop")
+  tmp.fechar()
+  i = i + 1
+fim
+falar("ok")

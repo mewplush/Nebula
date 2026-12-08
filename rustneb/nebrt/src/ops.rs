@@ -78,6 +78,22 @@ pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IRes
     }
 
 
+/// Ao membro (método ligado) de um objeto opaco nativo, se existir.
+/// Usado por `member_get_value` e pelo nativo `janela_membro` (nebforge).
+pub fn native_object_member(obj: &Rc<NativeObject>, name: &str) -> Option<Value> {
+    let m = obj.methods.iter().find(|m| m.name == name)?;
+    let (min_args, max_args, f) = (m.min_args, m.max_args, m.f.clone());
+    let obj2 = obj.clone();
+    let nome = name.to_string();
+    Some(Value::Native(Rc::new(move |args| {
+        if args.len() < min_args || args.len() > max_args {
+            let esperado = if min_args == max_args { format!("{}", min_args) } else { format!("{}..{}", min_args, max_args) };
+            return Err(NativeError::typed("Erro de Valor", format!("{}() espera {} argumento(s), recebeu {}", nome, esperado, args.len())));
+        }
+        f(&obj2, args)
+    })))
+}
+
 pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IResult {
         match target {
             Value::SuperInst(inst, parent_class) => {
@@ -233,6 +249,12 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                 }
                 Err(NebError::runtime(format!("A classe '{}' não tem o método estático '{}'", class.name, name), file, Some(pos)))
             }
+            Value::NativeObject(obj) => {
+                match native_object_member(&obj, name) {
+                    Some(v) => Ok(v),
+                    None => Err(NebError::runtime(format!("'{}' não tem o método '{}'", obj.type_name, name), file, Some(pos))),
+                }
+            }
             _ => Err(NebError::runtime(format!("Valor não possui membro '{}'", name), file, Some(pos))),
         }
     }
@@ -275,6 +297,7 @@ fn eq_val_inner(a: &Value, b: &Value, depth: usize) -> bool {
         (Value::NativeClosure(x), Value::NativeClosure(y)) => Rc::ptr_eq(x, y),
         (Value::Module(x), Value::Module(y)) => Rc::ptr_eq(x, y),
         (Value::SuperInst(x, _), Value::SuperInst(y, _)) => Rc::ptr_eq(x, y),
+        (Value::NativeObject(x), Value::NativeObject(y)) => Rc::ptr_eq(x, y),
         _ => false,
     }
 }

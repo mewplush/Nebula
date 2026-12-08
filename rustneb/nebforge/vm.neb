@@ -878,6 +878,9 @@ classe VM
     se ta == "dicionário" entao
       retornar membro_dict(alvo, name, l, c)
     fim
+    se ta == "Janela" então
+      retornar janela_membro(alvo, name)
+    fim
     falha_rt("Valor não possui membro '" + name + "'", l, c)
   fim
 
@@ -1457,6 +1460,8 @@ funcao importar_globais_builtin(g)
   g.vars["variavel_ambiente"] = variavel_ambiente
   g.vars["diretorio_atual"] = diretorio_atual
   g.vars["sair"] = sair
+  g.vars["janela_criar"] = janela_criar
+  g.vars["janela_membro"] = janela_membro
   g.vars["dividir"] = dividir
   g.vars["juntar"] = juntar
   g.vars["limpar"] = limpar

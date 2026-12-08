@@ -12,3 +12,5 @@ path = "src/lib.rs"
 regex = "1"
 # flate2: DEFLATE/zlib puro-Rust (backend miniz_oxide), sem C.
 flate2 = "1"
+# image: decoders PNG/JPEG puros-Rust para a camada janela (sem C).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

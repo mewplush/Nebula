@@ -51,6 +51,7 @@ pub fn install_builtins_into(g: &Env) {
                 Value::Str(_)=>"string", Value::List(_)=>"lista", Value::Dict(_)=>"dicionário",
                 Value::Func(_)|Value::Native(_)|Value::IRClosure(_)|Value::NativeClosure(_)=>"função",
                 Value::Class(_)=>"classe", Value::SuperInst(_,_)=>"super", Value::Module(_)=>"módulo",
+                Value::NativeObject(o)=>{ return Ok(Value::Str(o.type_name.clone())); }
                 Value::Instance(inst)=>{ return Ok(Value::Str(inst.borrow().class.name.clone())); }
             };
             Ok(Value::Str(t.to_string()))
@@ -508,6 +509,9 @@ pub fn install_stdlib_into(g: &Env) {
             for (i, v) in lista.borrow().iter().enumerate() { bs[i] = (as_int(Some(v))? % 256) as u8; }
             Ok(Value::Float(f64::from_bits(u64::from_be_bytes(bs))))
         }));
+
+        // ---- janela (Stage 11.2; objeto opaco, ver janela.rs) ----
+        crate::janela::install_janela_into(g);
 
         // aliases em inglês / nomes alternativos
         g.define("ambiente", g.get("variavel_ambiente").unwrap());

@@ -73,6 +73,7 @@ pub const TAG_CLASS: u32 = 8;
 pub const TAG_INSTANCE: u32 = 9;
 pub const TAG_MODULE: u32 = 10;
 pub const TAG_SUPER: u32 = 11;
+pub const TAG_NATIVE_OBJECT: u32 = 12;
 
 pub const RT_OK: i32 = 0;
 pub const RT_ERR: i32 = 1;
@@ -145,6 +146,7 @@ fn heap_box(v: Value) -> TValue {
         Value::Instance(_) => TAG_INSTANCE,
         Value::Module(_) => TAG_MODULE,
         Value::SuperInst(_, _) => TAG_SUPER,
+        Value::NativeObject(_) => TAG_NATIVE_OBJECT,
     };
     if tag < TAG_STR {
         let bits = match &v {
