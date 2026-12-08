@@ -82,16 +82,16 @@ função codificar(cps)
     se cp < 128 entao
       bytes.colocar(cp)
     senão se cp < 2048 entao
-      bytes.colocar(192 + cp / 64)
+      bytes.colocar(192 + piso(cp / 64))
       bytes.colocar(128 + cp % 64)
     senão se cp < 65536 entao
-      bytes.colocar(224 + cp / 4096)
-      bytes.colocar(128 + (cp / 64) % 64)
+      bytes.colocar(224 + piso(cp / 4096))
+      bytes.colocar(128 + piso(cp / 64) % 64)
       bytes.colocar(128 + cp % 64)
     senão
-      bytes.colocar(240 + cp / 262144)
-      bytes.colocar(128 + (cp / 4096) % 64)
-      bytes.colocar(128 + (cp / 64) % 64)
+      bytes.colocar(240 + piso(cp / 262144))
+      bytes.colocar(128 + piso(cp / 4096) % 64)
+      bytes.colocar(128 + piso(cp / 64) % 64)
       bytes.colocar(128 + cp % 64)
     fim
   fim

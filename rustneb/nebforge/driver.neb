@@ -326,7 +326,7 @@ funcao u64_em(buf, pos)
 fim
 
 funcao payload_v2_ok(buf, pos)
-  declarar j = pos + 23
+  declarar j = pos + 24
   se j + 4 > tamanho(buf) entao
     retornar falso
   fim
@@ -357,7 +357,7 @@ funcao payload_v2_ok(buf, pos)
   se j + prog_len != tamanho(buf) entao
     retornar falso
   fim
-  declarar payload_inicio = pos + 23 + 8
+  declarar payload_inicio = pos + 24 + 8
   declarar checked = concat_bytes(u32_bytes(2), fatia_bytes(buf, payload_inicio, tamanho(buf)))
   retornar fnv1a(checked) == chk
 fim
@@ -373,7 +373,7 @@ funcao fatia_bytes(buf, ini, limite_fim)
 fim
 
 funcao payload_v3_ok(buf, pos)
-  declarar j = pos + 23
+  declarar j = pos + 24
   se j + 4 > tamanho(buf) entao
     retornar falso
   fim
@@ -404,13 +404,13 @@ funcao payload_v3_ok(buf, pos)
   se j + sec_len != tamanho(buf) entao
     retornar falso
   fim
-  declarar payload_inicio3 = pos + 23 + 8
+  declarar payload_inicio3 = pos + 24 + 8
   declarar checked3 = concat_bytes(u32_bytes(3), fatia_bytes(buf, payload_inicio3, tamanho(buf)))
   retornar fnv1a(checked3) == chk
 fim
 
 funcao payload_v1_ok(buf, pos)
-  declarar j = pos + 23
+  declarar j = pos + 24
   se j + 8 > tamanho(buf) entao
     retornar falso
   fim

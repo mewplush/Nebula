@@ -1,8 +1,7 @@
 # nebforge — STATUS
 
-- **Sub-estágio atual:** 8.2 concluído — seguindo p/ 8.3 (autorizado sem
-  aprovações intermediárias)
-- **Branch:** `nebforge` · último commit 8.2: `9db0520`
+- **Sub-estágio atual:** 8.6 concluído (ponto fixo S2==S3) — seguindo p/ 8.7
+- **Branch:** `nebforge`
 
 ## Feito
 
@@ -32,21 +31,37 @@
     colidiam na chave `Pos` do resolver). Agora as posições internas
     são deslocadas pela coluna na string. Golden `test_interp_multi`.
 
+- **8.3**: `resolver.neb` + `lowering.neb` + `irdump.neb` + driver
+  `dumpir.neb`. Dumps de IR byte-idênticos vs `neb build --emit-ir`:
+  123/123 arquivos (incl. _big.neb de 429 KB; NF levou 350 s vs 0,85 s).
+- **8.4**: `bytecode.neb` — emissor NEBVM1 byte-idêntico (96/96
+  comparáveis); floats codificados por aritmética (bits IEEE754).
+  Decisão D1 tomada: **(a) bytecode + stub** — o modo `--build-native`
+  do nebforge emite o payload v2 (bytecode), pois reimplementar o
+  Cranelift em Nebula é inviável; os .exe gerados rodam idênticos.
+- **8.5**: `vm.neb` (interpretador de IR em Nebula) + `loader.neb`
+  (decodificador + descoberta recursiva de módulos) + `driver.neb`
+  (run/build-vm/build-native) + `runprog.neb` (driver de teste com
+  formatação de erros igual ao S0). Diferencial: 102/103 programas
+  idênticos em stdout/stderr/exit (só `prog_argumentos`, argv difere
+  por construção). `.exe` VM gerado pelo NF é byte-idêntico ao do S0.
+- **8.6**: `scripts/bootstrap.{ps1,sh}` — S0→S1→S2→S3 com ponto fixo
+  **S2 == S3 byte-idêntico** verificado (SHA256 igual). O programa
+  compilado é o próprio driver (`runprog.neb`).
+
 ## Próximo
 
-1. **8.3**: resolver + lowering em Nebula, dumps de IR idênticos.
-4. **8.4**: emissor de bytecode byte-idêntico; decisão sua sobre nativo
-   (a/b/c) antes de continuar.
-5. **8.5**: driver (`build/run/check/ir/tokens`), VM em Nebula p/ `run`.
-6. **8.6**: `scripts/bootstrap.{sh,ps1}`, ponto fixo S2==S3.
-7. **8.7**: trusting-trust, seed versionado, BOOTSTRAP.md, CI.
+1. **8.7**: trusting-trust (auditoria do seed), seed versionado,
+   `BOOTSTRAP.md`, CI.
+2. **Stage 9** (autorizado): LSP/linter/extensão VS Code (9.0–9.9),
+   com `docs/LSP_DIFFERENCES.md` e `lsp/STATUS.md`.
 
 ## Questões abertas (aguardando decisão)
 
-- Aprovar F1 (bytes) e F2 (stderr) para 8.1? (únicos bloqueantes)
+- (resolvido) F1/F2 aprovados e feitos em 8.1.
 - G2: workaround com bytes (recomendado) vs. cache de chars em `Value::Str`.
-- D1 (8.4): alvo nativo — bytecode+stub vs. emissor à mão vs. plugin C-ABI.
-  Não decidir antes de 8.4, conforme o roteiro.
+- (resolvido em 8.4) D1 = (a) bytecode+stub: payload v2 nos dois modos
+  de build do nebforge; semântica idêntica, sem reimplementar Cranelift.
 - G3/F6 (spawn): recomendação é **não** fazer; `run` via VM em Nebula (F5).
 
 ## Bugs/limitações conhecidos relevantes ao bootstrap

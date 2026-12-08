@@ -59,8 +59,12 @@ funcao principal()
   declarar args = argumentos()
   declarar resto = []
   declarar inicio = 3
-  se tamanho(args) > 2 e args[2] != "--" entao
-    inicio = 2
+  se tamanho(args) >= 2 e args[1] == "run" entao
+    inicio = 3
+  senao se tamanho(args) >= 4 e args[2] == "--" entao
+    inicio = 3
+  senao
+    inicio = 0
   fim
   declarar i = inicio
   enquanto i < tamanho(args) faca
