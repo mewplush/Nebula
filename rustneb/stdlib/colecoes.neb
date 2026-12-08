@@ -14,27 +14,27 @@ classe Conjunto
     fim
   fim
 
-  funcao adicionar usando (esse, v)
+  funcao adicionar usando (esse, v: qualquer) -> Conjunto
     esse.__itens[v] = verdadeiro
     retornar esse
   fim
 
-  funcao remover usando (esse, v) => apagar(esse.__itens, v)
+  funcao remover usando (esse, v: qualquer) -> booleano => apagar(esse.__itens, v)
 
-  funcao contem usando (esse, v) => esse.__itens.tem(v)
+  funcao contem usando (esse, v: qualquer) -> booleano => esse.__itens.tem(v)
 
-  funcao tamanho usando (esse) => tamanho(esse.__itens)
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens)
 
-  funcao vazio usando (esse) => tamanho(esse.__itens) == 0
+  funcao vazio usando (esse) -> booleano => tamanho(esse.__itens) == 0
 
-  funcao para_lista usando (esse) => chaves(esse.__itens)
+  funcao para_lista usando (esse) -> lista => chaves(esse.__itens)
 
-  funcao limpar usando (esse)
+  funcao limpar usando (esse) -> Conjunto
     esse.__itens = {}
     retornar esse
   fim
 
-  funcao unir usando (esse, alvo)
+  funcao unir usando (esse, alvo: Conjunto) -> Conjunto
     declarar r = Conjunto(esse.para_lista())
     para cada v em alvo.para_lista() faca
       r.adicionar(v)
@@ -42,7 +42,7 @@ classe Conjunto
     retornar r
   fim
 
-  funcao intersecao usando (esse, alvo)
+  funcao intersecao usando (esse, alvo: Conjunto) -> Conjunto
     declarar r = Conjunto([])
     para cada v em esse.para_lista() faca
       se alvo.contem(v) então
@@ -52,7 +52,7 @@ classe Conjunto
     retornar r
   fim
 
-  funcao diferenca usando (esse, alvo)
+  funcao diferenca usando (esse, alvo: Conjunto) -> Conjunto
     declarar r = Conjunto([])
     para cada v em esse.para_lista() faca
       se nao alvo.contem(v) então
@@ -62,7 +62,7 @@ classe Conjunto
     retornar r
   fim
 
-  funcao igual_a usando (esse, alvo)
+  funcao igual_a usando (esse, alvo: Conjunto) -> booleano
     se esse.tamanho() != alvo.tamanho() então
       retornar falso
     fim
@@ -74,34 +74,34 @@ classe Conjunto
     retornar verdadeiro
   fim
 
-  funcao texto usando (esse) => texto(esse.para_lista())
+  funcao texto usando (esse) -> texto => texto(esse.para_lista())
 fim
 
 # Pilha (ultimo entra, primeiro sai).
 classe Pilha
-  construtor(esse, inicial = [])
+  construtor(esse, inicial: lista = [])
     esse.__itens = fatiar(inicial, 0)
   fim
 
-  funcao empurrar usando (esse, v)
+  funcao empurrar usando (esse, v: qualquer) -> Pilha
     esse.__itens.colocar(v)
     retornar esse
   fim
 
-  funcao retirar usando (esse)
+  funcao retirar usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Pilha vazia"
     retornar esse.__itens.estourar()
   fim
 
-  funcao topo usando (esse)
+  funcao topo usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Pilha vazia"
     retornar esse.__itens[esse.__itens.tamanho() - 1]
   fim
 
-  funcao tamanho usando (esse) => esse.__itens.tamanho()
-  funcao vazia usando (esse) => esse.__itens.tamanho() == 0
-  funcao para_lista usando (esse) => fatiar(esse.__itens, 0)
-  funcao limpar usando (esse)
+  funcao tamanho usando (esse) -> inteiro => esse.__itens.tamanho()
+  funcao vazia usando (esse) -> booleano => esse.__itens.tamanho() == 0
+  funcao para_lista usando (esse) -> lista => fatiar(esse.__itens, 0)
+  funcao limpar usando (esse) -> Pilha
     esse.__itens = []
     retornar esse
   fim
@@ -114,12 +114,12 @@ classe Fila
     esse.__inicio = 0
   fim
 
-  funcao entrar usando (esse, v)
+  funcao entrar usando (esse, v: qualquer) -> Fila
     esse.__itens.colocar(v)
     retornar esse
   fim
 
-  funcao sair usando (esse)
+  funcao sair usando (esse) -> qualquer
     conferir esse.tamanho() > 0 usando "Erro de Valor" detalhes "Fila vazia"
     declarar v = esse.__itens[esse.__inicio]
     esse.__inicio = esse.__inicio + 1
@@ -130,14 +130,14 @@ classe Fila
     retornar v
   fim
 
-  funcao frente usando (esse)
+  funcao frente usando (esse) -> qualquer
     conferir esse.tamanho() > 0 usando "Erro de Valor" detalhes "Fila vazia"
     retornar esse.__itens[esse.__inicio]
   fim
 
-  funcao tamanho usando (esse) => tamanho(esse.__itens) - esse.__inicio
-  funcao vazia usando (esse) => esse.tamanho() == 0
-  funcao para_lista usando (esse) => fatiar(esse.__itens, esse.__inicio)
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens) - esse.__inicio
+  funcao vazia usando (esse) -> booleano => esse.tamanho() == 0
+  funcao para_lista usando (esse) -> lista => fatiar(esse.__itens, esse.__inicio)
 fim
 
 # Deque (fila de duas pontas).
@@ -146,40 +146,40 @@ classe Deque
     esse.__itens = fatiar(inicial, 0)
   fim
 
-  funcao adicionar_direita usando (esse, v)
+  funcao adicionar_direita usando (esse, v: qualquer) -> Deque
     esse.__itens.colocar(v)
     retornar esse
   fim
 
-  funcao adicionar_esquerda usando (esse, v)
+  funcao adicionar_esquerda usando (esse, v: qualquer) -> Deque
     inserir(esse.__itens, 0, v)
     retornar esse
   fim
 
-  funcao remover_direita usando (esse)
+  funcao remover_direita usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Deque vazio"
     retornar esse.__itens.estourar()
   fim
 
-  funcao remover_esquerda usando (esse)
+  funcao remover_esquerda usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Deque vazio"
     retornar esse.__itens.estourar(0)
   fim
 
-  funcao direita usando (esse)
+  funcao direita usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Deque vazio"
     retornar esse.__itens[esse.__itens.tamanho() - 1]
   fim
 
-  funcao esquerda usando (esse)
+  funcao esquerda usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "Deque vazio"
     retornar esse.__itens[0]
   fim
 
-  funcao tamanho usando (esse) => esse.__itens.tamanho()
-  funcao vazio usando (esse) => esse.__itens.tamanho() == 0
-  funcao para_lista usando (esse) => fatiar(esse.__itens, 0)
-  funcao limpar usando (esse)
+  funcao tamanho usando (esse) -> inteiro => esse.__itens.tamanho()
+  funcao vazio usando (esse) -> booleano => esse.__itens.tamanho() == 0
+  funcao para_lista usando (esse) -> lista => fatiar(esse.__itens, 0)
+  funcao limpar usando (esse) -> Deque
     esse.__itens = []
     retornar esse
   fim
@@ -230,13 +230,13 @@ classe FilaDePrioridade
     fim
   fim
 
-  funcao entrar usando (esse, v)
+  funcao entrar usando (esse, v: qualquer) -> FilaDePrioridade
     esse.__itens.colocar(v)
     esse._subir(tamanho(esse.__itens) - 1)
     retornar esse
   fim
 
-  funcao sair usando (esse)
+  funcao sair usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "FilaDePrioridade vazia"
     declarar topo = esse.__itens[0]
     declarar ultimo = esse.__itens.estourar()
@@ -247,13 +247,13 @@ classe FilaDePrioridade
     retornar topo
   fim
 
-  funcao frente usando (esse)
+  funcao frente usando (esse) -> qualquer
     conferir esse.__itens.tamanho() > 0 usando "Erro de Valor" detalhes "FilaDePrioridade vazia"
     retornar esse.__itens[0]
   fim
 
-  funcao tamanho usando (esse) => esse.__itens.tamanho()
-  funcao vazia usando (esse) => esse.__itens.tamanho() == 0
+  funcao tamanho usando (esse) -> inteiro => esse.__itens.tamanho()
+  funcao vazia usando (esse) -> booleano => esse.__itens.tamanho() == 0
 fim
 
 # Mapa que lembra a ordem de definicao das chaves.
@@ -263,7 +263,7 @@ classe MapaOrdenado
     esse.__ordem = []
   fim
 
-  funcao definir usando (esse, chave, valor)
+  funcao definir usando (esse, chave: qualquer, valor: qualquer) -> MapaOrdenado
     se nao esse.__valores.tem(chave) então
       esse.__ordem.colocar(chave)
     fim
@@ -271,18 +271,18 @@ classe MapaOrdenado
     retornar esse
   fim
 
-  funcao obter_ou usando (esse, chave, padrao = nulo)
+  funcao obter_ou usando (esse, chave: qualquer, padrao: qualquer = nulo) -> qualquer
     se esse.__valores.tem(chave) então
       retornar esse.__valores[chave]
     fim
     retornar padrao
   fim
 
-  funcao obter usando (esse, chave) => esse.obter_ou(chave)
+  funcao obter usando (esse, chave: qualquer) -> qualquer => esse.obter_ou(chave)
 
-  funcao tem usando (esse, chave) => esse.__valores.tem(chave)
+  funcao tem usando (esse, chave: qualquer) -> booleano => esse.__valores.tem(chave)
 
-  funcao remover usando (esse, chave)
+  funcao remover usando (esse, chave: qualquer) -> booleano
     se nao esse.__valores.tem(chave) então
       retornar falso
     fim
@@ -297,9 +297,9 @@ classe MapaOrdenado
     retornar verdadeiro
   fim
 
-  funcao chaves usando (esse) => fatiar(esse.__ordem, 0)
+  funcao chaves usando (esse) -> lista => fatiar(esse.__ordem, 0)
 
-  funcao valores usando (esse)
+  funcao valores usando (esse) -> lista
     declarar r = []
     para cada c em esse.__ordem faca
       r.colocar(esse.__valores[c])
@@ -307,7 +307,7 @@ classe MapaOrdenado
     retornar r
   fim
 
-  funcao itens usando (esse)
+  funcao itens usando (esse) -> lista
     declarar r = []
     para cada c em esse.__ordem faca
       r.colocar([c, esse.__valores[c]])
@@ -315,16 +315,16 @@ classe MapaOrdenado
     retornar r
   fim
 
-  funcao tamanho usando (esse) => tamanho(esse.__ordem)
-  funcao vazio usando (esse) => tamanho(esse.__ordem) == 0
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__ordem)
+  funcao vazio usando (esse) -> booleano => tamanho(esse.__ordem) == 0
 
-  funcao limpar usando (esse)
+  funcao limpar usando (esse) -> MapaOrdenado
     esse.__valores = {}
     esse.__ordem = []
     retornar esse
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     declarar r = ConstrutorDeTexto()
     r.adicionar("{")
     declarar primeiro = verdadeiro
@@ -346,7 +346,7 @@ classe Contador
     esse.__contas = {}
   fim
 
-  funcao adicionar usando (esse, item, n = 1)
+  funcao adicionar usando (esse, item: qualquer, n: inteiro = 1) -> Contador
     conferir n >= 0 usando "Erro de Valor" detalhes "Contador: quantidade não pode ser negativa"
     declarar atual = 0
     se esse.__contas.tem(item) então
@@ -361,14 +361,14 @@ classe Contador
     retornar esse
   fim
 
-  funcao contar usando (esse, item)
+  funcao contar usando (esse, item: qualquer) -> inteiro
     se esse.__contas.tem(item) então
       retornar esse.__contas[item]
     fim
     retornar 0
   fim
 
-  funcao remover usando (esse, item, n = 1)
+  funcao remover usando (esse, item: qualquer, n: inteiro = 1) -> Contador
     conferir n >= 0 usando "Erro de Valor" detalhes "Contador: quantidade não pode ser negativa"
     declarar novo = esse.contar(item) - n
     se novo <= 0 então
@@ -379,7 +379,7 @@ classe Contador
     retornar esse
   fim
 
-  funcao itens_por_contagem usando (esse)
+  funcao itens_por_contagem usando (esse) -> lista
     declarar pares = []
     para cada c em chaves(esse.__contas) faca
       pares.colocar([c, esse.__contas[c]])
@@ -400,7 +400,7 @@ classe Contador
     retornar pares
   fim
 
-  funcao mais_comum usando (esse)
+  funcao mais_comum usando (esse) -> lista?
     declarar pares = esse.itens_por_contagem()
     se tamanho(pares) == 0 então
       retornar nulo
@@ -408,9 +408,9 @@ classe Contador
     retornar pares[0]
   fim
 
-  funcao tamanho usando (esse) => tamanho(esse.__contas)
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__contas)
 
-  funcao total usando (esse)
+  funcao total usando (esse) -> inteiro
     declarar t = 0
     para cada c em valores(esse.__contas) faca
       t = t + c
@@ -418,12 +418,12 @@ classe Contador
     retornar t
   fim
 
-  funcao texto usando (esse) => texto(esse.itens_por_contagem())
+  funcao texto usando (esse) -> texto => texto(esse.itens_por_contagem())
 fim
 
 # Matriz densa (lista de linhas retangulares).
 classe Matriz
-  construtor(esse, linhas)
+  construtor(esse, linhas: lista)
     conferir tipo(linhas) == "lista" usando "Erro de Valor" detalhes "Matriz: linhas precisa ser uma lista"
     declarar cols = 0
     declarar primeira = verdadeiro
@@ -443,7 +443,7 @@ classe Matriz
     esse.__cols = cols
   fim
 
-  estatico funcao zeros usando (nlinhas, ncolunas)
+  estatico funcao zeros usando (nlinhas: inteiro, ncolunas: inteiro) -> Matriz
     declarar linhas = []
     declarar i = 0
     enquanto i < nlinhas faca
@@ -459,7 +459,7 @@ classe Matriz
     retornar Matriz(linhas)
   fim
 
-  estatico funcao identidade usando (n)
+  estatico funcao identidade usando (n: inteiro) -> Matriz
     declarar m = Matriz.zeros(n, n)
     declarar i = 0
     enquanto i < n faca
@@ -473,26 +473,26 @@ classe Matriz
     conferir i >= 0 e i < tamanho(esse.__linhas) e j >= 0 e j < esse.__cols usando "Erro de Índice" detalhes "Matriz: índice fora da matriz"
   fim
 
-  funcao obter usando (esse, i, j)
+  funcao obter usando (esse, i: inteiro, j: inteiro) -> qualquer
     esse._checar(i, j)
     retornar esse.__linhas[i][j]
   fim
 
-  funcao definir usando (esse, i, j, v)
+  funcao definir usando (esse, i: inteiro, j: inteiro, v: qualquer) -> Matriz
     esse._checar(i, j)
     esse.__linhas[i][j] = v
     retornar esse
   fim
 
-  funcao dimensoes usando (esse) => [tamanho(esse.__linhas), esse.__cols]
-  funcao nlinhas usando (esse) => tamanho(esse.__linhas)
-  funcao ncolunas usando (esse) => esse.__cols
+  funcao dimensoes usando (esse) -> lista => [tamanho(esse.__linhas), esse.__cols]
+  funcao nlinhas usando (esse) -> inteiro => tamanho(esse.__linhas)
+  funcao ncolunas usando (esse) -> inteiro => esse.__cols
 
   funcao _mesmas_dimensoes usando (esse, outra)
     conferir esse.nlinhas() == outra.nlinhas() e esse.ncolunas() == outra.ncolunas() usando "Erro de Valor" detalhes "Matriz: dimensões incompatíveis"
   fim
 
-  funcao somar usando (esse, outra)
+  funcao somar usando (esse, outra: Matriz) -> Matriz
     esse._mesmas_dimensoes(outra)
     declarar linhas = []
     declarar i = 0
@@ -509,7 +509,7 @@ classe Matriz
     retornar Matriz(linhas)
   fim
 
-  funcao multiplicar usando (esse, outra)
+  funcao multiplicar usando (esse, outra: Matriz) -> Matriz
     conferir esse.ncolunas() == outra.nlinhas() usando "Erro de Valor" detalhes "Matriz: dimensões incompatíveis para multiplicar"
     declarar linhas = []
     declarar i = 0
@@ -532,7 +532,7 @@ classe Matriz
     retornar Matriz(linhas)
   fim
 
-  funcao transpor usando (esse)
+  funcao transpor usando (esse) -> Matriz
     declarar linhas = []
     declarar j = 0
     enquanto j < esse.ncolunas() faca
@@ -548,7 +548,7 @@ classe Matriz
     retornar Matriz(linhas)
   fim
 
-  funcao igual_a usando (esse, outra)
+  funcao igual_a usando (esse, outra: Matriz) -> booleano
     se tipo(outra) != "Matriz" então
       retornar falso
     fim
@@ -569,7 +569,7 @@ classe Matriz
     retornar verdadeiro
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     declarar linhas = []
     para cada linha em esse.__linhas faca
       linhas.colocar(texto(linha))
@@ -580,7 +580,7 @@ fim
 
 # Utilitarios estaticos sobre listas (devolvem listas novas).
 classe Colecoes
-  estatico funcao mapear usando (lista, f)
+  estatico funcao mapear usando (lista: lista, f: função) -> lista
     declarar r = []
     para cada x em lista faca
       r.colocar(f(x))
@@ -588,7 +588,7 @@ classe Colecoes
     retornar r
   fim
 
-  estatico funcao filtrar usando (lista, f)
+  estatico funcao filtrar usando (lista: lista, f: função) -> lista
     declarar r = []
     para cada x em lista faca
       se f(x) então
@@ -598,7 +598,7 @@ classe Colecoes
     retornar r
   fim
 
-  estatico funcao reduzir usando (lista, f, inicial)
+  estatico funcao reduzir usando (lista: lista, f: função, inicial: qualquer) -> qualquer
     declarar acc = inicial
     para cada x em lista faca
       acc = f(acc, x)
@@ -606,7 +606,7 @@ classe Colecoes
     retornar acc
   fim
 
-  estatico funcao zip usando (a, b)
+  estatico funcao zip usando (a: lista, b: lista) -> lista
     declarar n = tamanho(a)
     se tamanho(b) < n então
       n = tamanho(b)
@@ -620,7 +620,7 @@ classe Colecoes
     retornar r
   fim
 
-  estatico funcao unico usando (lista)
+  estatico funcao unico usando (lista: lista) -> lista
     declarar vistos = Conjunto([])
     declarar r = []
     para cada x em lista faca
@@ -632,7 +632,7 @@ classe Colecoes
     retornar r
   fim
 
-  estatico funcao todos usando (lista, f)
+  estatico funcao todos usando (lista: lista, f: função) -> booleano
     para cada x em lista faca
       se nao f(x) então
         retornar falso
@@ -641,7 +641,7 @@ classe Colecoes
     retornar verdadeiro
   fim
 
-  estatico funcao algum usando (lista, f)
+  estatico funcao algum usando (lista: lista, f: função) -> booleano
     para cada x em lista faca
       se f(x) então
         retornar verdadeiro
@@ -651,7 +651,7 @@ classe Colecoes
   fim
 
   # Copia ordenada pelo comparador cmp(a, b) (negativo se a vem antes).
-  estatico funcao ordenar_com usando (lista, cmp)
+  estatico funcao ordenar_com usando (lista: lista, cmp: função) -> lista
     declarar r = fatiar(lista, 0)
     declarar i = 1
     enquanto i < tamanho(r) faca

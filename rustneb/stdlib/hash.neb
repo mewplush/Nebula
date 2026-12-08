@@ -3,9 +3,9 @@ importar Bytes de bytes
 # neblib 0.1.0 — hash: SHA-256 e FNV-1a 32 em Nebula (Tier 4, desde 0.1.0)
 # Incremental: acumula os bytes e finaliza sobre o todo (simples e correto).
 
-funcao _m32 usando (x) => x % 4294967296
+funcao _m32 usando (x: inteiro) -> inteiro => x % 4294967296
 
-funcao _pow2 usando (n)
+funcao _pow2 usando (n: inteiro) -> inteiro
   declarar r = 1
   declarar i = 0
   enquanto i < n faca
@@ -15,11 +15,11 @@ funcao _pow2 usando (n)
   retornar r
 fim
 
-funcao _rotr usando (x, n)
+funcao _rotr usando (x: inteiro, n: inteiro) -> inteiro
   retornar _m32(deslocar_direita(x, n) + deslocar_esquerda(x % _pow2(n), 32 - n))
 fim
 
-funcao _utf8_bytes usando (s)
+funcao _utf8_bytes usando (s: texto) -> lista
   declarar r = []
   para cada c em s faca
     declarar cp = codigo_char(c)
@@ -42,7 +42,7 @@ funcao _utf8_bytes usando (s)
   retornar r
 fim
 
-funcao _sha256_hex usando (bytes)
+funcao _sha256_hex usando (bytes: lista) -> texto
   declarar H = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
   declarar K = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
   declarar msg = fatiar(bytes, 0)
@@ -127,7 +127,7 @@ funcao _sha256_hex usando (bytes)
   retornar saida
 fim
 
-funcao _fnv1a_hex usando (bytes)
+funcao _fnv1a_hex usando (bytes: lista) -> texto
   declarar h = 2166136261
   para cada b em bytes faca
     h = _m32(bit_ou_exclusivo(h, b) * 16777619 % 4294967296)
@@ -143,13 +143,13 @@ funcao _fnv1a_hex usando (bytes)
 fim
 
 classe Hasher
-  construtor(esse, algoritmo = "sha256")
+  construtor(esse, algoritmo: texto = "sha256")
     conferir algoritmo == "sha256" ou algoritmo == "fnv1a" usando "Erro de Valor" detalhes "Hasher: algoritmo desconhecido '${algoritmo}'"
     esse.__algoritmo = algoritmo
     esse.__bytes = []
   fim
 
-  funcao atualizar usando (esse, dados)
+  funcao atualizar usando (esse, dados: qualquer) -> Hasher
     se tipo(dados) == "string" então
       para cada b em _utf8_bytes(dados) faca
         esse.__bytes.colocar(b)
@@ -162,13 +162,13 @@ classe Hasher
     retornar esse
   fim
 
-  funcao finalizar_hex usando (esse)
+  funcao finalizar_hex usando (esse) -> texto
     se esse.__algoritmo == "fnv1a" então
       retornar _fnv1a_hex(esse.__bytes)
     fim
     retornar _sha256_hex(esse.__bytes)
   fim
 
-  estatico funcao sha256 usando (s) => Hasher("sha256").atualizar(s).finalizar_hex()
-  estatico funcao fnv1a usando (s) => Hasher("fnv1a").atualizar(s).finalizar_hex()
+  estatico funcao sha256 usando (s: texto) -> texto => Hasher("sha256").atualizar(s).finalizar_hex()
+  estatico funcao fnv1a usando (s: texto) -> texto => Hasher("fnv1a").atualizar(s).finalizar_hex()
 fim

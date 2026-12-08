@@ -2,27 +2,27 @@
 # Padrao invalido levanta "Erro de Valor" na construcao.
 
 classe Casamento
-  construtor(esse, dados)
+  construtor(esse, dados: dicionário)
     esse.inicio = dados["inicio"]
     esse.fim = dados["fim"]
     esse.texto = dados["texto"]
     esse.__grupos = dados["grupos"]
   fim
 
-  funcao grupo usando (esse, n = 0) => esse.__grupos[n]
+  funcao grupo usando (esse, n: inteiro = 0) -> texto? => esse.__grupos[n]
 
-  funcao todos_grupos usando (esse) => fatiar(esse.__grupos, 0)
+  funcao todos_grupos usando (esse) -> lista => fatiar(esse.__grupos, 0)
 fim
 
 classe Regex
-  construtor(esse, padrao)
+  construtor(esse, padrao: texto)
     regex_compilar(padrao)
     esse.padrao = padrao
   fim
 
-  funcao testar usando (esse, texto) => regex_testar(esse.padrao, texto)
+  funcao testar usando (esse, texto: texto) -> booleano => regex_testar(esse.padrao, texto)
 
-  funcao buscar usando (esse, texto)
+  funcao buscar usando (esse, texto: texto) -> Casamento?
     declarar d = regex_buscar(esse.padrao, texto)
     se d == nulo então
       retornar nulo
@@ -30,7 +30,7 @@ classe Regex
     retornar Casamento(d)
   fim
 
-  funcao buscar_todas usando (esse, texto)
+  funcao buscar_todas usando (esse, texto: texto) -> lista
     declarar r = []
     para cada d em regex_buscar_todas(esse.padrao, texto) faca
       r.colocar(Casamento(d))
@@ -38,7 +38,7 @@ classe Regex
     retornar r
   fim
 
-  funcao substituir usando (esse, texto, reposicao)
+  funcao substituir usando (esse, texto: texto, reposicao: texto) -> texto
     retornar regex_substituir(esse.padrao, texto, reposicao)
   fim
 fim

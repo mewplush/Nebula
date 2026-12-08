@@ -2,45 +2,45 @@
 # O relogio e nativo (agora_millis/monotonico_millis); datas sao UTC.
 
 classe Duracao
-  construtor(esse, millis)
+  construtor(esse, millis: inteiro)
     esse.__ms = inteiro(millis)
   fim
 
-  estatico funcao de_segundos usando (s) => Duracao(inteiro(s * 1000))
-  estatico funcao de_minutos usando (s) => Duracao(inteiro(s * 60000))
-  estatico funcao de_horas usando (h) => Duracao(inteiro(h * 3600000))
+  estatico funcao de_segundos usando (s: numero) -> Duracao => Duracao(inteiro(s * 1000))
+  estatico funcao de_minutos usando (s: numero) -> Duracao => Duracao(inteiro(s * 60000))
+  estatico funcao de_horas usando (h: numero) -> Duracao => Duracao(inteiro(h * 3600000))
 
-  funcao millis usando (esse) => esse.__ms
-  funcao segundos usando (esse) => esse.__ms / 1000
+  funcao millis usando (esse) -> inteiro => esse.__ms
+  funcao segundos usando (esse) -> real => esse.__ms / 1000
 
-  funcao somar usando (esse, outra) => Duracao(esse.__ms + outra.millis())
+  funcao somar usando (esse, outra: Duracao) -> Duracao => Duracao(esse.__ms + outra.millis())
 
-  funcao texto usando (esse) => texto(esse.__ms) + "ms"
+  funcao texto usando (esse) -> texto => texto(esse.__ms) + "ms"
 fim
 
 classe Instante
-  construtor(esse, millis)
+  construtor(esse, millis: inteiro)
     esse.__ms = inteiro(millis)
   fim
 
-  estatico funcao agora usando () => Instante(agora_millis())
+  estatico funcao agora usando () -> Instante => Instante(agora_millis())
 
-  funcao millis usando (esse) => esse.__ms
+  funcao millis usando (esse) -> inteiro => esse.__ms
 
-  funcao adicionar usando (esse, duracao) => Instante(esse.__ms + duracao.millis())
+  funcao adicionar usando (esse, duracao: Duracao) -> Instante => Instante(esse.__ms + duracao.millis())
 
-  funcao diferenca usando (esse, alvo) => Duracao(esse.__ms - alvo.millis())
+  funcao diferenca usando (esse, alvo: Instante) -> Duracao => Duracao(esse.__ms - alvo.millis())
 
-  funcao antes_de usando (esse, alvo) => esse.__ms < alvo.millis()
-  funcao depois_de usando (esse, alvo) => esse.__ms > alvo.millis()
-  funcao igual_a usando (esse, alvo) => esse.__ms == alvo.millis()
+  funcao antes_de usando (esse, alvo: Instante) -> booleano => esse.__ms < alvo.millis()
+  funcao depois_de usando (esse, alvo: Instante) -> booleano => esse.__ms > alvo.millis()
+  funcao igual_a usando (esse, alvo: Instante) -> booleano => esse.__ms == alvo.millis()
 
-  funcao data_hora usando (esse) => DataHora.de_millis(esse.__ms)
+  funcao data_hora usando (esse) -> DataHora => DataHora.de_millis(esse.__ms)
 
-  funcao texto usando (esse) => esse.data_hora().texto()
+  funcao texto usando (esse) -> texto => esse.data_hora().texto()
 fim
 
-funcao _pad2 usando (n)
+funcao _pad2 usando (n: inteiro) -> texto
   se n < 10 então
     retornar "0" + texto(n)
   fim
@@ -49,7 +49,7 @@ fim
 
 # Data/hora civil (UTC) derivada de millis desde a epoca Unix.
 classe DataHora
-  construtor(esse, ano, mes, dia, hora, minuto, segundo)
+  construtor(esse, ano: inteiro, mes: inteiro, dia: inteiro, hora: inteiro, minuto: inteiro, segundo: inteiro)
     esse.ano = ano
     esse.mes = mes
     esse.dia = dia
@@ -58,9 +58,9 @@ classe DataHora
     esse.segundo = segundo
   fim
 
-  estatico funcao agora usando () => Instante.agora().data_hora()
+  estatico funcao agora usando () -> DataHora => Instante.agora().data_hora()
 
-  estatico funcao de_millis usando (ms)
+  estatico funcao de_millis usando (ms: inteiro) -> DataHora
     conferir ms >= 0 usando "Erro de Valor" detalhes "DataHora: millis negativo"
     declarar total_s = inteiro(ms / 1000)
     declarar hora = inteiro(total_s / 3600) % 24
@@ -87,7 +87,7 @@ classe DataHora
     retornar DataHora(ano, mes, dia, hora, minuto, segundo)
   fim
 
-  funcao para_millis usando (esse)
+  funcao para_millis usando (esse) -> inteiro
     declarar y = esse.ano
     se esse.mes <= 2 então
       y = y - 1
@@ -107,14 +107,14 @@ classe DataHora
     retornar ((dias * 24 + esse.hora) * 60 + esse.minuto) * 60000 + esse.segundo * 1000
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     retornar texto(esse.ano) + "-" + _pad2(esse.mes) + "-" + _pad2(esse.dia) + " " + _pad2(esse.hora) + ":" + _pad2(esse.minuto) + ":" + _pad2(esse.segundo)
   fim
 fim
 
 classe Tempo
-  estatico funcao agora usando () => Instante.agora()
-  estatico funcao monotonico usando () => monotonico_millis()
-  estatico funcao esperar usando (ms) => esperar_millis(ms)
-  estatico funcao dormir usando (duracao) => esperar_millis(duracao.millis())
+  estatico funcao agora usando () -> Instante => Instante.agora()
+  estatico funcao monotonico usando () -> inteiro => monotonico_millis()
+  estatico funcao esperar usando (ms: inteiro) -> nulo => esperar_millis(ms)
+  estatico funcao dormir usando (duracao: Duracao) -> nulo => esperar_millis(duracao.millis())
 fim

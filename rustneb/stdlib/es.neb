@@ -1,11 +1,11 @@
 # neblib 0.1.0 — es: entrada e saida (Tier 2, desde 0.1.0)
 
 classe Es
-  estatico funcao escrever usando (s) => escrever(s)
-  estatico funcao escrever_linha usando (s) => falar(s)
-  estatico funcao escrever_erro usando (s) => escrever_erro(s)
-  estatico funcao entrada usando () => entrada()
-  estatico funcao perguntar usando (prompt = "")
+  estatico funcao escrever usando (s: texto) -> nulo => escrever(s)
+  estatico funcao escrever_linha usando (s: texto) -> nulo => falar(s)
+  estatico funcao escrever_erro usando (s: texto) -> nulo => escrever_erro(s)
+  estatico funcao entrada usando () -> texto => entrada()
+  estatico funcao perguntar usando (prompt: texto = "") -> texto
     escrever(prompt)
     retornar entrada()
   fim
@@ -13,12 +13,12 @@ fim
 
 # Leitor de linhas sobre lista/texto/arquivo (EOF devolve nulo).
 classe LeitorDeLinhas
-  construtor(esse, linhas)
+  construtor(esse, linhas: lista)
     esse.__linhas = fatiar(linhas, 0)
     esse.__pos = 0
   fim
 
-  estatico funcao de_texto usando (s)
+  estatico funcao de_texto usando (s: texto) -> LeitorDeLinhas
     declarar partes = dividir(s, "\n")
     se tamanho(partes) > 0 e partes[tamanho(partes) - 1] == "" então
       partes = fatiar(partes, 0, tamanho(partes) - 1)
@@ -26,11 +26,11 @@ classe LeitorDeLinhas
     retornar LeitorDeLinhas(partes)
   fim
 
-  estatico funcao de_arquivo usando (caminho)
+  estatico funcao de_arquivo usando (caminho: texto) -> LeitorDeLinhas
     retornar LeitorDeLinhas.de_texto(ler_arquivo(caminho))
   fim
 
-  funcao ler_linha usando (esse)
+  funcao ler_linha usando (esse) -> texto?
     se esse.__pos >= tamanho(esse.__linhas) então
       retornar nulo
     fim
@@ -39,16 +39,16 @@ classe LeitorDeLinhas
     retornar l
   fim
 
-  funcao restantes usando (esse) => tamanho(esse.__linhas) - esse.__pos
-  funcao no_fim usando (esse) => esse.restantes() == 0
+  funcao restantes usando (esse) -> inteiro => tamanho(esse.__linhas) - esse.__pos
+  funcao no_fim usando (esse) -> booleano => esse.restantes() == 0
 
-  funcao ler_todas usando (esse)
+  funcao ler_todas usando (esse) -> lista
     declarar r = fatiar(esse.__linhas, esse.__pos)
     esse.__pos = tamanho(esse.__linhas)
     retornar r
   fim
 
-  funcao reiniciar usando (esse)
+  funcao reiniciar usando (esse) -> LeitorDeLinhas
     esse.__pos = 0
     retornar esse
   fim

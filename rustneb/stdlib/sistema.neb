@@ -1,9 +1,9 @@
 # neblib 0.1.0 — sistema: ambiente e plataforma (Tier 2, desde 0.1.0)
 
 classe Sistema
-  estatico funcao argumentos usando () => argumentos()
+  estatico funcao argumentos usando () -> lista => argumentos()
 
-  estatico funcao variavel usando (nome, padrao = nulo)
+  estatico funcao variavel usando (nome: texto, padrao: qualquer = nulo) -> qualquer
     declarar v = variavel_ambiente(nome)
     se v == nulo então
       retornar padrao
@@ -11,13 +11,13 @@ classe Sistema
     retornar v
   fim
 
-  estatico funcao definir_variavel usando (nome, valor)
+  estatico funcao definir_variavel usando (nome: texto, valor: qualquer) -> nulo
     definir_variavel_ambiente(nome, valor)
   fim
 
-  estatico funcao operacional usando () => sistema_operacional()
-  estatico funcao arquitetura usando () => arquitetura()
-  estatico funcao diretorio_atual usando () => diretorio_atual()
+  estatico funcao operacional usando () -> texto => sistema_operacional()
+  estatico funcao arquitetura usando () -> texto => arquitetura()
+  estatico funcao diretorio_atual usando () -> texto => diretorio_atual()
 
-  estatico funcao sair usando (codigo = 0) => sair(codigo)
+  estatico funcao sair usando (codigo: inteiro = 0) -> nulo => sair(codigo)
 fim

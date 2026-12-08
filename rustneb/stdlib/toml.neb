@@ -3,7 +3,7 @@
 # basicas e literais, inteiros, reais, booleanos, listas e dicts inline
 # (um nivel de aninhamento prático). Datas ficam como texto.
 
-funcao _toml_cortar_comentario usando (s)
+funcao _toml_cortar_comentario usando (s: texto) -> texto
   declarar em_str = falso
   declarar aspas = ""
   declarar i = 0
@@ -26,7 +26,7 @@ funcao _toml_cortar_comentario usando (s)
   retornar s
 fim
 
-funcao _toml_dividir_topo usando (s)
+funcao _toml_dividir_topo usando (s: texto) -> lista
   declarar partes = []
   declarar atual = ""
   declarar prof = 0
@@ -67,7 +67,7 @@ funcao _toml_dividir_topo usando (s)
   retornar partes
 fim
 
-funcao _toml_valor usando (s)
+funcao _toml_valor usando (s: texto) -> qualquer
   declarar t = limpar(s)
   se subtexto(t, 0, 1) == "\"" então
     declarar r = ""
@@ -134,7 +134,7 @@ funcao _toml_valor usando (s)
   retornar inteiro(t)
 fim
 
-funcao _toml_navegar usando (raiz, caminho)
+funcao _toml_navegar usando (raiz: dicionário, caminho: texto) -> dicionário
   declarar atual = raiz
   para cada parte em dividir(caminho, ".") faca
     declarar chave = limpar(parte)
@@ -146,7 +146,7 @@ funcao _toml_navegar usando (raiz, caminho)
   retornar atual
 fim
 
-funcao _toml_escrever_valor usando (v)
+funcao _toml_escrever_valor usando (v: qualquer) -> texto
   declarar t = tipo(v)
   se t == "string" então
     declarar r = "\""
@@ -189,7 +189,7 @@ funcao _toml_escrever_valor usando (v)
   retornar texto(v)
 fim
 
-funcao _toml_escrever_secao usando (dict, prefixo, linhas)
+funcao _toml_escrever_secao usando (dict: dicionário, prefixo: texto, linhas: lista) -> nulo
   para cada chave em chaves(dict) faca
     declarar v = dict[chave]
     se tipo(v) != "dicionário" então
@@ -210,7 +210,7 @@ funcao _toml_escrever_secao usando (dict, prefixo, linhas)
 fim
 
 classe Toml
-  estatico funcao analisar usando (s)
+  estatico funcao analisar usando (s: texto) -> dicionário
     declarar raiz = {}
     declarar atual = raiz
     para cada linha0 em dividir(s, "\n") faca
@@ -234,7 +234,7 @@ classe Toml
     retornar raiz
   fim
 
-  estatico funcao texto_de usando (d)
+  estatico funcao texto_de usando (d: dicionário) -> texto
     conferir tipo(d) == "dicionário" usando "Erro de Valor" detalhes "Toml.texto_de: esperado dicionário"
     declarar linhas = []
     _toml_escrever_secao(d, "", linhas)

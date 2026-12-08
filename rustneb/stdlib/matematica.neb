@@ -7,29 +7,29 @@ declarar constante E = 2.718281828459045
 
 classe Matematica
   # Delegam aos nativos numéricos existentes.
-  estatico funcao piso usando (x) => piso(x)
-  estatico funcao teto usando (x) => teto(x)
-  estatico funcao arredondar usando (x) => arredondar(x)
-  estatico funcao absoluto usando (x) => absoluto(x)
-  estatico funcao raiz_quadrada usando (x) => raiz_quadrada(x)
-  estatico funcao seno usando (x) => seno(x)
-  estatico funcao cosseno usando (x) => cosseno(x)
-  estatico funcao tangente usando (x) => tangente(x)
-  estatico funcao arco_seno usando (x) => arco_seno(x)
-  estatico funcao arco_cosseno usando (x) => arco_cosseno(x)
-  estatico funcao arco_tangente usando (x) => arco_tangente(x)
-  estatico funcao logaritmo usando (x) => logaritmo(x)
-  estatico funcao log10 usando (x) => log10(x)
-  estatico funcao exponencial usando (x) => exponencial(x)
+  estatico funcao piso usando (x: numero) -> inteiro => piso(x)
+  estatico funcao teto usando (x: numero) -> inteiro => teto(x)
+  estatico funcao arredondar usando (x: numero) -> inteiro => arredondar(x)
+  estatico funcao absoluto usando (x: numero) -> numero => absoluto(x)
+  estatico funcao raiz_quadrada usando (x: numero) -> real => raiz_quadrada(x)
+  estatico funcao seno usando (x: numero) -> real => seno(x)
+  estatico funcao cosseno usando (x: numero) -> real => cosseno(x)
+  estatico funcao tangente usando (x: numero) -> real => tangente(x)
+  estatico funcao arco_seno usando (x: numero) -> real => arco_seno(x)
+  estatico funcao arco_cosseno usando (x: numero) -> real => arco_cosseno(x)
+  estatico funcao arco_tangente usando (x: numero) -> real => arco_tangente(x)
+  estatico funcao logaritmo usando (x: numero) -> real => logaritmo(x)
+  estatico funcao log10 usando (x: numero) -> real => log10(x)
+  estatico funcao exponencial usando (x: numero) -> real => exponencial(x)
 
   # base ^ expoente.
-  estatico funcao potencia usando (base, expoente) => base ^ expoente
+  estatico funcao potencia usando (base: numero, expoente: numero) -> numero => base ^ expoente
 
-  estatico funcao quadrado usando (x) => x * x
-  estatico funcao cubo usando (x) => x * x * x
+  estatico funcao quadrado usando (x: numero) -> numero => x * x
+  estatico funcao cubo usando (x: numero) -> numero => x * x * x
 
   # n! para inteiro n >= 0 (estouro de i64 vira erro de runtime).
-  estatico funcao fatorial usando (n)
+  estatico funcao fatorial usando (n: inteiro) -> inteiro
     conferir n >= 0 detalhes "fatorial() espera inteiro não negativo"
     declarar r = 1
     declarar i = 2
@@ -41,7 +41,7 @@ classe Matematica
   fim
 
   # Maior divisor comum (sempre >= 0); mdc(0, 0) = 0.
-  estatico funcao mdc usando (a, b)
+  estatico funcao mdc usando (a: inteiro, b: inteiro) -> inteiro
     declarar x = absoluto(a)
     declarar y = absoluto(b)
     enquanto y != 0 faca
@@ -53,7 +53,7 @@ classe Matematica
   fim
 
   # Menor múltiplo comum (>= 0); mmc com zero = 0.
-  estatico funcao mmc usando (a, b)
+  estatico funcao mmc usando (a: inteiro, b: inteiro) -> inteiro
     se a == 0 ou b == 0 então
       retornar 0
     fim
@@ -61,7 +61,7 @@ classe Matematica
   fim
 
   # n-ésimo termo de Fibonacci (fibonacci(0) = 0, fibonacci(1) = 1).
-  estatico funcao fibonacci usando (n)
+  estatico funcao fibonacci usando (n: inteiro) -> inteiro
     conferir n >= 0 detalhes "fibonacci() espera inteiro não negativo"
     declarar a = 0
     declarar b = 1
@@ -76,11 +76,11 @@ classe Matematica
   fim
 
   # π·r².
-  estatico funcao area_circulo usando (r) => PI * r * r
+  estatico funcao area_circulo usando (r: numero) -> real => PI * r * r
 
   # Aritmética com estouro capturado: retornam nulo quando a operação
   # levantaria erro (estouro de inteiro, divisão por zero, tipos errados).
-  estatico funcao somar_seguro usando (a, b)
+  estatico funcao somar_seguro usando (a: numero, b: numero) -> numero?
     tentar
       retornar a + b
     capturar erro
@@ -88,7 +88,7 @@ classe Matematica
     fim
   fim
 
-  estatico funcao subtrair_seguro usando (a, b)
+  estatico funcao subtrair_seguro usando (a: numero, b: numero) -> numero?
     tentar
       retornar a - b
     capturar erro
@@ -96,7 +96,7 @@ classe Matematica
     fim
   fim
 
-  estatico funcao multiplicar_seguro usando (a, b)
+  estatico funcao multiplicar_seguro usando (a: numero, b: numero) -> numero?
     tentar
       retornar a * b
     capturar erro
@@ -104,7 +104,7 @@ classe Matematica
     fim
   fim
 
-  estatico funcao dividir_seguro usando (a, b)
+  estatico funcao dividir_seguro usando (a: numero, b: numero) -> numero?
     tentar
       retornar a / b
     capturar erro
@@ -115,7 +115,7 @@ fim
 
 # Fração reduzida (denominador sempre positivo).
 classe Fracao
-  construtor(esse, numerador, denominador = 1)
+  construtor(esse, numerador: inteiro, denominador: inteiro = 1)
     conferir denominador != 0 usando "Erro de Valor" detalhes "Fracao: denominador não pode ser zero"
     declarar n = numerador
     declarar d = denominador
@@ -128,30 +128,30 @@ classe Fracao
     esse.__den = inteiro(d / g)
   fim
 
-  funcao numerador usando (esse) => esse.__num
-  funcao denominador usando (esse) => esse.__den
+  funcao numerador usando (esse) -> inteiro => esse.__num
+  funcao denominador usando (esse) -> inteiro => esse.__den
 
-  funcao somar usando (esse, outra)
+  funcao somar usando (esse, outra: Fracao) -> Fracao
     retornar Fracao(esse.__num * outra.__den + outra.__num * esse.__den, esse.__den * outra.__den)
   fim
 
-  funcao subtrair usando (esse, outra)
+  funcao subtrair usando (esse, outra: Fracao) -> Fracao
     retornar Fracao(esse.__num * outra.__den - outra.__num * esse.__den, esse.__den * outra.__den)
   fim
 
-  funcao multiplicar usando (esse, outra)
+  funcao multiplicar usando (esse, outra: Fracao) -> Fracao
     retornar Fracao(esse.__num * outra.__num, esse.__den * outra.__den)
   fim
 
-  funcao dividir usando (esse, outra)
+  funcao dividir usando (esse, outra: Fracao) -> Fracao
     retornar Fracao(esse.__num * outra.__den, esse.__den * outra.__num)
   fim
 
-  funcao igual_a usando (esse, outra)
+  funcao igual_a usando (esse, outra: Fracao) -> booleano
     retornar esse.__num * outra.__den == outra.__num * esse.__den
   fim
 
-  funcao comparar_com usando (esse, outra)
+  funcao comparar_com usando (esse, outra: Fracao) -> inteiro
     declarar esq = esse.__num * outra.__den
     declarar dir = outra.__num * esse.__den
     se esq < dir então
@@ -163,9 +163,9 @@ classe Fracao
     retornar 0
   fim
 
-  funcao para_real usando (esse) => esse.__num / esse.__den
+  funcao para_real usando (esse) -> real => esse.__num / esse.__den
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     se esse.__den == 1 então
       retornar texto(esse.__num)
     fim
@@ -180,29 +180,29 @@ classe Complexo
     esse.im = imag
   fim
 
-  funcao somar usando (esse, alvo)
+  funcao somar usando (esse, alvo: Complexo) -> Complexo
     retornar Complexo(esse.re + alvo.re, esse.im + alvo.im)
   fim
 
-  funcao subtrair usando (esse, alvo)
+  funcao subtrair usando (esse, alvo: Complexo) -> Complexo
     retornar Complexo(esse.re - alvo.re, esse.im - alvo.im)
   fim
 
-  funcao multiplicar usando (esse, alvo)
+  funcao multiplicar usando (esse, alvo: Complexo) -> Complexo
     retornar Complexo(esse.re * alvo.re - esse.im * alvo.im, esse.re * alvo.im + esse.im * alvo.re)
   fim
 
-  funcao dividir usando (esse, alvo)
+  funcao dividir usando (esse, alvo: Complexo) -> Complexo
     declarar den = alvo.re * alvo.re + alvo.im * alvo.im
     conferir den != 0 usando "Erro de Valor" detalhes "Complexo: divisão por zero"
     retornar Complexo((esse.re * alvo.re + esse.im * alvo.im) / den, (esse.im * alvo.re - esse.re * alvo.im) / den)
   fim
 
-  funcao conjugado usando (esse) => Complexo(esse.re, -esse.im)
+  funcao conjugado usando (esse) -> Complexo => Complexo(esse.re, -esse.im)
 
-  funcao modulo usando (esse) => raiz_quadrada(esse.re * esse.re + esse.im * esse.im)
+  funcao modulo usando (esse) -> real => raiz_quadrada(esse.re * esse.re + esse.im * esse.im)
 
-  funcao igual_a usando (esse, alvo)
+  funcao igual_a usando (esse, alvo: Complexo) -> booleano
     retornar esse.re == alvo.re e esse.im == alvo.im
   fim
 
@@ -273,8 +273,8 @@ classe GrandeInteiro
     fim
   fim
 
-  estatico funcao de_inteiro usando (n) => GrandeInteiro(n)
-  estatico funcao de_texto usando (s) => GrandeInteiro(s)
+  estatico funcao de_inteiro usando (n: inteiro) -> GrandeInteiro => GrandeInteiro(n)
+  estatico funcao de_texto usando (s: texto) -> GrandeInteiro => GrandeInteiro(s)
 
   funcao _para_grande usando (esse, alvo)
     se tipo(alvo) == "número" então
@@ -303,7 +303,7 @@ classe GrandeInteiro
     retornar 0
   fim
 
-  funcao comparar_com usando (esse, alvo)
+  funcao comparar_com usando (esse, alvo: GrandeInteiro ou inteiro) -> inteiro
     declarar o = esse._para_grande(alvo)
     se esse.__sinal != o.__sinal então
       se esse.__sinal < o.__sinal então
@@ -321,7 +321,7 @@ classe GrandeInteiro
     retornar -c
   fim
 
-  funcao igual_a usando (esse, alvo) => esse.comparar_com(alvo) == 0
+  funcao igual_a usando (esse, alvo: GrandeInteiro ou inteiro) -> booleano => esse.comparar_com(alvo) == 0
 
   funcao _somar_mag usando (esse, alvo)
     declarar r = GrandeInteiro(0)
@@ -367,7 +367,7 @@ classe GrandeInteiro
     retornar r
   fim
 
-  funcao somar usando (esse, alvo)
+  funcao somar usando (esse, alvo: GrandeInteiro ou inteiro) -> GrandeInteiro
     declarar o = esse._para_grande(alvo)
     se esse.__sinal == 0 então
       retornar o
@@ -398,7 +398,7 @@ classe GrandeInteiro
     retornar r3
   fim
 
-  funcao subtrair usando (esse, alvo)
+  funcao subtrair usando (esse, alvo: GrandeInteiro ou inteiro) -> GrandeInteiro
     declarar o = esse._para_grande(alvo)
     declarar neg = GrandeInteiro(0)
     neg.__dig = o.__dig
@@ -406,7 +406,7 @@ classe GrandeInteiro
     retornar esse.somar(neg)
   fim
 
-  funcao multiplicar usando (esse, alvo)
+  funcao multiplicar usando (esse, alvo: GrandeInteiro ou inteiro) -> GrandeInteiro
     declarar o = esse._para_grande(alvo)
     se esse.__sinal == 0 ou o.__sinal == 0 então
       retornar GrandeInteiro(0)
@@ -444,7 +444,7 @@ classe GrandeInteiro
   fim
 
   # Converte para inteiro i64; erro (Erro de Valor) se não couber.
-  funcao para_inteiro usando (esse)
+  funcao para_inteiro usando (esse) -> inteiro
     conferir tamanho(esse.__dig) <= 6 usando "Erro de Valor" detalhes "GrandeInteiro não cabe em inteiro"
     declarar v = 0
     declarar i = tamanho(esse.__dig) - 1

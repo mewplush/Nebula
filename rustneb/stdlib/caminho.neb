@@ -1,7 +1,7 @@
 # neblib 0.1.0 — caminho: manipulacao de caminhos como texto (Tier 2, desde 0.1.0)
 # Separadores '/' e '\' sao aceitos; a saida usa '/'.
 
-funcao _ultimo_sep usando (s)
+funcao _ultimo_sep usando (s: texto) -> inteiro
   declarar i = tamanho(s) - 1
   enquanto i >= 0 faca
     declarar c = subtexto(s, i, i + 1)
@@ -14,17 +14,17 @@ funcao _ultimo_sep usando (s)
 fim
 
 classe Caminho
-  construtor(esse, texto_caminho)
+  construtor(esse, texto_caminho: texto)
     esse.__texto = texto_caminho
   fim
 
-  estatico funcao juntar usando (a, b)
+  estatico funcao juntar usando (a: texto ou Caminho, b: texto ou Caminho) -> Caminho
     retornar Caminho(a).com(b)
   fim
 
-  funcao texto usando (esse) => esse.__texto
+  funcao texto usando (esse) -> texto => esse.__texto
 
-  funcao eh_absoluto usando (esse)
+  funcao eh_absoluto usando (esse) -> booleano
     se subtexto(esse.__texto, 0, 1) == "/" então
       retornar verdadeiro
     fim
@@ -34,7 +34,7 @@ classe Caminho
     retornar falso
   fim
 
-  funcao absoluto usando (esse)
+  funcao absoluto usando (esse) -> texto
     se esse.eh_absoluto() então
       retornar esse.__texto
     fim
@@ -44,7 +44,7 @@ classe Caminho
     retornar diretorio_atual() + "/" + esse.__texto
   fim
 
-  funcao com usando (esse, alvo)
+  funcao com usando (esse, alvo: texto ou Caminho) -> Caminho
     declarar b = alvo
     se tipo(alvo) == "Caminho" então
       b = alvo.texto()
@@ -65,7 +65,7 @@ classe Caminho
     retornar Caminho(a + "/" + b)
   fim
 
-  funcao diretorio usando (esse)
+  funcao diretorio usando (esse) -> texto
     declarar i = _ultimo_sep(esse.__texto)
     se i < 0 então
       retornar ""
@@ -76,12 +76,12 @@ classe Caminho
     retornar subtexto(esse.__texto, 0, i)
   fim
 
-  funcao nome usando (esse)
+  funcao nome usando (esse) -> texto
     declarar i = _ultimo_sep(esse.__texto)
     retornar subtexto(esse.__texto, i + 1)
   fim
 
-  funcao extensao usando (esse)
+  funcao extensao usando (esse) -> texto
     declarar base = esse.nome()
     declarar i = tamanho(base) - 1
     enquanto i >= 0 faca
@@ -93,7 +93,7 @@ classe Caminho
     retornar ""
   fim
 
-  funcao nome_sem_extensao usando (esse)
+  funcao nome_sem_extensao usando (esse) -> texto
     declarar base = esse.nome()
     declarar ext = esse.extensao()
     se ext == "" então

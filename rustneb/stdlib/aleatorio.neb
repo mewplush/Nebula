@@ -3,7 +3,7 @@
 # Qualidade estatistica modesta — para jogos/sorteios, nao para seguranca.
 
 classe Gerador
-  construtor(esse, semente = 0)
+  construtor(esse, semente: inteiro = 0)
     declarar s = inteiro(semente)
     se s == 0 então
       s = inteiro(agora_millis() % 2147483647) + 1
@@ -20,26 +20,26 @@ classe Gerador
     retornar esse.__estado
   fim
 
-  funcao inteiro_ate usando (esse, limite)
+  funcao inteiro_ate usando (esse, limite: inteiro) -> inteiro
     conferir limite > 0 usando "Erro de Valor" detalhes "Gerador.inteiro_ate: limite precisa ser positivo"
     retornar esse._proximo() % limite
   fim
 
-  funcao inteiro_entre usando (esse, a, b)
+  funcao inteiro_entre usando (esse, a: inteiro, b: inteiro) -> inteiro
     conferir b >= a usando "Erro de Valor" detalhes "Gerador.inteiro_entre: máximo menor que o mínimo"
     retornar a + esse.inteiro_ate(b - a + 1)
   fim
 
-  funcao real usando (esse) => esse._proximo() / 2147483648
+  funcao real usando (esse) -> real => esse._proximo() / 2147483648
 
-  funcao numero usando (esse, a, b) => a + esse.real() * (b - a)
+  funcao numero usando (esse, a: numero, b: numero) -> real => a + esse.real() * (b - a)
 
-  funcao escolher usando (esse, lista)
+  funcao escolher usando (esse, lista: lista) -> qualquer
     conferir tamanho(lista) > 0 usando "Erro de Valor" detalhes "Gerador.escolher: lista vazia"
     retornar lista[esse.inteiro_ate(tamanho(lista))]
   fim
 
-  funcao embaralhar usando (esse, lista)
+  funcao embaralhar usando (esse, lista: lista) -> lista
     declarar r = fatiar(lista, 0)
     declarar i = tamanho(r) - 1
     enquanto i > 0 faca
@@ -54,12 +54,12 @@ classe Gerador
 fim
 
 classe Uuid
-  construtor(esse, texto_uuid)
+  construtor(esse, texto_uuid: texto)
     conferir tamanho(texto_uuid) == 36 e subtexto(texto_uuid, 8, 9) == "-" e subtexto(texto_uuid, 13, 14) == "-" e subtexto(texto_uuid, 18, 19) == "-" e subtexto(texto_uuid, 23, 24) == "-" usando "Erro de Valor" detalhes "Uuid: formato inválido"
     esse.__texto = texto_uuid
   fim
 
-  estatico funcao novo usando (gerador = nulo)
+  estatico funcao novo usando (gerador: Gerador? = nulo) -> Uuid
     declarar bs = []
     se gerador == nulo então
       bs = bytes_aleatorios(16)
@@ -81,9 +81,9 @@ classe Uuid
     retornar Uuid(t)
   fim
 
-  funcao texto usando (esse) => esse.__texto
+  funcao texto usando (esse) -> texto => esse.__texto
 
-  funcao igual_a usando (esse, alvo)
+  funcao igual_a usando (esse, alvo: Uuid) -> booleano
     retornar tipo(alvo) == "Uuid" e esse.__texto == alvo.__texto
   fim
 fim

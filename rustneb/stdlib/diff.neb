@@ -2,7 +2,7 @@
 # Listas de linhas (textos); para arquivos grandes o O(n*m) pesa — v1 simples.
 
 classe Diferenca
-  estatico funcao comparar_linhas usando (antes, depois)
+  estatico funcao comparar_linhas usando (antes: lista, depois: lista) -> lista
     declarar n = tamanho(antes)
     declarar m = tamanho(depois)
     # lcs[i][j] = LCS de antes[i:] e depois[j:]
@@ -60,7 +60,7 @@ classe Diferenca
     retornar hunks
   fim
 
-  estatico funcao formatar usando (hunks)
+  estatico funcao formatar usando (hunks: lista) -> texto
     declarar linhas = []
     para cada h em hunks faca
       se h["tipo"] == "removido" então

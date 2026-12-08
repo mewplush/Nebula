@@ -4,7 +4,7 @@ importar Bytes de bytes
 # O nucleo DEFLATE e nativo (flate2 puro-Rust); aqui so a fachada.
 
 classe Compressao
-  estatico funcao comprimir_bytes usando (entrada)
+  estatico funcao comprimir_bytes usando (entrada: Bytes ou lista) -> Bytes
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
       lista = entrada.para_lista()
@@ -12,7 +12,7 @@ classe Compressao
     retornar Bytes(comprimir_bytes(lista))
   fim
 
-  estatico funcao descomprimir_bytes usando (entrada)
+  estatico funcao descomprimir_bytes usando (entrada: Bytes ou lista) -> Bytes
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
       lista = entrada.para_lista()
@@ -20,11 +20,11 @@ classe Compressao
     retornar Bytes(descomprimir_bytes(lista))
   fim
 
-  estatico funcao comprimir_texto usando (s)
+  estatico funcao comprimir_texto usando (s: texto) -> Bytes
     retornar Compressao.comprimir_bytes(Bytes.de_texto(s))
   fim
 
-  estatico funcao descomprimir_texto usando (entrada)
+  estatico funcao descomprimir_texto usando (entrada: Bytes ou lista) -> texto
     retornar Compressao.descomprimir_bytes(entrada).para_texto()
   fim
 fim

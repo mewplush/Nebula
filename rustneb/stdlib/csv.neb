@@ -1,7 +1,7 @@
 # neblib 0.1.0 — csv: leitura e escrita de CSV (Tier 4, desde 0.1.0)
 # Aspas duplas escapam com duas aspas; fim de linha \n ou \r\n.
 
-funcao _analisar_csv usando (texto, separador)
+funcao _analisar_csv usando (texto: texto, separador: texto) -> lista
   declarar linhas = []
   declarar linha = []
   declarar campo = ""
@@ -50,13 +50,13 @@ funcao _analisar_csv usando (texto, separador)
 fim
 
 classe LeitorCsv
-  construtor(esse, texto, separador = ",")
+  construtor(esse, texto: texto, separador: texto = ",")
     esse.__linhas = _analisar_csv(texto, separador)
     esse.__pos = 0
     esse.__cabecalho = nulo
   fim
 
-  funcao ler_linha usando (esse)
+  funcao ler_linha usando (esse) -> lista?
     se esse.__pos >= tamanho(esse.__linhas) então
       retornar nulo
     fim
@@ -65,20 +65,20 @@ classe LeitorCsv
     retornar l
   fim
 
-  funcao ler_todas usando (esse)
+  funcao ler_todas usando (esse) -> lista
     declarar r = fatiar(esse.__linhas, esse.__pos)
     esse.__pos = tamanho(esse.__linhas)
     retornar r
   fim
 
-  funcao cabecalho usando (esse)
+  funcao cabecalho usando (esse) -> lista?
     se esse.__cabecalho == nulo então
       esse.__cabecalho = esse.ler_linha()
     fim
     retornar esse.__cabecalho
   fim
 
-  funcao linhas_como_dicts usando (esse)
+  funcao linhas_como_dicts usando (esse) -> lista
     declarar cab = esse.cabecalho()
     conferir cab != nulo usando "Erro de Valor" detalhes "LeitorCsv: sem cabeçalho"
     declarar r = []
@@ -99,7 +99,7 @@ classe LeitorCsv
   fim
 fim
 
-funcao _escapar_campo usando (valor, separador)
+funcao _escapar_campo usando (valor: qualquer, separador: texto) -> texto
   declarar s = texto(valor)
   se encontrar(s, separador) >= 0 ou encontrar(s, "\"") >= 0 ou encontrar(s, "\n") >= 0 então
     declarar r = "\""
@@ -116,12 +116,12 @@ funcao _escapar_campo usando (valor, separador)
 fim
 
 classe EscritorCsv
-  construtor(esse, separador = ",")
+  construtor(esse, separador: texto = ",")
     esse.__separador = separador
     esse.__linhas = []
   fim
 
-  funcao adicionar_linha usando (esse, campos)
+  funcao adicionar_linha usando (esse, campos: lista) -> EscritorCsv
     declarar partes = []
     para cada campo em campos faca
       partes.colocar(_escapar_campo(campo, esse.__separador))
@@ -130,7 +130,7 @@ classe EscritorCsv
     retornar esse
   fim
 
-  funcao adicionar_dict usando (esse, dict, colunas)
+  funcao adicionar_dict usando (esse, dict: dicionário, colunas: lista) -> EscritorCsv
     declarar campos = []
     para cada coluna em colunas faca
       declarar v = nulo
@@ -146,7 +146,7 @@ classe EscritorCsv
     retornar esse.adicionar_linha(campos)
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     se tamanho(esse.__linhas) == 0 então
       retornar ""
     fim

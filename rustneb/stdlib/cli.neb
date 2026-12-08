@@ -2,7 +2,7 @@
 # Formas aceitas: --nome valor, --nome=valor, --flag (sem valor).
 
 classe Opcao
-  construtor(esse, nome, eh_flag = falso, padrao = nulo)
+  construtor(esse, nome: texto, eh_flag: booleano = falso, padrao: qualquer = nulo)
     esse.nome = nome
     esse.eh_flag = eh_flag
     esse.padrao = padrao
@@ -10,7 +10,7 @@ classe Opcao
 fim
 
 classe ParserDeArgumentos
-  construtor(esse, opcoes)
+  construtor(esse, opcoes: lista)
     esse.__opcoes = opcoes
     esse.__valores = {}
     esse.posicionais = []
@@ -25,7 +25,7 @@ classe ParserDeArgumentos
     retornar nulo
   fim
 
-  funcao analisar usando (esse, args)
+  funcao analisar usando (esse, args: lista) -> ParserDeArgumentos
     esse.__valores = {}
     esse.posicionais = []
     declarar i = 0
@@ -65,7 +65,7 @@ classe ParserDeArgumentos
     retornar esse
   fim
 
-  funcao valor usando (esse, nome) => esse.__valores[nome]
+  funcao valor usando (esse, nome: texto) -> qualquer => esse.__valores[nome]
 
-  funcao tem usando (esse, nome) => esse.__valores.tem(nome)
+  funcao tem usando (esse, nome: texto) -> booleano => esse.__valores.tem(nome)
 fim

@@ -3,7 +3,7 @@
 # codificacao percentual: o texto e preservado como veio).
 
 classe Endereco
-  construtor(esse, esquema, host, porta, caminho, consulta, fragmento)
+  construtor(esse, esquema: texto, host: texto, porta: inteiro ou nulo, caminho: texto, consulta: dicionário, fragmento: texto ou nulo)
     esse.esquema = esquema
     esse.host = host
     esse.porta = porta
@@ -12,7 +12,7 @@ classe Endereco
     esse.fragmento = fragmento
   fim
 
-  estatico funcao de_texto usando (s)
+  estatico funcao de_texto usando (s: texto) -> Endereco
     declarar pos = encontrar(s, "://")
     conferir pos > 0 usando "Erro de Valor" detalhes "Endereco: esquema ausente"
     declarar esquema = subtexto(s, 0, pos)
@@ -56,14 +56,14 @@ classe Endereco
     retornar Endereco(esquema, host, porta, caminho, consulta, fragmento)
   fim
 
-  funcao parametro usando (esse, nome, padrao = nulo)
+  funcao parametro usando (esse, nome: texto, padrao: qualquer = nulo) -> qualquer
     se esse.consulta.tem(nome) então
       retornar esse.consulta[nome]
     fim
     retornar padrao
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     declarar r = esse.esquema + "://" + esse.host
     se esse.porta != nulo então
       r = r + ":" + texto(esse.porta)

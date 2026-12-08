@@ -5,14 +5,14 @@ importar Janela de janela
 # Som fica para uma feature opcional futura (fora desta versao).
 
 classe Relogio
-  construtor(esse, fps = 60)
+  construtor(esse, fps: inteiro = 60)
     conferir fps > 0 usando "Erro de Valor" detalhes "Relogio: fps precisa ser positivo"
     esse.__fps = fps
     esse.__inicio = monotonico_millis()
     esse.__ultimo = esse.__inicio
   fim
 
-  funcao tick usando (esse)
+  funcao tick usando (esse) -> inteiro
     declarar agora = monotonico_millis()
     declarar delta = agora - esse.__ultimo
     esse.__ultimo = agora
@@ -24,59 +24,59 @@ classe Relogio
     retornar delta
   fim
 
-  funcao tempo usando (esse) => monotonico_millis() - esse.__inicio
+  funcao tempo usando (esse) -> inteiro => monotonico_millis() - esse.__inicio
 fim
 
 classe Retangulo
-  construtor(esse, x, y, largura, altura)
+  construtor(esse, x: inteiro, y: inteiro, largura: inteiro, altura: inteiro)
     esse.x = x
     esse.y = y
     esse.largura = largura
     esse.altura = altura
   fim
 
-  funcao mover usando (esse, dx, dy)
+  funcao mover usando (esse, dx: inteiro, dy: inteiro) -> Retangulo
     esse.x = esse.x + dx
     esse.y = esse.y + dy
     retornar esse
   fim
 
-  funcao direita usando (esse) => esse.x + esse.largura
-  funcao baixo usando (esse) => esse.y + esse.altura
+  funcao direita usando (esse) -> inteiro => esse.x + esse.largura
+  funcao baixo usando (esse) -> inteiro => esse.y + esse.altura
 
-  funcao centro usando (esse) => [esse.x + inteiro(esse.largura / 2), esse.y + inteiro(esse.altura / 2)]
+  funcao centro usando (esse) -> lista => [esse.x + inteiro(esse.largura / 2), esse.y + inteiro(esse.altura / 2)]
 
-  funcao contem_ponto usando (esse, px, py)
+  funcao contem_ponto usando (esse, px: inteiro, py: inteiro) -> booleano
     retornar px >= esse.x e px < esse.direita() e py >= esse.y e py < esse.baixo()
   fim
 
-  funcao intersecta usando (esse, alvo)
+  funcao intersecta usando (esse, alvo: Retangulo) -> booleano
     retornar esse.x < alvo.direita() e esse.direita() > alvo.x e esse.y < alvo.baixo() e esse.baixo() > alvo.y
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     retornar "Retangulo(" + texto(esse.x) + ", " + texto(esse.y) + ", " + texto(esse.largura) + ", " + texto(esse.altura) + ")"
   fim
 fim
 
 classe Superficie
-  construtor(esse, janela)
+  construtor(esse, janela: Janela)
     esse.__janela = janela
   fim
 
-  funcao janela usando (esse) => esse.__janela
+  funcao janela usando (esse) -> Janela => esse.__janela
 
-  funcao desenhar_pixel usando (esse, x, y, cor)
+  funcao desenhar_pixel usando (esse, x: inteiro, y: inteiro, cor: inteiro) -> Superficie
     esse.__janela.definir_pixel(x, y, cor)
     retornar esse
   fim
 
-  funcao desenhar_retangulo usando (esse, x, y, larg, alt, cor)
+  funcao desenhar_retangulo usando (esse, x: inteiro, y: inteiro, larg: inteiro, alt: inteiro, cor: inteiro) -> Superficie
     esse.__janela.retangulo_preenchido(x, y, larg, alt, cor)
     retornar esse
   fim
 
-  funcao desenhar_circulo usando (esse, cx, cy, raio, cor)
+  funcao desenhar_circulo usando (esse, cx: inteiro, cy: inteiro, raio: inteiro, cor: inteiro) -> Superficie
     declarar yy = cy - raio
     enquanto yy <= cy + raio faca
       declarar xx = cx - raio
@@ -95,7 +95,7 @@ classe Superficie
     retornar esse
   fim
 
-  funcao desenhar_linha usando (esse, x0, y0, x1, y1, cor)
+  funcao desenhar_linha usando (esse, x0: inteiro, y0: inteiro, x1: inteiro, y1: inteiro, cor: inteiro) -> Superficie
     declarar dx = absoluto(x1 - x0)
     declarar sx = 1
     se x0 > x1 então
@@ -129,7 +129,7 @@ classe Superficie
     retornar esse
   fim
 
-  funcao desenhar_poligono usando (esse, pontos, cor)
+  funcao desenhar_poligono usando (esse, pontos: lista, cor: inteiro) -> Superficie
     declarar n = tamanho(pontos)
     declarar i = 0
     enquanto i < n faca
@@ -141,18 +141,18 @@ classe Superficie
     retornar esse
   fim
 
-  funcao desenhar_texto usando (esse, x, y, texto, cor)
+  funcao desenhar_texto usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro) -> Superficie
     esse.__janela.desenhar_texto(x, y, texto, cor)
     retornar esse
   fim
 
-  funcao desenhar_imagem usando (esse, caminho, x, y)
+  funcao desenhar_imagem usando (esse, caminho: texto, x: inteiro, y: inteiro) -> Superficie
     esse.__janela.desenhar_imagem(caminho, x, y)
     retornar esse
   fim
 
   # Copia os pixels de `origem` (outra Superficie) para ca, deslocados.
-  funcao blit usando (esse, origem, x, y)
+  funcao blit usando (esse, origem: Superficie, x: inteiro, y: inteiro) -> Superficie
     declarar oj = origem.janela()
     declarar i = 0
     enquanto i < oj.altura() faca
@@ -172,15 +172,15 @@ classe Superficie
 fim
 
 classe Sprite
-  construtor(esse, retangulo)
+  construtor(esse, retangulo: Retangulo)
     esse.__ret = retangulo
   fim
 
-  funcao retangulo usando (esse) => esse.__ret
-  funcao atualizar usando (esse, dt)
+  funcao retangulo usando (esse) -> Retangulo => esse.__ret
+  funcao atualizar usando (esse, dt: inteiro) -> Sprite
     retornar esse
   fim
-  funcao desenhar usando (esse, superficie)
+  funcao desenhar usando (esse, superficie: Superficie) -> Sprite
     retornar esse
   fim
 fim
@@ -190,33 +190,33 @@ classe Grupo
     esse.__itens = []
   fim
 
-  funcao adicionar usando (esse, sprite)
+  funcao adicionar usando (esse, sprite: Sprite) -> Grupo
     esse.__itens.colocar(sprite)
     retornar esse
   fim
 
-  funcao remover usando (esse, sprite)
+  funcao remover usando (esse, sprite: Sprite) -> booleano
     retornar remover(esse.__itens, sprite)
   fim
 
-  funcao tamanho usando (esse) => tamanho(esse.__itens)
-  funcao sprites usando (esse) => fatiar(esse.__itens, 0)
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens)
+  funcao sprites usando (esse) -> lista => fatiar(esse.__itens, 0)
 
-  funcao atualizar usando (esse, dt)
+  funcao atualizar usando (esse, dt: inteiro) -> Grupo
     para cada s em esse.__itens faca
       s.atualizar(dt)
     fim
     retornar esse
   fim
 
-  funcao desenhar usando (esse, superficie)
+  funcao desenhar usando (esse, superficie: Superficie) -> Grupo
     para cada s em esse.__itens faca
       s.desenhar(superficie)
     fim
     retornar esse
   fim
 
-  estatico funcao colisoes usando (grupo_a, grupo_b)
+  estatico funcao colisoes usando (grupo_a: Grupo, grupo_b: Grupo) -> lista
     declarar r = []
     para cada a em grupo_a.sprites() faca
       para cada b em grupo_b.sprites() faca
@@ -232,7 +232,7 @@ fim
 classe LacoDeJogo
   # Loop principal: esvazia eventos (fechar encerra), chama atualizar(dt)
   # e desenhar(superficie) a cada frame no ritmo de `fps`.
-  estatico funcao executar usando (janela, atualizar, desenhar, fps = 60)
+  estatico funcao executar usando (janela: Janela, atualizar: função, desenhar: função, fps: inteiro = 60) -> nulo
     declarar relogio = Relogio(fps)
     declarar sup = Superficie(janela)
     enquanto janela.esta_aberta() faca

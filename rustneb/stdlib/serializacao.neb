@@ -5,7 +5,7 @@ importar Bytes de bytes
 # 4 real (8 bytes IEEE754 bits), 5 texto (varint len + utf8),
 # 6 lista (varint n + itens), 7 dicionario (varint n + pares chave/valor).
 
-funcao _ser_utf8_bytes usando (s)
+funcao _ser_utf8_bytes usando (s: texto) -> lista
   declarar r = []
   para cada c em s faca
     declarar cp = codigo_char(c)
@@ -28,7 +28,7 @@ funcao _ser_utf8_bytes usando (s)
   retornar r
 fim
 
-funcao _ser_varint usando (lista, v)
+funcao _ser_varint usando (lista: lista, v: inteiro) -> nulo
   declarar x = v
   enquanto x >= 128 faca
     lista.colocar(x % 128 + 128)
@@ -37,7 +37,7 @@ funcao _ser_varint usando (lista, v)
   lista.colocar(x)
 fim
 
-funcao _ser_valor usando (lista, v)
+funcao _ser_valor usando (lista: lista, v: qualquer) -> nulo
   declarar t = tipo(v)
   se t == "nulo" então
     lista.colocar(0)
@@ -89,7 +89,7 @@ funcao _ser_valor usando (lista, v)
   fim
 fim
 
-funcao _pow2_local usando (n)
+funcao _pow2_local usando (n: inteiro) -> inteiro
   declarar r = 1
   declarar i = 0
   enquanto i < n faca
@@ -99,7 +99,7 @@ funcao _pow2_local usando (n)
   retornar r
 fim
 
-funcao _utf8_texto usando (bs)
+funcao _utf8_texto usando (bs: lista) -> texto
   declarar r = ""
   declarar i = 0
   enquanto i < tamanho(bs) faca
@@ -124,19 +124,19 @@ funcao _utf8_texto usando (bs)
 fim
 
 classe _LeitorSerializacao
-  construtor(esse, bytes)
+  construtor(esse, bytes: lista)
     esse.__bytes = bytes
     esse.__pos = 0
   fim
 
-  funcao _byte usando (esse)
+  funcao _byte usando (esse) -> inteiro
     conferir esse.__pos < tamanho(esse.__bytes) usando "Erro de Valor" detalhes "Serializacao: fim inesperado"
     declarar b = esse.__bytes[esse.__pos]
     esse.__pos = esse.__pos + 1
     retornar b
   fim
 
-  funcao _varint usando (esse)
+  funcao _varint usando (esse) -> inteiro
     declarar r = 0
     declarar shift = 0
     enquanto verdadeiro faca
@@ -151,7 +151,7 @@ classe _LeitorSerializacao
     retornar r
   fim
 
-  funcao _valor usando (esse)
+  funcao _valor usando (esse) -> qualquer
     declarar tag = esse._byte()
     se tag == 0 então
       retornar nulo
@@ -212,7 +212,7 @@ classe _LeitorSerializacao
     levantar "Erro de Valor", "Serializacao: tag desconhecida ${tag}"
   fim
 
-  funcao ler_tudo usando (esse)
+  funcao ler_tudo usando (esse) -> qualquer
     declarar v = esse._valor()
     conferir esse.__pos == tamanho(esse.__bytes) usando "Erro de Valor" detalhes "Serializacao: bytes extras ao final"
     retornar v
@@ -220,13 +220,13 @@ classe _LeitorSerializacao
 fim
 
 classe Serializacao
-  estatico funcao serializar usando (valor)
+  estatico funcao serializar usando (valor: qualquer) -> Bytes
     declarar lista = []
     _ser_valor(lista, valor)
     retornar Bytes(lista)
   fim
 
-  estatico funcao desserializar usando (entrada)
+  estatico funcao desserializar usando (entrada: Bytes ou lista) -> qualquer
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
       lista = entrada.para_lista()

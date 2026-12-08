@@ -7,7 +7,7 @@ enum NivelDeLog
   ERRO
 fim
 
-funcao _valor_nivel usando (nivel)
+funcao _valor_nivel usando (nivel: NivelDeLog) -> inteiro
   se nivel == NivelDeLog.DEBUG então
     retornar 0
   fim
@@ -21,12 +21,12 @@ funcao _valor_nivel usando (nivel)
 fim
 
 classe Logger
-  construtor(esse, nivel_minimo = NivelDeLog.INFO, destino = "saida")
+  construtor(esse, nivel_minimo: NivelDeLog = NivelDeLog.INFO, destino: texto = "saida")
     esse.__minimo = _valor_nivel(nivel_minimo)
     esse.destino = destino
   fim
 
-  funcao logar usando (esse, nivel, mensagem)
+  funcao logar usando (esse, nivel: NivelDeLog, mensagem: texto) -> Logger
     se _valor_nivel(nivel) < esse.__minimo então
       retornar esse
     fim
@@ -39,8 +39,8 @@ classe Logger
     retornar esse
   fim
 
-  funcao debug usando (esse, mensagem) => esse.logar(NivelDeLog.DEBUG, mensagem)
-  funcao info usando (esse, mensagem) => esse.logar(NivelDeLog.INFO, mensagem)
-  funcao aviso usando (esse, mensagem) => esse.logar(NivelDeLog.AVISO, mensagem)
-  funcao erro usando (esse, mensagem) => esse.logar(NivelDeLog.ERRO, mensagem)
+  funcao debug usando (esse, mensagem: texto) -> Logger => esse.logar(NivelDeLog.DEBUG, mensagem)
+  funcao info usando (esse, mensagem: texto) -> Logger => esse.logar(NivelDeLog.INFO, mensagem)
+  funcao aviso usando (esse, mensagem: texto) -> Logger => esse.logar(NivelDeLog.AVISO, mensagem)
+  funcao erro usando (esse, mensagem: texto) -> Logger => esse.logar(NivelDeLog.ERRO, mensagem)
 fim

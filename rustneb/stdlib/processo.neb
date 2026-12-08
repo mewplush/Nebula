@@ -3,24 +3,24 @@
 # falha de spawn levanta "Erro de Processo".
 
 classe ResultadoProcesso
-  construtor(esse, codigo, saida, erro_texto)
+  construtor(esse, codigo: inteiro ou nulo, saida: texto, erro_texto: texto)
     esse.codigo = codigo
     esse.saida = saida
     esse.erro_texto = erro_texto
   fim
 
-  funcao sucesso usando (esse) => esse.codigo == 0
+  funcao sucesso usando (esse) -> booleano => esse.codigo == 0
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     retornar "ResultadoProcesso(codigo=" + texto(esse.codigo) + ")"
   fim
 fim
 
 classe Processo
-  estatico funcao executar usando (comando, args = [])
+  estatico funcao executar usando (comando: texto, args: lista = []) -> ResultadoProcesso
     declarar r = executar_processo(comando, args)
     retornar ResultadoProcesso(r["codigo"], r["saida"], r["erro_texto"])
   fim
 
-  estatico funcao existe usando (comando) => comando_existe(comando)
+  estatico funcao existe usando (comando: texto) -> booleano => comando_existe(comando)
 fim

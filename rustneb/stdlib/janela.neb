@@ -54,7 +54,7 @@ declarar _FONTE = {
 }
 
 classe Evento
-  construtor(esse, tipo, tecla = nulo, x = 0, y = 0, botao = nulo, pressionado = falso)
+  construtor(esse, tipo: texto, tecla: texto ou nulo = nulo, x: inteiro = 0, y: inteiro = 0, botao: texto ou nulo = nulo, pressionado: booleano = falso)
     esse.tipo = tipo
     esse.tecla = tecla
     esse.x = x
@@ -63,7 +63,7 @@ classe Evento
     esse.pressionado = pressionado
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     declarar r = esse.tipo
     se esse.tecla != nulo então
       r = r + "(" + esse.tecla + ")"
@@ -75,7 +75,7 @@ classe Evento
   fim
 fim
 
-funcao _glifo usando (c)
+funcao _glifo usando (c: texto) -> lista
   declarar u = maiusculo(c)
   se _FONTE.tem(u) então
     retornar _FONTE[u]
@@ -84,27 +84,27 @@ funcao _glifo usando (c)
 fim
 
 classe Janela
-  construtor(esse, largura, altura, titulo = "Nebula")
+  construtor(esse, largura: inteiro, altura: inteiro, titulo: texto = "Nebula")
     esse.__obj = janela_criar(titulo, largura, altura)
     esse.__largura = largura
     esse.__altura = altura
   fim
 
-  funcao fechar usando (esse)
+  funcao fechar usando (esse) -> Janela
     esse.__obj.fechar()
     retornar esse
   fim
 
-  funcao esta_aberta usando (esse) => esse.__obj.esta_aberta()
-  funcao largura usando (esse) => esse.__largura
-  funcao altura usando (esse) => esse.__altura
-  funcao mostrar usando (esse)
+  funcao esta_aberta usando (esse) -> booleano => esse.__obj.esta_aberta()
+  funcao largura usando (esse) -> inteiro => esse.__largura
+  funcao altura usando (esse) -> inteiro => esse.__altura
+  funcao mostrar usando (esse) -> Janela
     esse.__obj.mostrar()
     retornar esse
   fim
 
   # Devolve Evento ou nulo apos `ms` milissegundos (padrao 16 ≈ 60fps).
-  funcao esperar_evento usando (esse, ms = 16)
+  funcao esperar_evento usando (esse, ms: inteiro = 16) -> Evento?
     declarar d = esse.__obj.esperar_evento(ms)
     se d == nulo então
       retornar nulo
@@ -112,35 +112,35 @@ classe Janela
     retornar Evento(d["tipo"], d["tecla"], d["x"], d["y"], d["botao"], d["pressionado"])
   fim
 
-  funcao tecla_pressionada usando (esse, nome) => esse.__obj.tecla_pressionada(nome)
-  funcao mouse_x usando (esse) => esse.__obj.mouse_x()
-  funcao mouse_y usando (esse) => esse.__obj.mouse_y()
-  funcao mouse_botao_pressionado usando (esse, botao) => esse.__obj.mouse_botao_pressionado(botao)
+  funcao tecla_pressionada usando (esse, nome: texto) -> booleano => esse.__obj.tecla_pressionada(nome)
+  funcao mouse_x usando (esse) -> inteiro => esse.__obj.mouse_x()
+  funcao mouse_y usando (esse) -> inteiro => esse.__obj.mouse_y()
+  funcao mouse_botao_pressionado usando (esse, botao: texto) -> booleano => esse.__obj.mouse_botao_pressionado(botao)
 
-  funcao definir_pixel usando (esse, x, y, cor)
+  funcao definir_pixel usando (esse, x: inteiro, y: inteiro, cor: inteiro) -> Janela
     esse.__obj.definir_pixel(x, y, cor)
     retornar esse
   fim
 
-  funcao obter_pixel usando (esse, x, y) => esse.__obj.obter_pixel(x, y)
+  funcao obter_pixel usando (esse, x: inteiro, y: inteiro) -> inteiro => esse.__obj.obter_pixel(x, y)
 
-  funcao limpar usando (esse, cor)
+  funcao limpar usando (esse, cor: inteiro) -> Janela
     esse.__obj.limpar(cor)
     retornar esse
   fim
 
-  funcao retangulo_preenchido usando (esse, x, y, larg, alt, cor)
+  funcao retangulo_preenchido usando (esse, x: inteiro, y: inteiro, larg: inteiro, alt: inteiro, cor: inteiro) -> Janela
     esse.__obj.retangulo_preenchido(x, y, larg, alt, cor)
     retornar esse
   fim
 
-  funcao desenhar_imagem usando (esse, caminho, x, y)
+  funcao desenhar_imagem usando (esse, caminho: texto, x: inteiro, y: inteiro) -> Janela
     esse.__obj.desenhar_imagem(caminho, x, y)
     retornar esse
   fim
 
   # Texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuacao basica).
-  funcao desenhar_texto usando (esse, x, y, texto, cor)
+  funcao desenhar_texto usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro) -> Janela
     declarar cx = x
     declarar cy = y
     para cada c em texto faca

@@ -2,7 +2,7 @@ importar InfoArquivo de arquivo
 
 # neblib 0.1.0 — diretorio: listagem e criacao (Tier 2, desde 0.1.0)
 
-funcao _juntar usando (base, nome)
+funcao _juntar usando (base: texto, nome: texto) -> texto
   se base == "" então
     retornar nome
   fim
@@ -13,7 +13,7 @@ funcao _juntar usando (base, nome)
   retornar b + "/" + nome
 fim
 
-funcao _listar_rec usando (base, acc)
+funcao _listar_rec usando (base: texto, acc: lista)
   para cada nome em listar_diretorio(base) faca
     declarar completo = _juntar(base, nome)
     acc.colocar(completo)
@@ -24,30 +24,30 @@ funcao _listar_rec usando (base, acc)
 fim
 
 classe Diretorio
-  construtor(esse, caminho)
+  construtor(esse, caminho: texto)
     esse.caminho = caminho
   fim
 
-  estatico funcao criar usando (caminho)
+  estatico funcao criar usando (caminho: texto) -> Diretorio
     criar_diretorio(caminho)
     retornar Diretorio(caminho)
   fim
 
-  estatico funcao remover usando (caminho)
+  estatico funcao remover usando (caminho: texto) -> nulo
     remover_diretorio(caminho)
   fim
 
-  estatico funcao existe usando (caminho) => eh_diretorio(caminho)
+  estatico funcao existe usando (caminho: texto) -> booleano => eh_diretorio(caminho)
 
-  funcao listar usando (esse) => listar_diretorio(esse.caminho)
+  funcao listar usando (esse) -> lista => listar_diretorio(esse.caminho)
 
-  funcao listar_recursivo usando (esse)
+  funcao listar_recursivo usando (esse) -> lista
     declarar acc = []
     _listar_rec(esse.caminho, acc)
     retornar acc
   fim
 
-  funcao infos usando (esse)
+  funcao infos usando (esse) -> lista
     declarar r = []
     para cada nome em listar_diretorio(esse.caminho) faca
       r.colocar(InfoArquivo(_juntar(esse.caminho, nome)))

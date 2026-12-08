@@ -76,7 +76,7 @@ const BUILTINS: &[&str] = &[
 ];
 
 const PRIMITIVES: &[&str] = &[
-    "número", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário",
+    "número", "numero", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário",
 ];
 const SPECIAL: &[&str] = &["qualquer", "função", "classe"];
 
@@ -95,7 +95,7 @@ fn split_union(ann: &str) -> Vec<String> {
 
 fn normalize_type_name(name: &str) -> &str {
     match name {
-        "inteiro" | "real" | "número" => "número",
+        "inteiro" | "real" | "número" | "numero" => "número",
         "texto" => "string",
         other => other,
     }
@@ -889,7 +889,7 @@ impl Linter {
                 }
                 // constante?
                 if let Some((_, ex)) = self.lookup(name, scope) {
-                    if ex.constant {
+                    if ex.constant && !ex.hoisted {
                         let npos = self.name_pos(pos, name);
                         let (_, ec) = self.word_range(&npos, name);
                         self.report("NEB102", &npos, ec,
@@ -1096,7 +1096,7 @@ impl Linter {
             }
         }
         if let Some((_, ex)) = &existing {
-            if ex.constant {
+            if ex.constant && !ex.hoisted {
                 let (_, ec) = self.word_range(&pos, name);
                 self.report("NEB102", pos, ec,
                     format!("'{}' é uma constante e não pode ser alterada", name), Vec::new());
@@ -1183,7 +1183,7 @@ impl Linter {
             // bind): declará-lo como 1º parâmetro é opcional — NEB402
             // aposentado (achava erro num programa que roda).
             if let Some(cn) = self.scopes[scope].class_name.clone() {
-                if self.classes.get(&cn).map(|ci| ci.methods.contains_key(&name)).unwrap_or(false) {
+                if self.classes.get(&cn).map(|ci| ci.methods.get(&name).map(|s| !s.hoisted).unwrap_or(false)).unwrap_or(false) {
                     let existing_line = self.classes[&cn].methods[&name].line;
                     let npos = self.name_pos(&pos, &name);
                     let (_, ec) = self.word_range(&npos, &name);
@@ -1285,6 +1285,30 @@ impl Linter {
             }
         }
         self.classes.insert(name.clone(), ci);
+        // Pré-registra campos e assinaturas de métodos: o corpo da classe
+        // pode chamar métodos definidos mais abaixo (ex.: construtor
+        // chamando _auxiliar) sem NEB404 falso.
+        for m in &methods {
+            match m {
+                Stmt::Decl { name: dn, .. } => {
+                    if let Some(ci2) = self.classes.get_mut(&name) { ci2.attrs.insert(dn.clone()); }
+                }
+                Stmt::FuncDef { name: mn, params, param_types, defaults, return_type, pos: mp, .. } => {
+                    let params3: Vec<(String, bool, Option<String>)> = params.iter().enumerate().map(|(i, p)| {
+                        (p.clone(), defaults.get(i).map(|d| d.is_some()).unwrap_or(false), param_types.get(i).cloned().unwrap_or(None))
+                    }).collect();
+                    let msym = Sym {
+                        name: mn.clone(), kind: SymKind::Function, ty: None, inferred: None,
+                        line: mp.line, col: mp.col, constant: false,
+                        params: params3, return_type: return_type.clone(), is_method: true,
+                        class_name: Some(name.clone()), used: false, imported: false,
+                        import_line: None, module: None, hoisted: true,
+                    };
+                    if let Some(ci2) = self.classes.get_mut(&name) { ci2.methods.insert(mn.clone(), msym); }
+                }
+                _ => {}
+            }
+        }
         let sym = Sym {
             name: name.clone(), kind: SymKind::Class, ty: None, inferred: None,
             line: pos.line, col: pos.col, constant: false,

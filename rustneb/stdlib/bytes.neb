@@ -4,7 +4,7 @@
 
 # Buffer mutavel de bytes.
 classe Bytes
-  construtor(esse, inicial = nulo)
+  construtor(esse, inicial: qualquer = nulo)
     esse.__itens = []
     se inicial != nulo então
       se tipo(inicial) == "string" então
@@ -17,10 +17,10 @@ classe Bytes
     fim
   fim
 
-  estatico funcao de_lista usando (lista) => Bytes(lista)
-  estatico funcao de_texto usando (s) => Bytes(s)
+  estatico funcao de_lista usando (lista: lista) -> Bytes => Bytes(lista)
+  estatico funcao de_texto usando (s: texto) -> Bytes => Bytes(s)
 
-  estatico funcao de_hex usando (s)
+  estatico funcao de_hex usando (s: texto) -> Bytes
     conferir tamanho(s) % 2 == 0 usando "Erro de Valor" detalhes "Bytes.de_hex: comprimento ímpar"
     declarar r = Bytes()
     declarar digitos = "0123456789abcdef"
@@ -39,20 +39,20 @@ classe Bytes
     conferir tipo(b) == "número" e b >= 0 e b <= 255 e inteiro(b) == b usando "Erro de Valor" detalhes "Bytes: esperado inteiro de 0 a 255, veio ${b}"
   fim
 
-  funcao adicionar usando (esse, b)
+  funcao adicionar usando (esse, b: inteiro) -> Bytes
     esse._checar_byte(b)
     esse.__itens.colocar(inteiro(b))
     retornar esse
   fim
 
-  funcao adicionar_todos usando (esse, lista)
+  funcao adicionar_todos usando (esse, lista: lista) -> Bytes
     para cada b em lista faca
       esse.adicionar(b)
     fim
     retornar esse
   fim
 
-  funcao adicionar_texto usando (esse, s)
+  funcao adicionar_texto usando (esse, s: texto) -> Bytes
     para cada c em s faca
       declarar cod = codigo_char(c)
       conferir cod <= 255 usando "Erro de Valor" detalhes "Bytes: caractere fora de 0..255"
@@ -71,20 +71,20 @@ classe Bytes
     retornar ix
   fim
 
-  funcao obter usando (esse, i) => esse.__itens[esse._indice(i)]
+  funcao obter usando (esse, i: inteiro) -> inteiro => esse.__itens[esse._indice(i)]
 
-  funcao definir usando (esse, i, b)
+  funcao definir usando (esse, i: inteiro, b: inteiro) -> Bytes
     esse._checar_byte(b)
     esse.__itens[esse._indice(i)] = inteiro(b)
     retornar esse
   fim
 
-  funcao tamanho usando (esse) => tamanho(esse.__itens)
-  funcao vazio usando (esse) => tamanho(esse.__itens) == 0
+  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens)
+  funcao vazio usando (esse) -> booleano => tamanho(esse.__itens) == 0
 
-  funcao para_lista usando (esse) => fatiar(esse.__itens, 0)
+  funcao para_lista usando (esse) -> lista => fatiar(esse.__itens, 0)
 
-  funcao para_texto usando (esse)
+  funcao para_texto usando (esse) -> texto
     declarar r = ""
     para cada b em esse.__itens faca
       r = r + caractere(b)
@@ -92,7 +92,7 @@ classe Bytes
     retornar r
   fim
 
-  funcao para_hex usando (esse)
+  funcao para_hex usando (esse) -> texto
     declarar digitos = "0123456789abcdef"
     declarar r = ""
     para cada b em esse.__itens faca
@@ -101,7 +101,7 @@ classe Bytes
     retornar r
   fim
 
-  funcao para_base64 usando (esse)
+  funcao para_base64 usando (esse) -> texto
     declarar alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     declarar r = ""
     declarar i = 0
@@ -133,7 +133,7 @@ classe Bytes
     retornar r
   fim
 
-  estatico funcao de_base64 usando (s)
+  estatico funcao de_base64 usando (s: texto) -> Bytes
     declarar alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     declarar r = Bytes()
     declarar i = 0
@@ -163,7 +163,7 @@ classe Bytes
     retornar r
   fim
 
-  funcao igual_a usando (esse, alvo)
+  funcao igual_a usando (esse, alvo: Bytes) -> booleano
     se tipo(alvo) != "Bytes" então
       retornar falso
     fim
@@ -180,7 +180,7 @@ classe Bytes
     retornar verdadeiro
   fim
 
-  funcao limpar usando (esse)
+  funcao limpar usando (esse) -> Bytes
     esse.__itens = []
     retornar esse
   fim
@@ -188,7 +188,7 @@ fim
 
 # Leitor sequencial sobre Bytes (com inteiros em grande/pequena endian).
 classe LeitorDeBytes
-  construtor(esse, bytes)
+  construtor(esse, bytes: Bytes ou lista)
     se tipo(bytes) == "Bytes" então
       esse.__bytes = bytes
     senão
@@ -197,17 +197,17 @@ classe LeitorDeBytes
     esse.__pos = 0
   fim
 
-  funcao restantes usando (esse) => esse.__bytes.tamanho() - esse.__pos
-  funcao no_fim usando (esse) => esse.restantes() == 0
+  funcao restantes usando (esse) -> inteiro => esse.__bytes.tamanho() - esse.__pos
+  funcao no_fim usando (esse) -> booleano => esse.restantes() == 0
 
-  funcao ler_byte usando (esse)
+  funcao ler_byte usando (esse) -> inteiro
     conferir esse.restantes() >= 1 usando "Erro de Valor" detalhes "LeitorDeBytes: fim dos bytes"
     declarar b = esse.__bytes.obter(esse.__pos)
     esse.__pos = esse.__pos + 1
     retornar b
   fim
 
-  funcao ler_bytes usando (esse, n)
+  funcao ler_bytes usando (esse, n: inteiro) -> Bytes
     conferir n >= 0 e n <= esse.restantes() usando "Erro de Valor" detalhes "LeitorDeBytes: fim dos bytes"
     declarar r = Bytes()
     declarar i = 0
@@ -218,7 +218,7 @@ classe LeitorDeBytes
     retornar r
   fim
 
-  funcao ler_inteiro16 usando (esse, final = "grande")
+  funcao ler_inteiro16 usando (esse, final: texto = "grande") -> inteiro
     declarar b0 = esse.ler_byte()
     declarar b1 = esse.ler_byte()
     declarar v = 0
@@ -233,7 +233,7 @@ classe LeitorDeBytes
     retornar v
   fim
 
-  funcao ler_inteiro32 usando (esse, final = "grande")
+  funcao ler_inteiro32 usando (esse, final: texto = "grande") -> inteiro
     declarar bs = esse.ler_bytes(4)
     declarar v = 0
     se final == "pequeno" então
@@ -247,7 +247,7 @@ classe LeitorDeBytes
     retornar v
   fim
 
-  funcao ler_texto usando (esse, n)
+  funcao ler_texto usando (esse, n: inteiro) -> texto
     retornar esse.ler_bytes(n).para_texto()
   fim
 fim
@@ -258,12 +258,12 @@ classe EscritorDeBytes
     esse.__bytes = Bytes()
   fim
 
-  funcao adicionar_byte usando (esse, b)
+  funcao adicionar_byte usando (esse, b: inteiro) -> EscritorDeBytes
     esse.__bytes.adicionar(b)
     retornar esse
   fim
 
-  funcao adicionar_bytes usando (esse, bs)
+  funcao adicionar_bytes usando (esse, bs: Bytes ou lista) -> EscritorDeBytes
     se tipo(bs) == "Bytes" então
       esse.__bytes.adicionar_todos(bs.para_lista())
     senão
@@ -272,7 +272,7 @@ classe EscritorDeBytes
     retornar esse
   fim
 
-  funcao adicionar_inteiro16 usando (esse, v, final = "grande")
+  funcao adicionar_inteiro16 usando (esse, v: inteiro, final: texto = "grande") -> EscritorDeBytes
     conferir v >= -32768 e v <= 65535 usando "Erro de Valor" detalhes "EscritorDeBytes: inteiro16 fora do intervalo"
     declarar u = v
     se u < 0 então
@@ -288,7 +288,7 @@ classe EscritorDeBytes
     retornar esse
   fim
 
-  funcao adicionar_inteiro32 usando (esse, v, final = "grande")
+  funcao adicionar_inteiro32 usando (esse, v: inteiro, final: texto = "grande") -> EscritorDeBytes
     conferir v >= -2147483648 e v <= 4294967295 usando "Erro de Valor" detalhes "EscritorDeBytes: inteiro32 fora do intervalo"
     declarar u = v
     se u < 0 então
@@ -306,12 +306,12 @@ classe EscritorDeBytes
     retornar esse
   fim
 
-  funcao adicionar_texto usando (esse, s)
+  funcao adicionar_texto usando (esse, s: texto) -> EscritorDeBytes
     esse.__bytes.adicionar_texto(s)
     retornar esse
   fim
 
-  funcao tamanho usando (esse) => esse.__bytes.tamanho()
+  funcao tamanho usando (esse) -> inteiro => esse.__bytes.tamanho()
 
-  funcao para_bytes usando (esse) => esse.__bytes
+  funcao para_bytes usando (esse) -> Bytes => esse.__bytes
 fim

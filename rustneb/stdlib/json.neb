@@ -2,7 +2,7 @@
 # Parser completo (objetos, listas, strings com \uXXXX, numeros, literais)
 # em Nebula puro. Erros sao "Erro de Valor" com a posicao.
 
-funcao _escapar_json usando (s)
+funcao _escapar_json usando (s: texto) -> texto
   declarar digitos = "0123456789abcdef"
   declarar r = "\""
   para cada c em s faca
@@ -26,7 +26,7 @@ funcao _escapar_json usando (s)
   retornar r + "\""
 fim
 
-funcao _escrever_json usando (v)
+funcao _escrever_json usando (v: qualquer) -> texto
   declarar t = tipo(v)
   se t == "nulo" então
     retornar "null"
@@ -187,7 +187,7 @@ classe _ParserJson
     retornar inteiro(parte)
   fim
 
-  funcao _valor usando (esse)
+  funcao _valor usando (esse) -> qualquer
     esse._pular()
     declarar c = esse._char()
     se c == "{" então
@@ -245,7 +245,7 @@ classe _ParserJson
     retornar esse._numero()
   fim
 
-  funcao analisar usando (esse)
+  funcao analisar usando (esse) -> qualquer
     declarar v = esse._valor()
     esse._pular()
     conferir esse.__i == esse.__n usando "Erro de Valor" detalhes "Json: dados após o valor"
@@ -254,6 +254,6 @@ classe _ParserJson
 fim
 
 classe Json
-  estatico funcao analisar usando (s) => _ParserJson(s).analisar()
-  estatico funcao texto_de usando (v) => _escrever_json(v)
+  estatico funcao analisar usando (s: texto) -> qualquer => _ParserJson(s).analisar()
+  estatico funcao texto_de usando (v: qualquer) -> texto => _escrever_json(v)
 fim

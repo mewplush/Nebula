@@ -3,20 +3,20 @@
 # este modulo le o dict entregue ao `capturar` e expoe os nomes.
 
 classe Erros
-  estatico funcao nomes usando ()
+  estatico funcao nomes usando () -> lista
     retornar ["Erro de Arquivo", "Erro de Valor", "Erro de Tipo", "Erro de Índice", "Erro de Conversão", "Erro de Tempo", "Erro de Processo", "Erro em Tempo de Execução"]
   fim
 
-  estatico funcao tipo_de usando (erro) => erro["tipo"]
+  estatico funcao tipo_de usando (erro: dicionário) -> texto => erro["tipo"]
 
-  estatico funcao mensagem_de usando (erro) => erro["mensagem"]
+  estatico funcao mensagem_de usando (erro: dicionário) -> texto => erro["mensagem"]
 
-  estatico funcao eh_tipo usando (erro, nome)
+  estatico funcao eh_tipo usando (erro: dicionário, nome: texto) -> booleano
     retornar tipo(erro) == "dicionário" e erro["tipo"] == nome
   fim
 
   # Chama f(); se levantar qualquer erro, devolve `padrao`.
-  estatico funcao tentar_ou usando (f, padrao)
+  estatico funcao tentar_ou usando (f: função, padrao: qualquer) -> qualquer
     tentar
       retornar f()
     capturar erro

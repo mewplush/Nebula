@@ -2,7 +2,7 @@
 # Arquivo guarda so o caminho (sem handle aberto); o I/O usa os nativos.
 
 classe InfoArquivo
-  construtor(esse, caminho)
+  construtor(esse, caminho: texto)
     esse.caminho = caminho
     esse.existe = arquivo_existe(caminho)
     esse.eh_arquivo = eh_arquivo(caminho)
@@ -19,41 +19,41 @@ classe InfoArquivo
     fim
   fim
 
-  funcao texto usando (esse)
+  funcao texto usando (esse) -> texto
     retornar "InfoArquivo(" + esse.caminho + ", existe=" + texto(esse.existe) + ", tamanho=" + texto(esse.tamanho) + ")"
   fim
 fim
 
 classe Arquivo
-  construtor(esse, caminho)
+  construtor(esse, caminho: texto)
     esse.caminho = caminho
   fim
 
-  estatico funcao info_de usando (caminho) => InfoArquivo(caminho)
+  estatico funcao info_de usando (caminho: texto) -> InfoArquivo => InfoArquivo(caminho)
 
-  funcao ler usando (esse) => ler_arquivo(esse.caminho)
-  funcao ler_bytes usando (esse) => ler_bytes(esse.caminho)
+  funcao ler usando (esse) -> texto => ler_arquivo(esse.caminho)
+  funcao ler_bytes usando (esse) -> lista => ler_bytes(esse.caminho)
 
-  funcao escrever usando (esse, conteudo)
+  funcao escrever usando (esse, conteudo: texto) -> Arquivo
     escrever_arquivo(esse.caminho, conteudo)
     retornar esse
   fim
 
-  funcao anexar usando (esse, conteudo)
+  funcao anexar usando (esse, conteudo: texto) -> Arquivo
     anexar_arquivo(esse.caminho, conteudo)
     retornar esse
   fim
 
-  funcao existe usando (esse) => arquivo_existe(esse.caminho)
-  funcao tamanho usando (esse) => tamanho_arquivo(esse.caminho)
-  funcao info usando (esse) => InfoArquivo(esse.caminho)
+  funcao existe usando (esse) -> booleano => arquivo_existe(esse.caminho)
+  funcao tamanho usando (esse) -> inteiro => tamanho_arquivo(esse.caminho)
+  funcao info usando (esse) -> InfoArquivo => InfoArquivo(esse.caminho)
 
-  funcao apagar usando (esse)
+  funcao apagar usando (esse) -> Arquivo
     remover_arquivo(esse.caminho)
     retornar esse
   fim
 
-  funcao renomear usando (esse, novo_caminho)
+  funcao renomear usando (esse, novo_caminho: texto) -> Arquivo
     renomear_arquivo(esse.caminho, novo_caminho)
     esse.caminho = novo_caminho
     retornar esse
