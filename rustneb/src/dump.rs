@@ -112,6 +112,7 @@ pub fn dump_expr(e: &Expr) -> String {
         Expr::IfExpr { cond, then_b, else_b, pos } => {
             format!("(ifexpr {} {} {} {})", dump_expr(cond), dump_expr(then_b), dump_expr(else_b), at(*pos))
         }
+        Expr::Error { pos, .. } => format!("(erro {})", at(*pos)),
     }
 }
 
@@ -170,6 +171,7 @@ pub fn dump_stmt(s: &Stmt) -> String {
         }
         Stmt::Break(p) => format!("(break {})", at(*p)),
         Stmt::Continue(p) => format!("(continue {})", at(*p)),
+        Stmt::Error { pos, .. } => format!("(erro {})", at(*pos)),
     }
 }
 
@@ -185,5 +187,6 @@ fn expr_at(e: &Expr) -> String {
         | Expr::Call { pos, .. } | Expr::Index { pos, .. } | Expr::Member { pos, .. }
         | Expr::Lambda { pos, .. } | Expr::IfExpr { pos, .. } => at(*pos),
         Expr::List(_, p) | Expr::Dict(_, p) => at(*p),
+        Expr::Error { pos, .. } => at(*pos),
     }
 }

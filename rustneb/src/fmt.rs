@@ -188,6 +188,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize) -> String {
         }
         Stmt::Break(_) => format!("{}quebrar", p),
         Stmt::Continue(_) => format!("{}continuar", p),
+        Stmt::Error { .. } => format!("{}# erro de sintaxe", p),
     }
 }
 
@@ -216,6 +217,7 @@ fn fmt_prec(e: &Expr, ctx: u8, indent: usize) -> String {
         Expr::Nulo(_) => ("nulo".to_string(), 9),
         Expr::Var(name, _) => (name.clone(), 9),
         Expr::Super(_) => ("super".to_string(), 9),
+        Expr::Error { .. } => ("nulo".to_string(), 9),
         Expr::Unary { op, expr, .. } => {
             match op {
                 UnOp::Neg => (format!("-{}", fmt_prec(expr, 8, indent)), 8),

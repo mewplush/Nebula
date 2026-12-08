@@ -273,6 +273,7 @@ impl Interpreter {
             }
             Stmt::Break(lp) => Err(FlowError::Break(*lp)),
             Stmt::Continue(lp) => Err(FlowError::Continue(*lp)),
+            Stmt::Error { details, pos, .. } => Err(FlowError::Err(NebError::syntax(details.clone(), &self.file, Some(*pos)))),
         }
     }
 
@@ -283,6 +284,7 @@ impl Interpreter {
             Expr::Str(s,_) => Ok(Value::Str(s.clone())),
             Expr::Bool(b,_) => Ok(Value::Bool(*b)),
             Expr::Nulo(_) => Ok(Value::Null),
+            Expr::Error { pos, .. } => Err(NebError::syntax("Expressão inválida", &self.file, Some(*pos))),
             Expr::Var(name, pos) => env.get(name).ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido", name), &self.file, Some(*pos))),
             Expr::Super(pos) => {
                 let inst = env.get("esse").or_else(|| env.get("self"));

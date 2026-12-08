@@ -571,13 +571,14 @@ impl Resolver {
                 Ok(())
             }
             Stmt::Break(_) | Stmt::Continue(_) => Ok(()),
+            Stmt::Error { .. } => Ok(()),
         }
     }
 
     fn expr(&mut self, expr: &Expr) -> Result<(), NebError> {
         match expr {
             Expr::Int(..) | Expr::Float(..) | Expr::Str(..) | Expr::Bool(..)
-            | Expr::Nulo(_) | Expr::Super(_) => Ok(()),
+            | Expr::Nulo(_) | Expr::Super(_) | Expr::Error { .. } => Ok(()),
             Expr::Var(name, pos) => {
                 let r = self.resolve_var(name, *pos)?;
                 self.out.vars.insert(*pos, r);
@@ -666,6 +667,7 @@ fn stmt_pos_of(st: &Stmt) -> Pos {
             | Expr::Call { pos, .. } | Expr::Index { pos, .. } | Expr::Member { pos, .. }
             | Expr::Lambda { pos, .. } | Expr::IfExpr { pos, .. } => *pos,
             Expr::List(_, p) | Expr::Dict(_, p) => *p,
+            Expr::Error { pos, .. } => *pos,
         }
     }
     match st {
@@ -674,7 +676,7 @@ fn stmt_pos_of(st: &Stmt) -> Pos {
         | Stmt::IndexAssign { pos, .. } | Stmt::If { pos, .. } | Stmt::While { pos, .. }
         | Stmt::FuncDef { pos, .. } | Stmt::ClassDef { pos, .. } | Stmt::ForEach { pos, .. }
         | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. } | Stmt::EnumDecl { pos, .. }
-        | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. } | Stmt::Switch { pos, .. } => *pos,
+        | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. } | Stmt::Switch { pos, .. } | Stmt::Error { pos, .. } => *pos,
         Stmt::Return(_, p) | Stmt::Break(p) | Stmt::Continue(p) => *p,
         Stmt::Block(stmts) => stmts.first().map(stmt_pos_of).unwrap_or_else(|| Pos::new(0, 0)),
     }

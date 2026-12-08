@@ -6,14 +6,16 @@ pub struct Parser {
     toks: Vec<Token>,
     i: usize,
     file: String,
+    recovering: bool,
+    recovery_errors: Vec<NebError>,
 }
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
         let file = "<input>".to_string();
-        Self { toks, i: 0, file }
+        Self { toks, i: 0, file, recovering: false, recovery_errors: Vec::new() }
     }
-    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string() } }
+    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string(), recovering: false, recovery_errors: Vec::new() } }
 
     fn peek(&self) -> &TokKind { &self.toks.get(self.i).map(|t| &t.kind).unwrap_or(&TokKind::Eof) }
     fn peek_pos(&self) -> Pos { self.toks.get(self.i).map(|t| t.pos_start).unwrap_or(Pos::new(0,0)) }
@@ -37,6 +39,59 @@ impl Parser {
             self.eat_newlines();
         }
         Ok(stmts)
+    }
+
+    /// Parse com recuperação (Stage 9.1): em erro, pula até a próxima
+    /// linha ou `fim`, emite um nó `Stmt::Error` e continua. Nunca entra
+    /// em loop: cada erro consome pelo menos um token (começando em
+    /// `Parser::i`). Programas válidos produzem a mesma AST de `parse`.
+    pub fn parse_recovering(&mut self) -> (Vec<Stmt>, Vec<NebError>) {
+        self.recovering = true;
+        let mut stmts = Vec::new();
+        let mut errors = Vec::new();
+        self.eat_newlines();
+        while !matches!(self.peek(), TokKind::Eof) {
+            let antes = self.i;
+            match self.statement() {
+                Ok(st) => stmts.push(st),
+                Err(e) => {
+                    let start = match e.pos { Some(p) => p, None => self.peek_pos() };
+                    self.synchronize();
+                    let end = self.peek_pos();
+                    errors.push(e);
+                    stmts.push(Stmt::Error { details: String::new(), pos: start, end });
+                    // garante progresso mesmo se synchronize não andou
+                    if self.i == antes {
+                        self.advance();
+                    }
+                }
+            }
+            self.eat_newlines();
+        }
+        errors.extend(std::mem::take(&mut self.recovery_errors));
+        errors.sort_by_key(|e| match e.pos { Some(p) => (p.line, p.col), None => (0, 0) });
+        (stmts, errors)
+    }
+
+    /// Avança até depois do próximo Newline ou até um `fim`/EOF.
+    /// Não consome o `fim` (para não desbalancear blocos externos).
+    fn synchronize(&mut self) {
+        let mut depth = 0i32;
+        while !matches!(self.peek(), TokKind::Eof) {
+            match self.peek().clone() {
+                TokKind::Newline => { self.advance(); return; }
+                TokKind::Kw(k) if k == "fim" => {
+                    if depth == 0 { return; }
+                    depth -= 1;
+                    self.advance();
+                }
+                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
+                    depth += 1;
+                    self.advance();
+                }
+                _ => { self.advance(); }
+            }
+        }
     }
 
     fn statement(&mut self) -> Result<Stmt, NebError> {
@@ -262,10 +317,52 @@ impl Parser {
         let mut body = Vec::new();
         self.eat_newlines();
         while !matches!(self.peek(), TokKind::Eof) && !enders.iter().any(|e| self.at_kw(e)) {
-            body.push(self.statement()?);
+            if self.recovering {
+                let antes = self.i;
+                match self.statement() {
+                    Ok(st) => body.push(st),
+                    Err(e) => {
+                        let start = match e.pos { Some(p) => p, None => self.peek_pos() };
+                        self.synchronize_block();
+                        let end = self.peek_pos();
+                        self.recovery_errors.push(e);
+                        body.push(Stmt::Error { details: String::new(), pos: start, end });
+                        if self.i == antes {
+                            self.advance();
+                        }
+                    }
+                }
+            } else {
+                body.push(self.statement()?);
+            }
             self.eat_newlines();
         }
         Ok(body)
+    }
+
+    /// Como `synchronize`, mas para dentro de blocos: para no `fim` do
+    /// bloco atual também quando ele fecha um bloco aninhado aberto
+    /// depois do erro (profundidade volta a 0).
+    fn synchronize_block(&mut self) {
+        let mut depth = 0i32;
+        while !matches!(self.peek(), TokKind::Eof) {
+            match self.peek().clone() {
+                TokKind::Newline => {
+                    if depth == 0 { self.advance(); return; }
+                    self.advance();
+                }
+                TokKind::Kw(k) if k == "fim" => {
+                    if depth == 0 { return; }
+                    depth -= 1;
+                    self.advance();
+                }
+                TokKind::Kw(k) if ["se", "enquanto", "para", "função", "funcao", "construtor", "classe", "enum", "tentar", "comparar", "caminhando"].contains(&k.as_str()) => {
+                    depth += 1;
+                    self.advance();
+                }
+                _ => { self.advance(); }
+            }
+        }
     }
 
     fn expect_kw_fim(&mut self, _ctx: &str) -> Result<(), NebError> {

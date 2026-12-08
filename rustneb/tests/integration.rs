@@ -155,6 +155,24 @@ fn sair_sets_exit_code() {
 }
 
 #[test]
+fn parser_recovery_returns_partial_ast() {
+    // Stage 9.1: recuperação produz AST parcial e diagnósticos múltiplos.
+    let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/test_parser_recovery.neb");
+    let display = "tests/test_parser_recovery.neb";
+    let out = Command::new(NEB_BIN)
+        .args(["dump-ast", display, "--recover"])
+        .output()
+        .expect("run neb dump-ast --recover");
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(stdout.starts_with("(modulo "), "dump parcial: {}", stdout);
+    assert!(stdout.contains("(erro @2:11)"), "nó de erro presente: {}", stdout);
+    assert!(stdout.contains("(decl y"), "declaração após o erro presente: {}", stdout);
+    assert!(stderr.contains("Expressão inesperada: RParen"), "diagnóstico: {}", stderr);
+    let _ = f;
+}
+
+#[test]
 fn check_goldens() {
     let test_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut files: Vec<_> = fs::read_dir(&test_dir).expect("read tests")

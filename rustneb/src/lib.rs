@@ -96,6 +96,18 @@ pub fn check(filename: &str, source: &str) -> Result<Vec<String>, String> {
     Ok(warnings)
 }
 
+/// Dump canônico da AST com recuperação de erros (Stage 9.1): devolve a
+/// AST parcial (com nós `erro`) e os erros encontrados, para o LSP.
+pub fn dump_ast_recovering(filename: &str, source: &str) -> Result<(String, Vec<String>), String> {
+    let empty = std::collections::HashMap::new();
+    let tokens = lexer::Lexer::new(filename, source).tokenize().map_err(|e| enrich(e, filename, source, &empty).to_string())?;
+    let mut parser = parser::Parser::new_with_file(tokens, filename);
+    let (stmts, errors) = parser.parse_recovering();
+    let dump = dump::dump_program(&stmts);
+    let errs: Vec<String> = errors.iter().map(|e| enrich(e.clone(), filename, source, &empty).to_string()).collect();
+    Ok((dump, errs))
+}
+
 /// Dump canônico da AST (para `neb dump-ast`, testes diferenciais do nebforge).
 pub fn dump_ast(filename: &str, source: &str) -> Result<String, String> {
     let empty = std::collections::HashMap::new();
@@ -349,7 +361,7 @@ fn collect_import_stmt(st: &ast::Stmt, out: &mut Vec<String>) {
             for (cv, body) in cases { collect_import_expr(cv, out); collect_import_names(body, out); }
             if let Some(b) = default { collect_import_names(b, out); }
         }
-        S::Break(_) | S::Continue(_) | S::EnumDecl { .. } => {}
+        S::Break(_) | S::Continue(_) | S::EnumDecl { .. } | S::Error { .. } => {}
     }
 }
 

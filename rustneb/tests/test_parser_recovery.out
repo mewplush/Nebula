@@ -1,0 +1,4 @@
+Erro de Sintaxe: Expressão inesperada: RParen
+  Arquivo tests\test_parser_recovery.neb, linha 2, coluna 11
+  falar(x + )
+            ^

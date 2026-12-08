@@ -180,9 +180,19 @@ fn main() {
         Some("dump-ast") => {
             let path = arg_or(&mut args, "Uso: neb dump-ast <arquivo.neb>");
             let src = read_file(&path);
-            match rustneb::dump_ast(&path, &src) {
-                Ok(text) => println!("{}", text),
-                Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+            if args.any(|a| a == "--recover") {
+                match rustneb::dump_ast_recovering(&path, &src) {
+                    Ok((text, errs)) => {
+                        println!("{}", text);
+                        for e in &errs { eprintln!("{}", e); }
+                    }
+                    Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+                }
+            } else {
+                match rustneb::dump_ast(&path, &src) {
+                    Ok(text) => println!("{}", text),
+                    Err(e) => { eprintln!("{}", e); std::process::exit(1); }
+                }
             }
         }
         Some("tokens") => {

@@ -302,6 +302,7 @@ impl<'a> Lowerer<'a> {
     fn stmt(&mut self, ctx: &mut FnCtx, stmt: &Stmt) {
         ctx.open_block();
         match stmt {
+            Stmt::Error { .. } => { let d = ctx.fresh(); ctx.emit(Instr::ConstNull { dst: d }); }
             Stmt::Expr(e) => { self.expr(ctx, e); }
             Stmt::Decl { name, value, pos, constant, .. } => {
                 let r = self.expr(ctx, value);
@@ -635,7 +636,7 @@ impl<'a> Lowerer<'a> {
             Expr::Float(n, _) => { let d = ctx.fresh(); ctx.emit(Instr::ConstFloat { dst: d, val: *n }); d }
             Expr::Str(s, _) => { let d = ctx.fresh(); ctx.emit(Instr::ConstStr { dst: d, val: s.clone() }); d }
             Expr::Bool(b, _) => { let d = ctx.fresh(); ctx.emit(Instr::ConstBool { dst: d, val: *b }); d }
-            Expr::Nulo(_) => { let d = ctx.fresh(); ctx.emit(Instr::ConstNull { dst: d }); d }
+            Expr::Nulo(_) | Expr::Error { .. } => { let d = ctx.fresh(); ctx.emit(Instr::ConstNull { dst: d }); d }
             Expr::Var(name, pos) => {
                 let res = self.res.vars.get(pos).copied().unwrap_or(VarRes::Global);
                 self.load_res(ctx, res, name, *pos)
@@ -835,6 +836,7 @@ fn expr_pos(e: &Expr) -> Pos {
         | Expr::Call { pos, .. } | Expr::Index { pos, .. } | Expr::Member { pos, .. }
         | Expr::Lambda { pos, .. } | Expr::IfExpr { pos, .. } => *pos,
         Expr::List(_, p) | Expr::Dict(_, p) => *p,
+        Expr::Error { pos, .. } => *pos,
     }
 }
 

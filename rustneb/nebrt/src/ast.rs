@@ -19,6 +19,8 @@ pub enum Expr {
     Member { target: Box<Expr>, name: String, pos: Pos },
     Lambda { params: Vec<String>, param_types: Vec<Option<String>>, defaults: Vec<Option<Expr>>, body: Box<Stmt>, is_expr: bool, pos: Pos }, // body is Block or Return(expr)
     IfExpr { cond: Box<Expr>, then_b: Box<Expr>, else_b: Box<Expr>, pos: Pos },
+    /// Nó de erro da recuperação (Stage 9.1).
+    Error { pos: Pos, end: Pos },
 }
 
 #[derive(Debug, Clone)]
@@ -44,6 +46,8 @@ pub enum Stmt {
     Switch { expr: Expr, cases: Vec<(Expr, Vec<Stmt>)>, default: Option<Vec<Stmt>>, pos: Pos },
     Break(Pos),
     Continue(Pos),
+    /// Nó de erro da recuperação (Stage 9.1): cobre um trecho inválido.
+    Error { details: String, pos: Pos, end: Pos },
 }
 
 #[derive(Debug, Clone, Copy)]
