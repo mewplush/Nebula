@@ -382,6 +382,11 @@ fn collect_import_expr(e: &ast::Expr, out: &mut Vec<String>) {
     }
 }
 
+/// Nomes dos módulos importados (recursivo), para análise/LSP.
+pub fn collect_import_names_pub(stmts: &[ast::Stmt], out: &mut Vec<String>) {
+    collect_import_names(stmts, out);
+}
+
 /// Coleta (recursivamente) os módulos importados por um programa, validando a sintaxe de cada um.
 pub fn collect_modules(filename: &str, source: &str) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();

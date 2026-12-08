@@ -1,0 +1,289 @@
+use std::collections::HashMap;
+use nebrt::ast::{Expr, Stmt};
+use nebrt::error::Pos;
+use crate::model::{ClassInfo, OutlineEntry, RefSite, Scope, ScopeKind, Symbol, SymbolKind};
+
+pub struct Builder {
+    pub file: String,
+    pub source: String,
+    pub scopes: Vec<Scope>,
+    pub outline: Vec<OutlineEntry>,
+    pub definitions: Vec<Symbol>,
+    pub references: HashMap<String, Vec<RefSite>>,
+    /// Classes por nome (para métodos/campos).
+    pub classes: HashMap<String, ClassInfo>,
+    cur_class: Option<String>,
+}
+
+impl Builder {
+    pub fn new(file: &str, source: &str) -> Self {
+        Builder {
+            file: file.to_string(),
+            source: source.to_string(),
+            scopes: Vec::new(),
+            outline: Vec::new(),
+            definitions: Vec::new(),
+            references: HashMap::new(),
+            classes: HashMap::new(),
+            cur_class: None,
+        }
+    }
+
+    pub fn build(&mut self, stmts: &[Stmt]) -> Vec<Scope> {
+        let end_line = self.source.lines().count().max(1);
+        self.scopes.push(Scope {
+            id: 0, kind: ScopeKind::Module,
+            start_line: 1, end_line, start_col: 1, end_col: usize::MAX,
+            name: self.file.clone(), parent: None, symbols: Vec::new(),
+        });
+        self.stmts(stmts, 0, 0);
+        // métodos/campos já coletados em classes; anexar ao símbolo da classe
+        for sym in self.definitions.iter_mut() {
+            if sym.kind == SymbolKind::Class {
+                if let Some(ci) = self.classes.get(&sym.name) { sym.class_info = Some(ci.clone()); }
+            }
+        }
+        std::mem::take(&mut self.scopes)
+    }
+
+    fn new_scope(&mut self, kind: ScopeKind, name: &str, start: Pos, parent: usize) -> usize {
+        let id = self.scopes.len();
+        self.scopes.push(Scope {
+            id, kind,
+            start_line: start.line, end_line: usize::MAX,
+            start_col: start.col, end_col: usize::MAX,
+            name: name.to_string(), parent: Some(parent), symbols: Vec::new(),
+        });
+        id
+    }
+
+    fn close_scope(&mut self, id: usize, end_line: usize, end_col: usize) {
+        if let Some(sc) = self.scopes.get_mut(id) {
+            if sc.end_line == usize::MAX { sc.end_line = end_line; }
+            if sc.end_col == usize::MAX { sc.end_col = end_col; }
+        }
+    }
+
+    fn add_symbol(&mut self, scope_id: usize, sym: Symbol) {
+        if let Some(sc) = self.scopes.get_mut(scope_id) { sc.symbols.push(sym.clone()); }
+        self.definitions.push(sym);
+    }
+
+    fn add_ref(&mut self, name: &str, pos: Pos) {
+        self.references.entry(name.to_string()).or_default().push(RefSite { line: pos.line, col: pos.col, name: name.to_string() });
+    }
+
+    fn outline(&mut self, name: &str, kind: SymbolKind, pos: Pos, depth: usize) {
+        self.outline.push(OutlineEntry { name: name.to_string(), kind, line: pos.line, col: pos.col, depth });
+    }
+
+    fn stmts(&mut self, stmts: &[Stmt], scope_id: usize, depth: usize) {
+        for st in stmts { self.stmt(st, scope_id, depth); }
+    }
+
+    fn stmt(&mut self, st: &Stmt, scope_id: usize, depth: usize) {
+        match st {
+            Stmt::Decl { name, ty, value, pos, constant } => {
+                self.expr(value, scope_id);
+                let kind = if *constant { SymbolKind::Constant } else { SymbolKind::Variable };
+                let inferred = crate::types::type_name_of_literal(value);
+                self.add_symbol(scope_id, Symbol {
+                    name: name.clone(), kind: kind.clone(),
+                    ty: ty.clone().or(inferred),
+                    annotation: ty.clone(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    return_type: None, owner_class: self.cur_class.clone(), class_info: None,
+                    line: pos.line, col: pos.col, scope_id,
+                });
+                if self.cur_class.is_some() {
+                    if let Some(cn) = self.cur_class.clone() {
+                        if let Some(ci) = self.classes.get_mut(&cn) {
+                            if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
+                        }
+                    }
+                }
+                self.outline(name, kind, *pos, depth);
+            }
+            Stmt::FuncDef { name, params, param_types, return_type, defaults, body, pos, .. } => {
+                let is_method = self.cur_class.is_some();
+                let kind = if is_method { SymbolKind::Method } else { SymbolKind::Function };
+                let sym = Symbol {
+                    name: name.clone(), kind: kind.clone(), ty: None, annotation: None,
+                    params: params.clone(),
+                    has_defaults: defaults.iter().map(|d| d.is_some()).collect(),
+                    param_types: param_types.clone(),
+                    return_type: return_type.clone(),
+                    owner_class: self.cur_class.clone(), class_info: None,
+                    line: pos.line, col: pos.col, scope_id,
+                };
+                self.add_symbol(scope_id, sym.clone());
+                self.outline(name, kind, *pos, depth);
+                if is_method {
+                    if let Some(cn) = self.cur_class.clone() {
+                        if let Some(ci) = self.classes.get_mut(&cn) { ci.methods.insert(name.clone(), sym); }
+                    }
+                }
+                let fscope = self.new_scope(ScopeKind::Function, name, *pos, scope_id);
+                for (i, p) in params.iter().enumerate() {
+                    let pty = param_types.get(i).cloned().unwrap_or(None);
+                    self.scopes[fscope].symbols.push(Symbol {
+                        name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        return_type: None, owner_class: None, class_info: None,
+                        line: pos.line, col: pos.col, scope_id: fscope,
+                    });
+                }
+                self.stmts(body, fscope, depth + 1);
+                let end_line = body.last().map(|s| stmt_end_line(s)).unwrap_or(pos.line);
+                self.close_scope(fscope, end_line, usize::MAX);
+            }
+            Stmt::ClassDef { name, parent, methods, pos } => {
+                let mut ci = ClassInfo { name: name.clone(), parent: parent.clone(), methods: HashMap::new(), attributes: Vec::new() };
+                self.classes.insert(name.clone(), ci.clone());
+                self.add_symbol(scope_id, Symbol {
+                    name: name.clone(), kind: SymbolKind::Class, ty: None, annotation: None,
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    return_type: None, owner_class: None, class_info: Some(ci),
+                    line: pos.line, col: pos.col, scope_id,
+                });
+                self.outline(name, SymbolKind::Class, *pos, depth);
+                let saved = self.cur_class.take();
+                self.cur_class = Some(name.clone());
+                let cscope = self.new_scope(ScopeKind::Class, name, *pos, scope_id);
+                for m in methods { self.stmt(m, cscope, depth + 1); }
+                let end_line = methods.last().map(|s| stmt_end_line(s)).unwrap_or(pos.line);
+                self.close_scope(cscope, end_line, usize::MAX);
+                self.cur_class = saved;
+            }
+            Stmt::EnumDecl { name, variants: _, pos } => {
+                self.add_symbol(scope_id, Symbol {
+                    name: name.clone(), kind: SymbolKind::Enum, ty: None, annotation: None,
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    return_type: None, owner_class: None, class_info: None,
+                    line: pos.line, col: pos.col, scope_id,
+                });
+                self.outline(name, SymbolKind::Enum, *pos, depth);
+            }
+            Stmt::Import { names, module, alias, pos } => {
+                if let Some(a) = alias {
+                    self.add_symbol(scope_id, Symbol {
+                        name: a.clone(), kind: SymbolKind::Import, ty: Some(format!("modulo {}", module)), annotation: None,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        return_type: None, owner_class: None, class_info: None,
+                        line: pos.line, col: pos.col, scope_id,
+                    });
+                }
+                for n in names {
+                    self.add_symbol(scope_id, Symbol {
+                        name: n.clone(), kind: SymbolKind::Import, ty: None, annotation: None,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        return_type: None, owner_class: None, class_info: None,
+                        line: pos.line, col: pos.col, scope_id,
+                    });
+                }
+            }
+            Stmt::Expr(e) => self.expr(e, scope_id),
+            Stmt::Assign { name, value, pos } => { self.expr(value, scope_id); self.add_ref(name, *pos); }
+            Stmt::MemberAssign { target, value, .. } => { self.expr(target, scope_id); self.expr(value, scope_id); }
+            Stmt::IndexAssign { target, index, value, .. } => { self.expr(target, scope_id); self.expr(index, scope_id); self.expr(value, scope_id); }
+            Stmt::If { cond, then_body, else_body, .. } => {
+                self.expr(cond, scope_id);
+                self.stmts(then_body, scope_id, depth);
+                self.stmts(else_body, scope_id, depth);
+            }
+            Stmt::While { cond, body, .. } => { self.expr(cond, scope_id); self.stmts(body, scope_id, depth); }
+            Stmt::Return(Some(e), _) => self.expr(e, scope_id),
+            Stmt::Return(None, _) => {}
+            Stmt::Block(stmts) => self.stmts(stmts, scope_id, depth),
+            Stmt::ForEach { iter, body, pos, .. } => {
+                self.expr(iter, scope_id);
+                self.stmts(body, scope_id, depth);
+                let _ = pos;
+            }
+            Stmt::ForRange { start, end, step, body, .. } => {
+                self.expr(start, scope_id); self.expr(end, scope_id);
+                if let Some(s) = step { self.expr(s, scope_id); }
+                self.stmts(body, scope_id, depth);
+            }
+            Stmt::Conferir { cond, msg, name, .. } => {
+                self.expr(cond, scope_id);
+                if let Some(m) = msg { self.expr(m, scope_id); }
+                if let Some(n) = name { self.expr(n, scope_id); }
+            }
+            Stmt::Raise { name, details, .. } => { self.expr(name, scope_id); self.expr(details, scope_id); }
+            Stmt::TryCatch { try_body, catch_body, .. } => {
+                self.stmts(try_body, scope_id, depth);
+                self.stmts(catch_body, scope_id, depth);
+            }
+            Stmt::Switch { expr, cases, default, .. } => {
+                self.expr(expr, scope_id);
+                for (cv, body) in cases { self.expr(cv, scope_id); self.stmts(body, scope_id, depth); }
+                if let Some(body) = default { self.stmts(body, scope_id, depth); }
+            }
+            Stmt::Break(_) | Stmt::Continue(_) | Stmt::Error { .. } => {}
+        }
+    }
+
+    fn expr(&mut self, e: &Expr, scope_id: usize) {
+        match e {
+            Expr::Var(name, pos) => self.add_ref(name, *pos),
+            Expr::Assign { name, value, pos } => { self.expr(value, scope_id); self.add_ref(name, *pos); }
+            Expr::Unary { expr, .. } => self.expr(expr, scope_id),
+            Expr::Binary { left, right, .. } => { self.expr(left, scope_id); self.expr(right, scope_id); }
+            Expr::Call { callee, args, .. } => {
+                self.expr(callee, scope_id);
+                for a in args { self.expr(a, scope_id); }
+            }
+            Expr::List(items, _) => for it in items { self.expr(it, scope_id); },
+            Expr::Dict(pairs, _) => for (k, v) in pairs { self.expr(k, scope_id); self.expr(v, scope_id); },
+            Expr::Index { target, index, .. } => { self.expr(target, scope_id); self.expr(index, scope_id); }
+            Expr::Member { target, .. } => self.expr(target, scope_id),
+            Expr::Lambda { params, param_types, body, pos, .. } => {
+                let lscope = self.new_scope(ScopeKind::Function, "<lambda>", *pos, scope_id);
+                for (i, p) in params.iter().enumerate() {
+                    let pty = param_types.get(i).cloned().unwrap_or(None);
+                    self.scopes[lscope].symbols.push(Symbol {
+                        name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        return_type: None, owner_class: None, class_info: None,
+                        line: pos.line, col: pos.col, scope_id: lscope,
+                    });
+                }
+                match &**body {
+                    Stmt::Block(stmts) => self.stmts(stmts, lscope, 1),
+                    other => self.stmt(other, lscope, 1),
+                }
+                self.close_scope(lscope, pos.line, usize::MAX);
+            }
+            Expr::IfExpr { cond, then_b, else_b, .. } => {
+                self.expr(cond, scope_id); self.expr(then_b, scope_id); self.expr(else_b, scope_id);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn stmt_end_line(st: &Stmt) -> usize {
+    match st {
+        Stmt::Expr(e) => expr_line(e),
+        Stmt::Decl { pos, .. } | Stmt::Assign { pos, .. } | Stmt::MemberAssign { pos, .. }
+        | Stmt::IndexAssign { pos, .. } | Stmt::If { pos, .. } | Stmt::While { pos, .. }
+        | Stmt::FuncDef { pos, .. } | Stmt::ClassDef { pos, .. } | Stmt::ForEach { pos, .. }
+        | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. }
+        | Stmt::EnumDecl { pos, .. } | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. }
+        | Stmt::Switch { pos, .. } | Stmt::Error { pos, .. } => pos.line,
+        Stmt::Return(_, p) | Stmt::Break(p) | Stmt::Continue(p) => p.line,
+        Stmt::Block(stmts) => stmts.last().map(stmt_end_line).unwrap_or(0),
+    }
+}
+
+fn expr_line(e: &Expr) -> usize {
+    match e {
+        Expr::Int(_, p) | Expr::Float(_, p) | Expr::Str(_, p) | Expr::Bool(_, p)
+        | Expr::Nulo(p) | Expr::Var(_, p) | Expr::Super(p) => p.line,
+        Expr::Unary { pos, .. } | Expr::Binary { pos, .. } | Expr::Assign { pos, .. }
+        | Expr::Call { pos, .. } | Expr::Index { pos, .. } | Expr::Member { pos, .. }
+        | Expr::Lambda { pos, .. } | Expr::IfExpr { pos, .. } | Expr::Error { pos, .. } => pos.line,
+        Expr::List(_, p) | Expr::Dict(_, p) => p.line,
+    }
+}

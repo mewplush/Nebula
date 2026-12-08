@@ -1,0 +1,8 @@
+[package]
+name = "nebanalysis"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rustneb = { path = ".." }
+nebrt = { path = "../nebrt" }

@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "nebrt"]
+members = [".", "nebrt", "nebanalysis"]
 
 [package]
 name = "rustneb"
