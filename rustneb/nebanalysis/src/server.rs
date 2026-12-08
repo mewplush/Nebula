@@ -384,7 +384,7 @@ const BUILTIN_NAMES_LSP: &[&str] = &[
     "sistema_operacional", "arquitetura", "agora_millis", "monotonico_millis", "esperar_millis",
     "executar_processo", "comando_existe", "bytes_aleatorios", "escrever",
     "regex_compilar", "regex_testar", "regex_buscar", "regex_buscar_todas", "regex_substituir",
-    "comprimir_bytes", "descomprimir_bytes", "real_bits_bytes", "real_de_bits",
+    "comprimir_bytes", "descomprimir_bytes", "real_bits_bytes", "real_de_bits", "janela_criar", "janela_membro", "janela_criar", "janela_membro",
     "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
     "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
     "chaves", "valores", "apagar",

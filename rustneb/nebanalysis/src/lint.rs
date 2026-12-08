@@ -69,7 +69,7 @@ const BUILTINS: &[&str] = &[
     "sistema_operacional", "arquitetura", "agora_millis", "monotonico_millis", "esperar_millis",
     "executar_processo", "comando_existe", "bytes_aleatorios", "escrever",
     "regex_compilar", "regex_testar", "regex_buscar", "regex_buscar_todas", "regex_substituir",
-    "comprimir_bytes", "descomprimir_bytes", "real_bits_bytes", "real_de_bits",
+    "comprimir_bytes", "descomprimir_bytes", "real_bits_bytes", "real_de_bits", "janela_criar", "janela_membro", "janela_criar", "janela_membro",
     "bit_e", "bit_ou", "bit_ou_exclusivo", "deslocar_esquerda", "deslocar_direita",
     "ordenar", "fatiar", "estourar", "pop", "inserir", "remover", "inverter", "contem",
     "chaves", "valores", "apagar",
@@ -222,6 +222,25 @@ pub struct Linter {
 
 impl Linter {
     pub fn new(file: &str, source: &str, config: &LintConfig, modules: HashMap<String, ModuleIndex>) -> Self {
+        // Classes importadas entram no mapa (métodos de superclasse importada
+        // são visíveis: `Bola` extende `Sprite` de outro módulo).
+        let mut classes: HashMap<String, ClassInfoL> = HashMap::new();
+        for idx in modules.values() {
+            for sym in idx.symbols.values() {
+                if sym.kind == crate::model::SymbolKind::Class {
+                    if let Some(ci) = &sym.class_info {
+                        classes.insert(sym.name.clone(), ClassInfoL {
+                            name: sym.name.clone(),
+                            parent: ci.parent.clone(),
+                            parent_tok: None,
+                            parent_known: true,
+                            methods: ci.methods.iter().map(|(n, m)| (n.clone(), sym_from_model(m))).collect(),
+                            attrs: ci.attributes.iter().cloned().collect(),
+                        });
+                    }
+                }
+            }
+        }
         Linter {
             file: file.to_string(),
             source: source.to_string(),
@@ -229,7 +248,7 @@ impl Linter {
             ignore: config.ignore.iter().cloned().collect(),
             hints: config.dicas,
             scopes: Vec::new(),
-            classes: HashMap::new(),
+            classes,
             modules,
             module_paths: HashMap::new(),
             diagnostics: Vec::new(),
