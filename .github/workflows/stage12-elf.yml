@@ -100,8 +100,16 @@ jobs:
           for t in ola lista global; do codesign -s - -f /tmp/$t-macho || true; done
           codesign -dvvv /tmp/ola-macho || true
           otool -l /tmp/ola-macho | grep -A3 -E 'LC_CODE_SIGNATURE|__LINKEDIT' || true
-          /tmp/ola-macho; echo "exec-chamado rc=$?" || true
-          DYLD_PRINT_APIS=1 /tmp/ola-macho; echo "exec-dyld rc=$?" || true
+          /tmp/ola-macho || echo "exec-ola rc=$?"
+          echo "== clang hello x86_64 (sanidade) =="
+          printf '#include <unistd.h>\nint main(){write(1,"hi\\n",3);return 0;}\n' > /tmp/hello.c
+          clang -target x86_64-apple-darwin -o /tmp/hello-clang /tmp/hello.c || true
+          file /tmp/hello-clang || true
+          /tmp/hello-clang || echo "clang rc=$?"
+          echo "== cmds nosso =="
+          otool -l /tmp/ola-macho | grep -E 'cmd |segname|vmsize|fileoff|initprot|maxprot' || true
+          echo "== cmds clang =="
+          otool -l /tmp/hello-clang | grep -E 'cmd |segname|vmsize|fileoff|initprot|maxprot' || true
       - name: Executar e conferir saida
         run: |
           set -e
