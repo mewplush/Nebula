@@ -113,15 +113,15 @@ funcao atualizar(dt)
     janela.fechar()
     retornar
   fim
-  declarar espaco = janela.tecla_pressionada("espaço")
+  declarar espaco = janela.tecla_esta_pressionada("espaço")
   se espaco e nao tecla_ant então
     pausa = nao pausa
   fim
   tecla_ant = espaco
-  se janela.tecla_pressionada("g") e grav_idx >= 0 então
+  se janela.tecla_esta_pressionada("g") e grav_idx >= 0 então
     grav_idx = (grav_idx + 1) % 4
   fim
-  se janela.tecla_pressionada("r") então
+  se janela.tecla_esta_pressionada("r") então
     corpos = corpos_iniciais()
   fim
   declarar mx = janela.mouse_x()

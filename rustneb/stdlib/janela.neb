@@ -53,6 +53,7 @@ declarar _FONTE = {
   ")": ["01000", "00100", "00010", "00010", "00010", "00100", "01000"]
 }
 
+# Evento da janela: tipo (tecla, solte, mouse_mover, mouse_botao, redimensionar, fechar), tecla, x, y, botao e pressionado.
 classe Evento
   construtor(esse, tipo: texto, tecla: texto ou nulo = nulo, x: inteiro = 0, y: inteiro = 0, botao: texto ou nulo = nulo, pressionado: booleano = falso)
     esse.tipo = tipo
@@ -83,27 +84,38 @@ funcao _glifo usando (c: texto) -> lista
   retornar _FONTE["?"]
 fim
 
+# Janela nativa (Win32) com canvas de pixels por software. Eventos por sondagem com timeout.
 classe Janela
+  # Cria e mostra a janela. Erro de Processo se não conseguir.
   construtor(esse, largura: inteiro, altura: inteiro, titulo: texto = "Nebula")
     esse.__obj = janela_criar(titulo, largura, altura)
     esse.__largura = largura
     esse.__altura = altura
   fim
 
+  # Fecha a janela e libera os recursos.
   funcao fechar usando (esse) -> Janela
     esse.__obj.fechar()
     retornar esse
   fim
 
+  # A janela continua aberta?
   funcao esta_aberta usando (esse) -> booleano => esse.__obj.esta_aberta()
-  funcao largura usando (esse) -> inteiro => esse.__largura
-  funcao altura usando (esse) -> inteiro => esse.__altura
+  funcao largura usando (esse) -> inteiro => esse.__obj.largura()
+  funcao altura usando (esse) -> inteiro => esse.__obj.altura()
+
+  funcao redimensionar usando (esse, largura: inteiro, altura: inteiro)
+    esse.__obj.redimensionar(largura, altura)
+    retornar esse
+  fim
+  # Desenha o buffer de pixels na janela (BitBlt).
   funcao mostrar usando (esse) -> Janela
     esse.__obj.mostrar()
     retornar esse
   fim
 
   # Devolve Evento ou nulo apos `ms` milissegundos (padrao 16 ≈ 60fps).
+  # Espera até ms por um evento; nulo se expirar. Nunca bloqueia além de ms.
   funcao esperar_evento usando (esse, ms: inteiro = 16) -> Evento?
     declarar d = esse.__obj.esperar_evento(ms)
     se d == nulo então
@@ -112,34 +124,49 @@ classe Janela
     retornar Evento(d["tipo"], d["tecla"], d["x"], d["y"], d["botao"], d["pressionado"])
   fim
 
+  # Verdadeiro só no quadro em que a tecla passou de solta para pressionada.
+  # Borda: verdadeiro só no quadro em que a tecla foi de solta para pressionada. Nomes: "a"-"z", "0"-"9", "espaço", "enter", "escape", "cima", "baixo", "esquerda", "direita", "shift", "control", "alt", "tab", "voltar".
   funcao tecla_pressionada usando (esse, nome: texto) -> booleano => esse.__obj.tecla_pressionada(nome)
+
+  # Verdadeiro enquanto a tecla estiver pressionada (nível).
+  # Nível: verdadeiro enquanto a tecla estiver pressionada.
+  funcao tecla_esta_pressionada usando (esse, nome: texto) -> booleano => esse.__obj.tecla_esta_pressionada(nome)
+  # X do mouse relativo à janela.
   funcao mouse_x usando (esse) -> inteiro => esse.__obj.mouse_x()
+  # Y do mouse relativo à janela.
   funcao mouse_y usando (esse) -> inteiro => esse.__obj.mouse_y()
+  # Botão pressionado agora ("esquerda", "direita" ou "meio").
   funcao mouse_botao_pressionado usando (esse, botao: texto) -> booleano => esse.__obj.mouse_botao_pressionado(botao)
 
+  # Define o pixel (cor 0xRRGGBB). Erro de Índice fora da janela.
   funcao definir_pixel usando (esse, x: inteiro, y: inteiro, cor: inteiro) -> Janela
     esse.__obj.definir_pixel(x, y, cor)
     retornar esse
   fim
 
+  # Cor do pixel (0xRRGGBB).
   funcao obter_pixel usando (esse, x: inteiro, y: inteiro) -> inteiro => esse.__obj.obter_pixel(x, y)
 
+  # Preenche o canvas inteiro com a cor.
   funcao limpar usando (esse, cor: inteiro) -> Janela
     esse.__obj.limpar(cor)
     retornar esse
   fim
 
+  # Retângulo cheio com recorte nas bordas.
   funcao retangulo_preenchido usando (esse, x: inteiro, y: inteiro, larg: inteiro, alt: inteiro, cor: inteiro) -> Janela
     esse.__obj.retangulo_preenchido(x, y, larg, alt, cor)
     retornar esse
   fim
 
+  # Desenha PNG/JPEG do caminho em (x, y), recortado. Erro de Arquivo/Valor se falhar.
   funcao desenhar_imagem usando (esse, caminho: texto, x: inteiro, y: inteiro) -> Janela
     esse.__obj.desenhar_imagem(caminho, x, y)
     retornar esse
   fim
 
   # Texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuacao basica).
+  # Desenha texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuação básica; \n quebra a linha).
   funcao desenhar_texto usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro) -> Janela
     declarar cx = x
     declarar cy = y
@@ -157,7 +184,7 @@ classe Janela
             se subtexto(linha, col, col + 1) == "1" então
               declarar px = cx + col
               declarar py = cy + linha_i
-              se px >= 0 e py >= 0 e px < esse.__largura e py < esse.__altura então
+              se px >= 0 e py >= 0 e px < esse.largura() e py < esse.altura() então
                 esse.__obj.definir_pixel(px, py, cor)
               fim
             fim

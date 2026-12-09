@@ -15,6 +15,7 @@ pub struct JanelaInner {
     pub altura: i32,
     pub fechada: bool,
     pub pixels: Vec<u32>,
+    pub estado_teclas: HashMap<String, bool>,
     #[cfg(windows)]
     pub hwnd: isize,
     #[cfg(windows)]
@@ -100,6 +101,13 @@ mod win {
         pub y: i32,
     }
     #[repr(C)]
+    pub struct RECT {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
+    }
+    #[repr(C)]
     pub struct BITMAPINFOHEADER {
         pub bi_size: u32,
         pub bi_width: i32,
@@ -130,6 +138,9 @@ mod win {
         pub fn GetAsyncKeyState(vkey: i32) -> i16;
         pub fn GetCursorPos(point: *mut POINT) -> i32;
         pub fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> i32;
+        pub fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
+        pub fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> i32;
+        pub fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
     }
     #[link(name = "gdi32")]
     extern "system" {
@@ -162,6 +173,9 @@ mod win {
     pub const WM_MBUTTONUP: u32 = 0x0208;
     pub const WM_CLOSE: u32 = 0x0010;
     pub const WM_DESTROY: u32 = 0x0002;
+    pub const WM_SIZE: u32 = 0x0005;
+    pub const SWP_NOMOVE: u32 = 0x0002;
+    pub const SWP_NOZORDER: u32 = 0x0004;
 }
 
 #[cfg(windows)]
@@ -213,6 +227,14 @@ extern "system" fn wnd_proc(hwnd: win::HWND, msg: u32, wp: win::WPARAM, lp: win:
             queue_mouse(&fila, "mouse_botao", x, y, Some(botao.to_string()), pressionado);
             0
         }
+        WM_SIZE => {
+            let w = (lp & 0xFFFF) as i32;
+            let h = ((lp >> 16) & 0xFFFF) as i32;
+            if w > 0 && h > 0 {
+                fila.borrow_mut().push_back(EventoRaw { tipo: "redimensionar".to_string(), tecla: None, x: w, y: h, botao: None, pressionado: false });
+            }
+            0
+        }
         WM_CLOSE => unsafe {
             DestroyWindow(hwnd);
             0
@@ -238,6 +260,23 @@ fn bombear(hwnd: isize) {
             win::TranslateMessage(buf.as_ptr());
             win::DispatchMessageW(buf.as_ptr());
         }
+    }
+}
+
+/// Ajusta a janela para que a AREA-CLIENTE tenha o tamanho pedido
+/// (o canvas desenhável), compensando bordas e barra de título.
+#[cfg(windows)]
+fn ajustar_para_cliente(hwnd: isize, largura: i32, altura: i32) {
+    unsafe {
+        let mut cliente = win::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut externa = win::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if win::GetClientRect(hwnd, &mut cliente) == 0 || win::GetWindowRect(hwnd, &mut externa) == 0 { return; }
+        let atual_cx = cliente.right - cliente.left;
+        let atual_cy = cliente.bottom - cliente.top;
+        if atual_cx == largura && atual_cy == altura { return; }
+        let nova_largura_externa = (externa.right - externa.left) + (largura - atual_cx);
+        let nova_altura_externa = (externa.bottom - externa.top) + (altura - atual_cy);
+        win::SetWindowPos(hwnd, 0, 0, 0, nova_largura_externa, nova_altura_externa, win::SWP_NOMOVE | win::SWP_NOZORDER);
     }
 }
 
@@ -319,9 +358,12 @@ fn criar_janela(titulo: &str, largura: i32, altura: i32) -> NativeResult {
             win::ShowWindow(hwnd, win::SW_SHOW);
             win::UpdateWindow(hwnd);
         }
+        ajustar_para_cliente(hwnd, largura, altura);
+        bombear(hwnd);
         let mut inner = JanelaInner {
             largura, altura, fechada: false,
             pixels: vec![0; (largura * altura) as usize],
+            estado_teclas: HashMap::new(),
             hwnd, mem_dc: 0, dib: 0, bits: std::ptr::null_mut(),
         };
         unsafe {
@@ -377,7 +419,9 @@ fn metodos_janela() -> Vec<NativeMethod> {
         NativeMethod { name: "largura", min_args: 0, max_args: 0, f: Rc::new(|obj, _args| Ok(Value::Int(inner_mut(obj).largura as i64))) },
         NativeMethod { name: "altura", min_args: 0, max_args: 0, f: Rc::new(|obj, _args| Ok(Value::Int(inner_mut(obj).altura as i64))) },
         NativeMethod { name: "esperar_evento", min_args: 1, max_args: 1, f: Rc::new(|obj, args| m_esperar_evento(obj, &args)) },
-        NativeMethod { name: "tecla_pressionada", min_args: 1, max_args: 1, f: Rc::new(|obj, args| m_tecla(obj, &args)) },
+        NativeMethod { name: "tecla_pressionada", min_args: 1, max_args: 1, f: Rc::new(|obj, args| m_tecla_borda(obj, &args)) },
+        NativeMethod { name: "tecla_esta_pressionada", min_args: 1, max_args: 1, f: Rc::new(|obj, args| m_tecla(obj, &args)) },
+        NativeMethod { name: "redimensionar", min_args: 2, max_args: 2, f: Rc::new(|obj, args| m_redimensionar(obj, &args)) },
         NativeMethod { name: "mouse_x", min_args: 0, max_args: 0, f: Rc::new(|obj, _args| Ok(Value::Int(mouse_pos(obj).0 as i64))) },
         NativeMethod { name: "mouse_y", min_args: 0, max_args: 0, f: Rc::new(|obj, _args| Ok(Value::Int(mouse_pos(obj).1 as i64))) },
         NativeMethod { name: "mouse_botao_pressionado", min_args: 1, max_args: 1, f: Rc::new(|obj, args| m_mouse_botao(obj, &args)) },
@@ -461,18 +505,108 @@ fn vk_de_nome(nome: &str) -> Result<i32, NativeError> {
     Ok(base)
 }
 
-fn m_tecla(obj: &NativeObject, args: &[Value]) -> NativeResult {
-    let _ = obj;
-    let nome = a_str(args, 0)?;
-    let vk = vk_de_nome(&nome)?;
+fn tecla_nivel(nome: &str) -> Result<bool, NativeError> {
+    let vk = vk_de_nome(nome)?;
     #[cfg(windows)]
     {
-        return Ok(Value::Bool(unsafe { win::GetAsyncKeyState(vk) } < 0));
+        return Ok(unsafe { win::GetAsyncKeyState(vk) } < 0);
     }
     #[cfg(not(windows))]
     {
         let _ = vk;
-        Err(err_valor("tecla_pressionada indisponível nesta plataforma".to_string()))
+        Err(err_valor("tecla indisponível nesta plataforma".to_string()))
+    }
+}
+
+/// Nível: verdadeiro enquanto a tecla está pressionada.
+fn m_tecla(obj: &NativeObject, args: &[Value]) -> NativeResult {
+    let _ = obj;
+    let nome = a_str(args, 0)?;
+    Ok(Value::Bool(tecla_nivel(&nome)?))
+}
+
+/// Borda de subida: verdadeiro só no quadro em que a tecla foi de
+/// OFF para ON (comparado com a última sondagem da mesma tecla).
+fn m_tecla_borda(obj: &NativeObject, args: &[Value]) -> NativeResult {
+    let nome = a_str(args, 0)?;
+    let atual = tecla_nivel(&nome)?;
+    let chave = nome.to_lowercase();
+    let mut inner = inner_mut(obj);
+    let antes = inner.estado_teclas.get(&chave).copied().unwrap_or(false);
+    inner.estado_teclas.insert(chave, atual);
+    Ok(Value::Bool(atual && !antes))
+}
+
+#[cfg(windows)]
+fn sincronizar_tamanho(inner: &mut JanelaInner) {
+    if inner.fechada || inner.hwnd == 0 { return; }
+    let mut rect = win::RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = unsafe { win::GetClientRect(inner.hwnd, &mut rect) };
+    if ok == 0 { return; }
+    let w = rect.right - rect.left;
+    let h = rect.bottom - rect.top;
+    if w <= 0 || h <= 0 || (w == inner.largura && h == inner.altura) { return; }
+    unsafe {
+        if inner.dib != 0 {
+            win::DeleteObject(inner.dib);
+            inner.dib = 0;
+        }
+        if inner.mem_dc != 0 {
+            let info = win::BITMAPINFOHEADER {
+                bi_size: 40, bi_width: w, bi_height: -h,
+                bi_planes: 1, bi_bit_count: 32, bi_compression: 0,
+                bi_size_image: 0, bi_x_pels_per_meter: 0, bi_y_pels_per_meter: 0,
+                bi_clr_used: 0, bi_clr_important: 0,
+            };
+            let mut bits: *mut std::os::raw::c_void = std::ptr::null_mut();
+            let dib = win::CreateDIBSection(inner.mem_dc, &info, win::DIB_RGB_COLORS, &mut bits, 0, 0);
+            if dib != 0 {
+                win::SelectObject(inner.mem_dc, dib);
+                inner.dib = dib;
+                inner.bits = bits as *mut u32;
+            }
+        }
+    }
+    let mut novos = vec![0u32; (w * h) as usize];
+    let copia_x = w.min(inner.largura);
+    let copia_y = h.min(inner.altura);
+    let mut yy = 0;
+    while yy < copia_y {
+        let mut xx = 0;
+        while xx < copia_x {
+            novos[(yy * w + xx) as usize] = inner.pixels[(yy * inner.largura + xx) as usize];
+            xx += 1;
+        }
+        yy += 1;
+    }
+    inner.pixels = novos;
+    inner.largura = w;
+    inner.altura = h;
+}
+
+#[cfg(not(windows))]
+fn sincronizar_tamanho(_inner: &mut JanelaInner) {}
+
+fn m_redimensionar(obj: &NativeObject, args: &[Value]) -> NativeResult {
+    let largura = arg_int(args, 0, "largura")?;
+    let altura = arg_int(args, 1, "altura")?;
+    if largura <= 0 || altura <= 0 {
+        return Err(err_valor("redimensionar: largura e altura precisam ser positivas".to_string()));
+    }
+    #[cfg(windows)]
+    {
+        let hwnd = inner_mut(obj).hwnd;
+        if hwnd != 0 {
+            ajustar_para_cliente(hwnd, largura as i32, altura as i32);
+            bombear(hwnd);
+        }
+        sincronizar_tamanho(&mut inner_mut(obj));
+        return Ok(Value::Null);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = obj;
+        Err(err_valor("redimensionar indisponível nesta plataforma".to_string()))
     }
 }
 
@@ -485,6 +619,7 @@ fn m_esperar_evento(obj: &NativeObject, args: &[Value]) -> NativeResult {
         let fim = std::time::Instant::now() + std::time::Duration::from_millis(timeout);
         loop {
             bombear(hwnd);
+            sincronizar_tamanho(&mut inner_mut(obj));
             if let Some(ev) = fila.borrow_mut().pop_front() {
                 if ev.tipo == "fechar" {
                     let mut inner = inner_mut(obj);
@@ -561,6 +696,7 @@ fn m_mostrar(obj: &NativeObject) {
     #[cfg(windows)]
     {
         let mut inner = inner_mut(obj);
+        sincronizar_tamanho(&mut inner);
         if inner.fechada || inner.hwnd == 0 || inner.mem_dc == 0 || inner.bits.is_null() { return; }
         unsafe {
             let mut i = 0usize;

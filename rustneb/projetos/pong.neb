@@ -17,6 +17,7 @@ declarar pad_d_y = 250.0
 declarar placar_e = 0
 declarar placar_d = 0
 declarar vencedor = ""
+declarar comecou = falso
 declarar pausa = falso
 declarar tecla_p_ant = falso
 
@@ -31,7 +32,13 @@ funcao atualizar(dt)
   se janela.tecla_pressionada("escape") então
     janela.fechar()
   fim
-  declarar tecla_p = janela.tecla_pressionada("p")
+  se nao comecou então
+    se janela.tecla_pressionada("espaço") então
+      comecou = verdadeiro
+    fim
+    retornar
+  fim
+  declarar tecla_p = janela.tecla_esta_pressionada("p")
   se tecla_p e nao tecla_p_ant então
     pausa = nao pausa
   fim
@@ -41,6 +48,7 @@ funcao atualizar(dt)
       placar_e = 0
       placar_d = 0
       vencedor = ""
+      comecou = falso
       reiniciar_bola()
     fim
     retornar
@@ -48,16 +56,16 @@ funcao atualizar(dt)
   se pausa então
     retornar
   fim
-  se janela.tecla_pressionada("w") então
+  se janela.tecla_esta_pressionada("w") então
     pad_e_y = pad_e_y - 6.0 * fator
   fim
-  se janela.tecla_pressionada("s") então
+  se janela.tecla_esta_pressionada("s") então
     pad_e_y = pad_e_y + 6.0 * fator
   fim
-  se janela.tecla_pressionada("cima") então
+  se janela.tecla_esta_pressionada("cima") então
     pad_d_y = pad_d_y - 6.0 * fator
   fim
-  se janela.tecla_pressionada("baixo") então
+  se janela.tecla_esta_pressionada("baixo") então
     pad_d_y = pad_d_y + 6.0 * fator
   fim
   se pad_e_y < 0.0 então
@@ -119,6 +127,9 @@ funcao desenhar(sup)
   sup.desenhar_retangulo(774, inteiro(pad_d_y), 16, 100, 16777215)
   sup.desenhar_circulo(inteiro(bola_x), inteiro(bola_y), inteiro(bola_r), 16711680)
   sup.desenhar_texto(320, 20, texto(placar_e) + "  x  " + texto(placar_d), 16777215)
+  se nao comecou então
+    sup.desenhar_texto(300, 300, "APERTE ESPACO PARA COMECAR", 16777215)
+  fim
   se vencedor != "" então
     sup.desenhar_texto(300, 300, vencedor, 16711680)
     sup.desenhar_texto(310, 330, "R = jogar de novo", 8421504)
