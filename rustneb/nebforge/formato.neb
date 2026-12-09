@@ -84,6 +84,105 @@ funcao _f_patches(codigo: lista, patches: lista, text_va: inteiro, rdata_va: int
   retornar copia
 fim
 
+
+funcao _rotr32(x: inteiro, n: inteiro) -> inteiro
+  retornar bit_e(bit_ou_exclusivo(deslocar_direita(x, n), deslocar_esquerda(x, 32 - n)), 4294967295)
+fim
+
+funcao _sha256(dados: lista) -> lista
+  declarar K = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+  declarar h = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+  declarar msg = fatiar(dados, 0)
+  declarar bitlen = tamanho(dados) * 8
+  msg.colocar(128)
+  enquanto tamanho(msg) % 64 != 56 faca
+    msg.colocar(0)
+  fim
+  declarar bi = 56
+  enquanto bi >= 0 faca
+    msg.colocar(bit_e(deslocar_direita(bitlen, bi), 255))
+    bi = bi - 8
+  fim
+  declarar base_b = 0
+  enquanto base_b < tamanho(msg) faca
+    declarar w = []
+    declarar wi = 0
+    enquanto wi < 16 faca
+      declarar p4 = base_b + wi * 4
+      w.colocar(msg[p4] * 16777216 + msg[p4 + 1] * 65536 + msg[p4 + 2] * 256 + msg[p4 + 3])
+      wi = wi + 1
+    fim
+    declarar wi2 = 16
+    enquanto wi2 < 64 faca
+      declarar x15 = w[wi2 - 15]
+      declarar s0 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(x15, 7), _rotr32(x15, 18)), deslocar_direita(x15, 3))
+      declarar x2 = w[wi2 - 2]
+      declarar s1 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(x2, 17), _rotr32(x2, 19)), deslocar_direita(x2, 10))
+      w.colocar(bit_e(w[wi2 - 16] + s0 + w[wi2 - 7] + s1, 4294967295))
+      wi2 = wi2 + 1
+    fim
+    declarar va = h[0]
+    declarar vb = h[1]
+    declarar vc = h[2]
+    declarar vd = h[3]
+    declarar ve = h[4]
+    declarar vf = h[5]
+    declarar vg = h[6]
+    declarar vh = h[7]
+    declarar ti = 0
+    enquanto ti < 64 faca
+      declarar S1 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(ve, 6), _rotr32(ve, 11)), _rotr32(ve, 25))
+      declarar ne = bit_ou_exclusivo(ve, 4294967295)
+      declarar ch = bit_ou_exclusivo(bit_e(ve, vf), bit_e(ne, vg))
+      declarar t1 = bit_e(vh + S1 + ch + K[ti] + w[ti], 4294967295)
+      declarar S0 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(va, 2), _rotr32(va, 13)), _rotr32(va, 22))
+      declarar maj = bit_ou_exclusivo(bit_ou_exclusivo(bit_e(va, vb), bit_e(va, vc)), bit_e(vb, vc))
+      declarar t2 = bit_e(S0 + maj, 4294967295)
+      vh = vg
+      vg = vf
+      vf = ve
+      ve = bit_e(vd + t1, 4294967295)
+      vd = vc
+      vc = vb
+      vb = va
+      va = bit_e(t1 + t2, 4294967295)
+      ti = ti + 1
+    fim
+    h[0] = bit_e(h[0] + va, 4294967295)
+    h[1] = bit_e(h[1] + vb, 4294967295)
+    h[2] = bit_e(h[2] + vc, 4294967295)
+    h[3] = bit_e(h[3] + vd, 4294967295)
+    h[4] = bit_e(h[4] + ve, 4294967295)
+    h[5] = bit_e(h[5] + vf, 4294967295)
+    h[6] = bit_e(h[6] + vg, 4294967295)
+    h[7] = bit_e(h[7] + vh, 4294967295)
+    base_b = base_b + 64
+  fim
+  declarar out = []
+  para cada hv em h faca
+    out.colocar(bit_e(deslocar_direita(hv, 24), 255))
+    out.colocar(bit_e(deslocar_direita(hv, 16), 255))
+    out.colocar(bit_e(deslocar_direita(hv, 8), 255))
+    out.colocar(bit_e(hv, 255))
+  fim
+  retornar out
+fim
+
+funcao _be32(buf: lista, v: inteiro) -> nulo
+  buf.colocar(bit_e(deslocar_direita(v, 24), 255))
+  buf.colocar(bit_e(deslocar_direita(v, 16), 255))
+  buf.colocar(bit_e(deslocar_direita(v, 8), 255))
+  buf.colocar(bit_e(v, 255))
+fim
+
+funcao _be64(buf: lista, v: inteiro) -> nulo
+  declarar bi64 = 56
+  enquanto bi64 >= 0 faca
+    buf.colocar(bit_e(deslocar_direita(v, bi64), 255))
+    bi64 = bi64 - 8
+  fim
+fim
+
 classe MontadorNeutro
   construtor(esse)
   fim
@@ -185,16 +284,22 @@ classe MontadorNeutro
     se tam_dados > 0 entao
       tem_dados = 80
     fim
-    declarar tam_cmds = 152 + 72 + tem_dados + 24
+    declarar sig_off = _f_alinhar(data_off + tam_dados, 16)
+    declarar numpag = 0
+    declarar resto_pag = sig_off
+    enquanto resto_pag > 0 faca
+      numpag = numpag + 1
+      resto_pag = resto_pag - 4096
+    fim
+    declarar cd_len = 88 + 7 + numpag * 32
+    declarar sig_len = 20 + cd_len
+    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16
     declarar buf = []
     _f_u32(buf, 4277009103)
     _f_u32(buf, 16777223)
     _f_u32(buf, 3)
     _f_u32(buf, 2)
-    declarar ncmds = 3
-    se tam_dados == 0 entao
-      ncmds = 3
-    fim
+    declarar ncmds = 4
     _f_u32(buf, ncmds)
     _f_u32(buf, tam_cmds)
     _f_u32(buf, 16777218)
@@ -262,6 +367,11 @@ classe MontadorNeutro
     _f_u32(buf, 24)
     _f_u64(buf, text_off)
     _f_u64(buf, 0)
+    # LC_CODE_SIGNATURE (assinatura ad-hoc anexada ao fim do arquivo)
+    _f_u32(buf, 29)
+    _f_u32(buf, 16)
+    _f_u32(buf, sig_off)
+    _f_u32(buf, sig_len)
     _f_pad(buf, text_off)
     para cada b em cod faca
       buf.colocar(b)
@@ -272,6 +382,59 @@ classe MontadorNeutro
     fim
     _f_pad(buf, data_off)
     _f_zeros(buf, tam_dados)
+    _f_pad(buf, sig_off)
+    declarar cd = []
+    _be32(cd, 4208856066)
+    _be32(cd, cd_len)
+    _be32(cd, 131328)
+    _be32(cd, 2)
+    _be32(cd, 95)
+    _be32(cd, 88)
+    _be32(cd, 0)
+    _be32(cd, numpag)
+    _be32(cd, sig_off)
+    cd.colocar(32)
+    cd.colocar(2)
+    cd.colocar(0)
+    cd.colocar(12)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be64(cd, sig_off)
+    _be64(cd, 0)
+    _be64(cd, data_off)
+    _be64(cd, 1)
+    para cada bb_id em [78, 101, 98, 117, 108, 97, 0] faca
+      cd.colocar(bb_id)
+    fim
+    declarar pag = 0
+    enquanto pag < numpag faca
+      declarar ini_p = pag * 4096
+      declarar fim_p = ini_p + 4096
+      se fim_p > sig_off entao
+        fim_p = sig_off
+      fim
+      declarar pagina = []
+      declarar ipag = ini_p
+      enquanto ipag < fim_p faca
+        pagina.colocar(buf[ipag])
+        ipag = ipag + 1
+      fim
+      declarar hash_p = _sha256(pagina)
+      para cada hb em hash_p faca
+        cd.colocar(hb)
+      fim
+      pag = pag + 1
+    fim
+    _be32(buf, 4208856256)
+    _be32(buf, sig_len)
+    _be32(buf, 1)
+    _be32(buf, 0)
+    _be32(buf, 20)
+    para cada sb_b em cd faca
+      buf.colocar(sb_b)
+    fim
     retornar buf
   fim
 
