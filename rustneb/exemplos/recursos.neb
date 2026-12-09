@@ -2,7 +2,7 @@ declarar constante PI = 3
 falar("Olá, ${PI}!")
 função soma(a, b = 10) => a + b
 falar(soma(1), soma(1, 2))
-função grande(a: numero, b: numero = 5) -> numero
+função grande(a: número, b: número = 5) -> número
   retornar a * b
 fim
 falar(grande(3))
@@ -33,7 +33,7 @@ classe Animal
 fim
 classe Cao extende Animal
   declarar raca = "vira-lata"
-  construtor(nome)
+  construtor(esse, nome)
     super.construtor(nome, "au")
   fim
 fim

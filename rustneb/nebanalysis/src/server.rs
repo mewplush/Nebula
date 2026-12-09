@@ -591,8 +591,13 @@ impl Server {
                 while e < chars.len() && is_ident(chars[e]) { e += 1; }
                 let start = lsp_pos(&raw_lines, line0 + 1, s + 1);
                 let end = lsp_pos(&raw_lines, line0 + 1, e + 1);
+                // Assinatura/doc do registro único de specs (nebrt).
+                let md = match nebrt::builtins::native_specs().iter().find(|sp| sp.name == word) {
+                    Some(sp) => format!("```nebula\n{}\n```\n{}", sp.signature, sp.doc),
+                    None => format!("```nebula\n{}\n```\nnome nativo da Nebula", word),
+                };
                 return json!({
-                    "contents": {"kind": "markdown", "value": format!("```nebula\n{}\n```\nnome nativo da Nebula", word)},
+                    "contents": {"kind": "markdown", "value": md},
                     "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
                 });
             }
@@ -1025,9 +1030,14 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         sc = scope_ref.parent.and_then(|pid| analysis.scopes.iter().find(|s| s.id == pid));
         depth += 1;
     }
+    let specs: std::collections::HashMap<&str, &nebrt::builtins::NativeSpec> =
+        nebrt::builtins::native_specs().iter().map(|sp| (sp.name, sp)).collect();
     for b in BUILTIN_NAMES_LSP {
         if seen.insert(b.to_string()) {
-            items.push(make_item(b, 3, "nativo", None, "5", None, false, None));
+            match specs.get(b) {
+                Some(sp) => items.push(make_item(b, 3, sp.signature, Some(sp.doc.to_string()), "5", None, false, None)),
+                None => items.push(make_item(b, 3, "nativo", None, "5", None, false, None)),
+            }
         }
     }
     for kw in KEYWORDS {
@@ -1858,6 +1868,21 @@ mod tests {
         server.handle(&json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file:///C:/t.nex.neb", "text": "falar(x)\n"}}}), &mut |m| out2.push(m));
         assert!(out2.iter().any(|m| m.contains("publishDiagnostics")), "{:?}", out2);
         assert!(out2.iter().any(|m| m.contains("NEB101")), "{:?}", out2);
+    }
+
+    #[test]
+    fn hover_builtin_shows_signature() {
+        let uri = "file:///C:/teste_hover.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":"ler_arquivo(\"x\")\nfalar(1)\n"}}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":0,"character":3}}}), &mut out);
+        let body = out.iter().filter_map(|m| Some(m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str()))).find(|b| b.contains("\"id\":2")).unwrap();
+        assert!(body.contains("ler_arquivo(caminho)"), "hover sem assinatura: {}", body);
+        assert!(body.contains("Erro de Arquivo"), "hover sem doc: {}", body);
     }
 
     #[test]
