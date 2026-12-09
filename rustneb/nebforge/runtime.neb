@@ -7,6 +7,8 @@
 # storage para ele (nunca aparece como global de valor nos alvos).
 
 declarar _rt_escrever_pedaco = nulo
+declarar _rt_ler_byte = nulo
+declarar _rt_levantar = nulo
 
 funcao _rt_escrever_texto(s)
   _rt_escrever_pedaco(s, 8, 0, tamanho(s))
@@ -40,6 +42,84 @@ funcao _rt_imprimir_inteiro(v, quebra)
   se quebra == 1 entao
     falar("")
   fim
+fim
+
+# Igualdade de textos por conteudo (byte a byte via intrinseco).
+funcao _rt_texto_igual(a, b)
+  se tamanho(a) != tamanho(b) entao
+    retornar falso
+  fim
+  declarar i = 0
+  enquanto i < tamanho(a) faca
+    se _rt_ler_byte(a + 8 + i) != _rt_ler_byte(b + 8 + i) entao
+      retornar falso
+    fim
+    i = i + 1
+  fim
+  retornar verdadeiro
+fim
+
+# Dicionario (chaves texto): lista [cabeca], pares [chave, valor, anterior].
+funcao _rt_dict_novo()
+  retornar [0]
+fim
+
+funcao _rt_dict_obter(d, chave)
+  declarar par = d[0]
+  enquanto par != 0 faca
+    se _rt_texto_igual(par[0], chave) entao
+      retornar par[1]
+    fim
+    par = par[2]
+  fim
+  _rt_levantar()
+  retornar 0
+fim
+
+funcao _rt_dict_guardar(d, chave, valor)
+  d[0] = [chave, valor, d[0]]
+  retornar valor
+fim
+
+# Busca sem lancar (retorna 0 se ausente).
+funcao _rt_dict_tentar_obter(d, chave)
+  declarar par = d[0]
+  enquanto par != 0 faca
+    se _rt_texto_igual(par[0], chave) entao
+      retornar par[1]
+    fim
+    par = par[2]
+  fim
+  retornar 0
+fim
+
+# Instancia: lista [classe, campos_dict]; classe: lista [-777, metodos, defaults_fid].
+funcao _rt_membro_obter(inst, nome)
+  declarar v = _rt_dict_tentar_obter(inst[1], nome)
+  se v != 0 entao
+    retornar v
+  fim
+  declarar molde = _rt_dict_obter(inst[0][1], nome)
+  retornar [molde[0], inst, 1]
+fim
+
+funcao _rt_membro_guardar(inst, nome, valor)
+  _rt_dict_guardar(inst[1], nome, valor)
+  retornar valor
+fim
+
+funcao _rt_instanciar(cls, a0, a1, a2)
+  declarar inst = [cls, _rt_dict_novo()]
+  se cls[2] != 0 entao
+    declarar ligd = [cls[2], inst, 1]
+    ligd()
+  fim
+  declarar moldec = _rt_dict_tentar_obter(cls[1], "construtor")
+  se moldec != 0 entao
+    declarar ligc = [moldec[0], inst, 1]
+    ligc(a0, a1, a2)
+  fim
+  retornar inst
 fim
 
 # Imprime float com 6 casas decimais. O parametro x chega em XMM0

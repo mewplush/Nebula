@@ -469,6 +469,18 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # MOV dst, [base + disp32] (8B /r mod=10 rm=base).
+  funcao carregar_indireto_disp usando (esse, dst: inteiro, base: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(2, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
   funcao syscall_instr usando (esse) -> CodificadorX86
     esse.byte(15)
     esse.byte(5)

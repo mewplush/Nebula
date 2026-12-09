@@ -3,17 +3,17 @@
 **Estado:** aprovado (2026-12-09) — runtime faseado (ABI `RuntimeTable`
 primeiro, runtime portado à Nebula depois) + Windows primeiro.
 **Progresso:** 12.0 ✓ · 12.1 ✓ (byte-idêntico ao `ml64`) · 12.2 ✓
-(PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4/12.5 ✓-parcial
-(PE sem stub: texto/listas/globais/`falar`/`tamanho`; helpers de runtime
-são asm emitido pelo codegen — porte p/ fonte Nebula continua aberto) ·
-12.4 ✓ (runtime em `nebforge/runtime.neb` compilado pelo próprio
-codegen — `_rt_imprimir_inteiro`/`_rt_escrever_texto` em Nebula via
-intrínseco `_rt_escrever_pedaco`; fallback asm mantido) ·
-12.6 ✓-parcial (bench publicado; alocador de registradores não feito) ·
-12.7 ✓ (ELF executado em Linux real via GitHub Actions
-`.github/workflows/stage12-elf.yml`: ola/lista/global com saída
-conferida, run verde em 2m21s) · 12.8 ✓-estrutural (Mach-O validado
-estruturalmente; sem máquina macOS p/ executar).
+(PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4 ✓ (runtime em
+`nebforge/runtime.neb` compilado pelo próprio codegen; intrínsecos
+`_rt_escrever_pedaco`/`_rt_ler_byte`/`_rt_levantar`; fallback asm) ·
+12.5 ✓-amplo (floats XMM, dicts de texto, `try/catch` com unwinding,
+closures por cópia, classes/métodos sem herança — ver §12.5; faltam
+`mapear`/`filtrar` como instr., dicts chave-int/pt-addr, objetos
+nativos) · 12.6 ✓-parcial (bench ampliado publicado; alocador adiado
+com dados — ver §12.6) · 12.7 ✓ (ELF executado em Linux real via
+GitHub Actions; jobs PE/Windows e Mach-O tentados no mesmo workflow) ·
+12.8 ✓-estrutural (Mach-O validado estruturalmente; execução depende
+de runner macOS com Rosetta — job no CI).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
@@ -113,21 +113,35 @@ compiladas pelo próprio Nebforge e ligadas no PE (sem stub Rust).
 **Aceite:** exe < 2 MB sem bytes do `neb.exe`; suíte de ouro verde
 sobre ele; decisão de aposentadoria do stub vai para RFC própria.
 
-### 12.5 — Paridade completa de IR
-Fechamentos/capturas, classes e métodos, `mapear`/`filtrar`, imports,
-`try/catch` com unwinding, objetos nativos (janela), erros com
-posição. **Aceite:** corpus de ouro inteiro verde neste backend.
+### 12.5 — Paridade completa de IR ✓-amplo
+Entregue: **floats** (XMM: `movsd/addsd/subsd/mulsd/divsd/comisd/
+cvttsd2si/cvtsi2sd/xorpd`; bits IEEE754 de literais computados no
+codegen; impressão com 6 casas via runtime Nebula); **dicionários de
+chave texto** (runtime em Nebula: lista encadeada de pares; chave
+ausente levanta como na referência); **`try/catch`** (pilha de
+handlers na `.data`, restaura `rbp/rsp` e salta — nunca SEH; var de
+captura recebe o texto do nome do erro); **closures** (capturas
+por cópia p/ lista no heap + tabela de endereços; mutação via
+`StoreCapture` persiste entre chamadas da mesma closure, mas não
+é vista pelo escopo externo — divergência documentada);
+**classes/métodos** (instância = `[classe, campos]` com dict de
+campos; método bound `[fid, esse, 1]` despachado em runtime;
+construtor ≤3 args; **sem herança** na v1). Regressão consolidada
+13/13 programas (stdout/exit). **Resta fora:** `MapCall`
+(`mapear`/`filtrar` como instrução), dicts fornecidos por parâmetro
+(tipo não rastreável na IR), herança, objetos nativos (janela),
+erros com posição rica.
 
-### 12.6 — Otimização ✓-parcial (bench; sem alocador ainda)
-Loop 20M (`soma 0..19999999`, mediana de 3, mesma saída
-`199999990000000`): backend novo (frames ingênuos) **0,165s** vs
-Cranelift **0,376s** nesta máquina — microbench de laço puro (o ref
-inclui startup do runtime Rust); não generalizar. Alocador de
-registradores fica como próximo passo de otimização, guiado por
-este bench. O bench também pegou um bug real: buffer de dígitos do
-`_rt_printint` se sobrepunha aos slots de controle (número longo
-corrompia saída) — corrigido (quadro 96B, buffer no topo) e
-revalidado (stdout dos testes PE + S2).
+### 12.6 — Otimização ✓-parcial (bench ampliado; alocador adiado com dados)
+Medianas de 3, mesma saída, nesta máquina (ref = `neb build` atual):
+loop 20M **0,165s vs 0,376s**; fib(25) recursivo **0,015s vs 1,789s**;
+soma de lista (1000 itens × 2000) **0,021s vs 0,231s**. Com frames
+ingênuos já mais rápido que a referência nesses microbenchs, o
+alocador de registradores **não se justifica agora** (risco > ganho
+medido) — fica adiado até um bench mostrar o contrário. Ressalva: o
+ref inclui checks/startup do runtime Rust; não generalizar.
+(O bench também pegou um bug real: buffer de dígitos do
+`_rt_printint` se sobrepunha aos slots de controle — corrigido.)
 
 ### 12.7 — Linux ELF
 Escritor ELF64, ABI SysV, link dinâmico glibc. **Aceite:** binário
