@@ -66,7 +66,7 @@
     "prefix": "classe",
     "body": [
       "classe ${1:Nome}",
-      "\tfunção principal usando (esse${2})",
+      "\tconstrutor(esse${2})",
       "\t\t$0",
       "\tfim",
       "fim"
