@@ -48,6 +48,12 @@ Name: "installext"; Description: "{cm:InstallExt}"; GroupDescription: "{cm:Integ
 [Files]
 Source: "target\release\neb.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stdlib\*.neb"; DestDir: "{app}\stdlib"; Flags: ignoreversion
+Source: "nebforge\runprog.neb"; DestDir: "{app}\nebforge"; Flags: ignoreversion
+Source: "nebforge\driver.neb"; DestDir: "{app}\nebforge"; Flags: ignoreversion
+Source: "nebforge\lsp.neb"; DestDir: "{app}\nebforge"; Flags: ignoreversion
+Source: "nebforge\compilador\*.neb"; DestDir: "{app}\nebforge\compilador"; Flags: ignoreversion
+Source: "nebforge\nativo\*.neb"; DestDir: "{app}\nebforge\nativo"; Flags: ignoreversion
+Source: "nebforge\ferramentas\*.neb"; DestDir: "{app}\nebforge\ferramentas"; Flags: ignoreversion
 Source: "vscode-nebula\nebula-language-1.0.9.vsix"; DestDir: "{app}"; Flags: ignoreversion
 Source: "projetos\builds\fisica2d.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
 Source: "projetos\builds\pong.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion

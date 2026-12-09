@@ -77,6 +77,14 @@
   `[fid, esse, 1]`). Regressão 13/13; bootstrap `53246EB5…`.
 - **Stage 12.6 (bench ampliado)**: loop20M 0,165s, fib25 0,015s,
   lista 0,021s (vs ref 0,376/1,789/0,231) — alocador adiado com dados.
+- **Stage 13 (LSP em Nebula, início)**: `lsp.neb` — JSON-RPC/stdio com
+  framing exato via novo builtin `entrada_bytes`, diagnósticos de
+  sintaxe do parser do próprio nebforge, hover/completion básicos
+  via AST (declarações do documento + embutidos). O LSP Rust segue
+  como primário até paridade (walk/lint são o restante).
+- **Reorganização**: `compilador/` (front+VM), `nativo/` (emissores
+  x86-64/PE/ELF/Mach-O + runtime), `ferramentas/` (dumpários/util);
+  loaders (Rust, VM, lint) buscam `<modulo>` nessas subpastas.
 
 ## Próximo
 

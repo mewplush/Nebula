@@ -131,6 +131,41 @@ fn main() {
                 std::process::exit(1);
             }
             let out_path = out.unwrap_or_else(|| default_exe_name(&path));
+            if backend == "nativo-nebforge" || backend == "linux-nebforge" || backend == "mac-nebforge" {
+                let flag = match backend.as_str() {
+                    "linux-nebforge" => "--build-linux",
+                    "mac-nebforge" => "--build-mac",
+                    _ => "--build-native-nebforge",
+                };
+                let mut cands: Vec<std::path::PathBuf> = Vec::new();
+                if let Ok(exe) = std::env::current_exe() {
+                    if let Some(d) = exe.parent() {
+                        cands.push(d.join("nebforge").join("runprog.neb"));
+                    }
+                }
+                cands.push(std::path::PathBuf::from("nebforge/runprog.neb"));
+                cands.push(std::path::PathBuf::from("rustneb/nebforge/runprog.neb"));
+                let runprog = cands.iter().find(|c| c.exists()).cloned().unwrap_or_else(|| {
+                    eprintln!("Erro: fontes do NebForge não encontradas (nebforge/runprog.neb); instale-as junto ao neb.exe ou rode da raiz do repositório.");
+                    std::process::exit(1);
+                });
+                let me = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("neb"));
+                let status = std::process::Command::new(&me)
+                    .arg("run").arg(&runprog).arg("--").arg(&path).arg(flag).arg("-o").arg(&out_path)
+                    .status();
+                match status {
+                    Ok(s) if s.success() => {
+                        println!("✔ Executável gerado: {}", out_path);
+                        println!("  Rode: {}", out_path);
+                        std::process::exit(0);
+                    }
+                    Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+                    Err(e) => {
+                        eprintln!("Erro ao invocar o NebForge: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
             let build_result = if backend == "vm" {
                 match rustneb::encode_program_for_file(&path, &src) {
                     Ok((prog_name, prog_bytes)) => build_exe(&prog_name, &prog_bytes, &out_path),
@@ -577,7 +612,7 @@ fn print_help() {
     println!();
     println!("Uso:");
     println!("  neb run [--backend vm] <arquivo.neb>   Executa um programa (padrão: nativo)");
-    println!("  neb build [--backend vm] <arquivo.neb> [-o app]  Gera um .exe executável");
+    println!("  neb build [--backend vm|nativo-nebforge|linux-nebforge|mac-nebforge] <arquivo.neb> [-o app]  Gera um executável");
     println!("  neb build --emit-asm <arquivo.neb>    Mostra o código gerado (CLIF + hex)");
     println!("  neb build --emit-ir <arquivo.neb>  Imprime a IR do programa");
     println!("  neb ir <arquivo.neb>               Imprime a IR do programa");

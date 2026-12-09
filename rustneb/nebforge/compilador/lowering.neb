@@ -4,7 +4,7 @@
 importar resolver_programa, chave_pos, chave_pos_no de resolver
 
 funcao func_padrao()
-  retornar {name: "", file: "", param_count: 0, param_is_int: [], variadic_at: nulo, shared_slots: [], has_esse: falso, num_slots: 0, num_regs: 0, captures: [], blocks: []}
+  retornar {name: "", file: "", param_count: 0, param_is_int: [], param_tipos: [], param_tipos: [], variadic_at: nulo, shared_slots: [], has_esse: falso, num_slots: 0, num_regs: 0, captures: [], blocks: []}
 fim
 
 funcao termo_padrao()
@@ -188,7 +188,7 @@ classe Lowerer
     se ctx.bloco_atual().term.t == "Unreachable" entao
       ctx.bloco_atual().term = {t: "Return", r: r}
     fim
-    esse.funcs[id] = {name: "<padrao>", file: "", param_count: 0, param_is_int: [], variadic_at: nulo, shared_slots: computed_shared(ctx.blocks), has_esse: falso, num_slots: ctx.num_slots, num_regs: ctx.next_reg, captures: info.captures, blocks: ctx.blocks}
+    esse.funcs[id] = {name: "<padrao>", file: "", param_count: 0, param_is_int: [], param_tipos: [], variadic_at: nulo, shared_slots: computed_shared(ctx.blocks), has_esse: falso, num_slots: ctx.num_slots, num_regs: ctx.next_reg, captures: info.captures, blocks: ctx.blocks}
     retornar id
   fim
 
@@ -206,6 +206,7 @@ classe Lowerer
       ii += 1
     fim
     declarar param_is_int = []
+    declarar param_tipos = []
     declarar variadic_at = nulo
     declarar pos_ef = 0
     para cada oi em effective faca
@@ -214,6 +215,7 @@ classe Lowerer
         ty = tipos[oi]
       fim
       param_is_int.colocar(ty == "inteiro")
+      param_tipos.colocar(ty)
       se ty != nulo e comeca_com(ty, "...") entao
         variadic_at = pos_ef
       fim
@@ -250,7 +252,7 @@ classe Lowerer
       esse.stmts(ctx, corpo_node)
     fim
     declarar par = esse.finish_func(ctx)
-    esse.funcs[id] = {name: name, file: "", param_count: tamanho(effective), param_is_int: param_is_int, variadic_at: variadic_at, shared_slots: computed_shared(ctx.blocks), has_esse: is_method, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
+    esse.funcs[id] = {name: name, file: "", param_count: tamanho(effective), param_is_int: param_is_int, param_tipos: param_tipos, variadic_at: variadic_at, shared_slots: computed_shared(ctx.blocks), has_esse: is_method, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
     retornar [id, defs_aligned]
   fim
 
@@ -515,7 +517,7 @@ classe Lowerer
       ctx.emit({t: "MemberSet", target: tr, name: campo_em[0], src: vr, l: fpos.l, c: fpos.c})
     fim
     declarar par = esse.finish_func(ctx)
-    esse.funcs[id] = {name: "<campos>", file: "", param_count: 0, param_is_int: [], variadic_at: nulo, shared_slots: computed_shared(ctx.blocks), has_esse: verdadeiro, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
+    esse.funcs[id] = {name: "<campos>", file: "", param_count: 0, param_is_int: [], param_tipos: [], variadic_at: nulo, shared_slots: computed_shared(ctx.blocks), has_esse: verdadeiro, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
     retornar id
   fim
 
@@ -936,6 +938,6 @@ funcao compilar_ast(stmts, arquivo)
   declarar ctx0 = FnCtx(res.main_slots, falso, [])
   lw.stmts(ctx0, stmts)
   declarar ret = lw.finish_func(ctx0)
-  lw.funcs[0] = {name: "<main>", file: "", param_count: 0, param_is_int: [], variadic_at: nulo, shared_slots: computed_shared(ctx0.blocks), has_esse: falso, num_slots: ret[0], num_regs: ret[1], captures: [], blocks: ctx0.blocks}
+  lw.funcs[0] = {name: "<main>", file: "", param_count: 0, param_is_int: [], param_tipos: [], variadic_at: nulo, shared_slots: computed_shared(ctx0.blocks), has_esse: falso, num_slots: ret[0], num_regs: ret[1], captures: [], blocks: ctx0.blocks}
   retornar {file: arquivo, functions: lw.funcs, res: res}
 fim

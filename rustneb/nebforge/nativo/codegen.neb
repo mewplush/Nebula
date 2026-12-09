@@ -165,6 +165,25 @@ classe GeradorNativo
       sfl["0"] = verdadeiro
     fim
     declarar fn = esse.funcs[fi]
+    se contem(chaves(fn), "param_tipos") entao
+      declarar base_slot = 0
+      se fn.has_esse entao
+        base_slot = 1
+      fim
+      declarar pidx = 0
+      para cada ptipo em fn.param_tipos faca
+        se ptipo == "dicionário" entao
+          sdc[texto(base_slot + pidx)] = verdadeiro
+        senao se ptipo == "texto" entao
+          str_slot[texto(base_slot + pidx)] = verdadeiro
+        senao se ptipo == "lista" entao
+          slr[texto(base_slot + pidx)] = verdadeiro
+        senao se ptipo == "real" entao
+          sfl[texto(base_slot + pidx)] = verdadeiro
+        fim
+        pidx = pidx + 1
+      fim
+    fim
     declarar volta = 0
     enquanto volta < 16 faca
       volta = volta + 1

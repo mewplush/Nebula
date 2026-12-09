@@ -9,6 +9,32 @@ S0 --(compila nebforge)--> S1 --(compila nebforge)--> S2 --(compila nebforge)-->
                                                                     S2 == S3 (bytes)
 ```
 
+## Fonte principal: o NebForge
+
+A fonte do compilador é o **NebForge** (`nebforge/`, escrito em
+Nebula): lexer/parser/resolver/lowering/VM, emissores de bytecode e
+nativo (x86-64/PE/ELF/Mach-O), driver e um LSP em elaboração. O
+Rust (`src/`, `nebrt/`, `nebanalysis/`) é a **semente S0**, o oráculo
+de referência (interpretador + backend Cranelift) e o host do LSP
+atual — não a fonte de novas funcionalidades do compilador. Mudanças
+de linguagem entram primeiro no par Rust/Nebula em lockstep (mesma
+semântica nos dois), e o bootstrap precisa continuar verde.
+
+Layout de `nebforge/` (os loaders — Rust, VM em Nebula e lint do
+LSP — procuram módulos pelo nome simples nessas pastas, nesta ordem
+de bases: pasta do arquivo, pasta-pai, `.`, `$NEB_STDLIB`, `stdlib/`;
+em cada base, a própria pasta e depois `compilador/`, `nativo/`,
+`ferramentas/`):
+
+```
+nebforge/
+  runprog.neb  driver.neb  lsp.neb      <- pontos de entrada
+  compilador/  lexer parser resolver lowering bytecode loader vm
+  nativo/      x86 pe formato codegen runtime
+  ferramentas/ astfmt irdump dumpast dumpir emitbc dbgtiny10
+  DESIGN.md STATUS.md SEED.md
+```
+
 ## Requisitos
 
 - Rust (para construir o S0 uma única vez): `cargo build --release`
