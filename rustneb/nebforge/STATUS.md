@@ -65,8 +65,10 @@
   0,376s (mediana; microbench de laço, ref inclui startup). Fix do
   buffer do `_rt_printint` (sobrepunha slots de controle). ELF
   (`--build-linux`, syscalls) e Mach-O (`--build-mac`, LC_MAIN)
-  gerados e validados estruturalmente; execução pendente de
-  ambiente (WSL2 sem Hyper-V; sem macOS). Bootstrap verde
+  gerados; ELF **executado em Linux real** via GitHub Actions
+  (`.github/workflows/stage12-elf.yml`, run verde 2m21s: ola/lista/
+  global conferidos); Mach-O segue estrutural (sem macOS disponível).
+  Bootstrap verde
   (hash `11A6E9C9…`); S2 gera PE (fib=55).
 
 ## Próximo

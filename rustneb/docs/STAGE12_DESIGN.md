@@ -7,9 +7,10 @@ primeiro, runtime portado à Nebula depois) + Windows primeiro.
 (PE sem stub: texto/listas/globais/`falar`/`tamanho`; helpers de runtime
 são asm emitido pelo codegen — porte p/ fonte Nebula continua aberto) ·
 12.6 ✓-parcial (bench publicado; alocador de registradores não feito) ·
-12.7 ✓-estrutural (ELF: headers/segmentos validados; execução não
-testada — WSL2 sem Hyper-V nesta máquina, sem Docker/QEMU) · 12.8
-✓-estrutural (Mach-O validado estruturalmente; sem máquina macOS).
+12.7 ✓ (ELF executado em Linux real via GitHub Actions
+`.github/workflows/stage12-elf.yml`: ola/lista/global com saída
+conferida, run verde em 2m21s) · 12.8 ✓-estrutural (Mach-O validado
+estruturalmente; sem máquina macOS p/ executar).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
