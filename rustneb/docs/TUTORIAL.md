@@ -5,8 +5,9 @@ janela. Todos os exemplos são programas completos — salve como `ola.neb`
 e rode com `neb run ola.neb` (ou `neb ola.neb`). Para gerar um `.exe`:
 `neb build ola.neb -o ola.exe`.
 
-Documentação relacionada: [BUILTINS.md](BUILTINS.md) (todas as funções
-nativas) e [DESIGN.md](DESIGN.md) (convenções de escrita).
+Documentação relacionada: [STDLIB.md](STDLIB.md) (a biblioteca padrão
+em classes), [BUILTINS.md](BUILTINS.md) (as funções nativas globais) e
+[DESIGN.md](DESIGN.md) (convenções de escrita).
 
 ## 1. Primeiro programa
 
@@ -292,8 +293,10 @@ falar(Matematica.fatorial(5), PI)
   Fila, Deque, MapaOrdenado, Contador, Matriz), `MatrizDensa`,
   `Arquivos`/`Caminho`/`Diretorio`, `Tempo`/`Instante`/`DataHora`,
   `Gerador`/`Uuid`, `Json`, `Toml`, `Csv`, `Regex`, `Serializacao`,
-  `Janela`/`Jogo`... veja `BUILTINS.md` e a lista em
-  `stdlib/STATUS.md`.
+  `Janela`/`Jogo`... A referência completa da API está em
+  [STDLIB.md](STDLIB.md) (módulo a módulo, gerada das doc-comments do
+  código); os builtins globais (núcleo, para infraestrutura) em
+  `BUILTINS.md`.
 
 ## 12. Doc-comments (documentação no LSP)
 
