@@ -79,7 +79,7 @@ fim
 funcao _glifo usando (c: texto) -> lista
   declarar u = maiusculo(c)
   se _FONTE.tem(u) então
-    retornar _FONTE[u]
+      retornar _FONTE[u]
   fim
   retornar _FONTE["?"]
 fim
@@ -104,6 +104,9 @@ classe Janela
   funcao largura usando (esse) -> inteiro => esse.__obj.largura()
   funcao altura usando (esse) -> inteiro => esse.__obj.altura()
 
+  # Redimensiona o BUFFER lógico (preserva a interseção) e ajusta a
+  # janela para a área-cliente casar. Maximizar manualmente não muda o
+  # buffer: mostrar estica para preencher e o mouse volta para lógicas.
   funcao redimensionar usando (esse, largura: inteiro, altura: inteiro)
     esse.__obj.redimensionar(largura, altura)
     retornar esse
@@ -125,10 +128,11 @@ classe Janela
   fim
 
   # Verdadeiro só no quadro em que a tecla passou de solta para pressionada.
+  # Teclas só contam com a janela focada (em primeiro plano).
   # Borda: verdadeiro só no quadro em que a tecla foi de solta para pressionada. Nomes: "a"-"z", "0"-"9", "espaço", "enter", "escape", "cima", "baixo", "esquerda", "direita", "shift", "control", "alt", "tab", "voltar".
   funcao tecla_pressionada usando (esse, nome: texto) -> booleano => esse.__obj.tecla_pressionada(nome)
 
-  # Verdadeiro enquanto a tecla estiver pressionada (nível).
+  # Verdadeiro enquanto a tecla estiver pressionada (nível). Só com foco.
   # Nível: verdadeiro enquanto a tecla estiver pressionada.
   funcao tecla_esta_pressionada usando (esse, nome: texto) -> booleano => esse.__obj.tecla_esta_pressionada(nome)
   # X do mouse relativo à janela.

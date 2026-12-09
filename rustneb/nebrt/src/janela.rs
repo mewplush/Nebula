@@ -136,6 +136,7 @@ mod win {
         pub fn GetDC(hwnd: HWND) -> HDC;
         pub fn ReleaseDC(hwnd: HWND, dc: HDC) -> i32;
         pub fn GetAsyncKeyState(vkey: i32) -> i16;
+        pub fn GetForegroundWindow() -> HWND;
         pub fn GetCursorPos(point: *mut POINT) -> i32;
         pub fn ScreenToClient(hwnd: HWND, point: *mut POINT) -> i32;
         pub fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
@@ -150,6 +151,8 @@ mod win {
         pub fn SelectObject(dc: HDC, obj: isize) -> isize;
         pub fn DeleteObject(obj: isize) -> i32;
         pub fn BitBlt(dest: HDC, x: i32, y: i32, w: i32, h: i32, src: HDC, sx: i32, sy: i32, rop: u32) -> i32;
+        pub fn StretchBlt(dest: HDC, x: i32, y: i32, w: i32, h: i32, src: HDC, sx: i32, sy: i32, sw: i32, sh: i32, rop: u32) -> i32;
+        pub fn SetStretchBltMode(dc: HDC, mode: i32) -> i32;
     }
     #[link(name = "kernel32")]
     extern "system" {
@@ -445,11 +448,20 @@ fn mouse_pos(obj: &NativeObject) -> (i32, i32) {
         let inner = inner_mut(obj);
         if inner.hwnd != 0 && !inner.fechada {
             let hwnd = inner.hwnd;
+            let (largura, altura) = (inner.largura, inner.altura);
             drop(inner);
             let mut pt = win::POINT { x: 0, y: 0 };
             unsafe {
                 if win::GetCursorPos(&mut pt) != 0 {
                     win::ScreenToClient(hwnd, &mut pt);
+                    // Mapeia da área-cliente (possivelmente esticada) para
+                    // as coordenadas lógicas do buffer.
+                    let (cw, ch) = tamanho_cliente(hwnd);
+                    if cw > 0 && ch > 0 && (cw != largura || ch != altura) {
+                        let lx = (pt.x as i64 * largura as i64 / cw as i64) as i32;
+                        let ly = (pt.y as i64 * altura as i64 / ch as i64) as i32;
+                        return (lx, ly);
+                    }
                     return (pt.x, pt.y);
                 }
             }
@@ -459,10 +471,10 @@ fn mouse_pos(obj: &NativeObject) -> (i32, i32) {
 }
 
 fn m_mouse_botao(obj: &NativeObject, args: &[Value]) -> NativeResult {
-    let _ = obj;
     let nome = a_str(args, 0)?;
     #[cfg(windows)]
     {
+        if !janela_focada(obj) { return Ok(Value::Bool(false)); }
         let vk = match nome.as_str() {
             "esquerda" => 0x01,
             "direita" => 0x02,
@@ -505,10 +517,22 @@ fn vk_de_nome(nome: &str) -> Result<i32, NativeError> {
     Ok(base)
 }
 
-fn tecla_nivel(nome: &str) -> Result<bool, NativeError> {
+/// A janela é a janela em primeiro plano (focada)? Sem foco, teclas e
+/// botões de mouse são ignorados (GetAsyncKeyState é global do sistema).
+#[cfg(windows)]
+fn janela_focada(obj: &NativeObject) -> bool {
+    let inner = inner_mut(obj);
+    !inner.fechada && inner.hwnd != 0 && unsafe { win::GetForegroundWindow() } == inner.hwnd
+}
+
+#[cfg(not(windows))]
+fn janela_focada(_obj: &NativeObject) -> bool { false }
+
+fn tecla_nivel(obj: &NativeObject, nome: &str) -> Result<bool, NativeError> {
     let vk = vk_de_nome(nome)?;
     #[cfg(windows)]
     {
+        if !janela_focada(obj) { return Ok(false); }
         return Ok(unsafe { win::GetAsyncKeyState(vk) } < 0);
     }
     #[cfg(not(windows))]
@@ -518,18 +542,17 @@ fn tecla_nivel(nome: &str) -> Result<bool, NativeError> {
     }
 }
 
-/// Nível: verdadeiro enquanto a tecla está pressionada.
+/// Nível: verdadeiro enquanto a tecla está pressionada (e a janela focada).
 fn m_tecla(obj: &NativeObject, args: &[Value]) -> NativeResult {
-    let _ = obj;
     let nome = a_str(args, 0)?;
-    Ok(Value::Bool(tecla_nivel(&nome)?))
+    Ok(Value::Bool(tecla_nivel(obj, &nome)?))
 }
 
 /// Borda de subida: verdadeiro só no quadro em que a tecla foi de
 /// OFF para ON (comparado com a última sondagem da mesma tecla).
 fn m_tecla_borda(obj: &NativeObject, args: &[Value]) -> NativeResult {
     let nome = a_str(args, 0)?;
-    let atual = tecla_nivel(&nome)?;
+    let atual = tecla_nivel(obj, &nome)?;
     let chave = nome.to_lowercase();
     let mut inner = inner_mut(obj);
     let antes = inner.estado_teclas.get(&chave).copied().unwrap_or(false);
@@ -537,15 +560,21 @@ fn m_tecla_borda(obj: &NativeObject, args: &[Value]) -> NativeResult {
     Ok(Value::Bool(atual && !antes))
 }
 
+/// Tamanho atual da área-cliente da janela (pode diferir do buffer
+/// lógico quando o usuário maximiza/redimensiona a janela).
 #[cfg(windows)]
-fn sincronizar_tamanho(inner: &mut JanelaInner) {
-    if inner.fechada || inner.hwnd == 0 { return; }
+fn tamanho_cliente(hwnd: isize) -> (i32, i32) {
     let mut rect = win::RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    let ok = unsafe { win::GetClientRect(inner.hwnd, &mut rect) };
-    if ok == 0 { return; }
-    let w = rect.right - rect.left;
-    let h = rect.bottom - rect.top;
-    if w <= 0 || h <= 0 || (w == inner.largura && h == inner.altura) { return; }
+    let ok = unsafe { win::GetClientRect(hwnd, &mut rect) };
+    if ok == 0 { return (0, 0); }
+    (rect.right - rect.left, rect.bottom - rect.top)
+}
+
+/// Recria o buffer lógico (pixels + DIB) em nova resolução, preservando
+/// a interseção. Usado só por `redimensionar` explícito — maximizar a
+/// janela NÃO muda o buffer (o mostrar estica via StretchBlt).
+#[cfg(windows)]
+fn recriar_buffer(inner: &mut JanelaInner, w: i32, h: i32) {
     unsafe {
         if inner.dib != 0 {
             win::DeleteObject(inner.dib);
@@ -585,7 +614,7 @@ fn sincronizar_tamanho(inner: &mut JanelaInner) {
 }
 
 #[cfg(not(windows))]
-fn sincronizar_tamanho(_inner: &mut JanelaInner) {}
+fn recriar_buffer(_inner: &mut JanelaInner, _w: i32, _h: i32) {}
 
 fn m_redimensionar(obj: &NativeObject, args: &[Value]) -> NativeResult {
     let largura = arg_int(args, 0, "largura")?;
@@ -600,7 +629,7 @@ fn m_redimensionar(obj: &NativeObject, args: &[Value]) -> NativeResult {
             ajustar_para_cliente(hwnd, largura as i32, altura as i32);
             bombear(hwnd);
         }
-        sincronizar_tamanho(&mut inner_mut(obj));
+        recriar_buffer(&mut inner_mut(obj), largura as i32, altura as i32);
         return Ok(Value::Null);
     }
     #[cfg(not(windows))]
@@ -619,11 +648,20 @@ fn m_esperar_evento(obj: &NativeObject, args: &[Value]) -> NativeResult {
         let fim = std::time::Instant::now() + std::time::Duration::from_millis(timeout);
         loop {
             bombear(hwnd);
-            sincronizar_tamanho(&mut inner_mut(obj));
-            if let Some(ev) = fila.borrow_mut().pop_front() {
+            if let Some(mut ev) = fila.borrow_mut().pop_front() {
                 if ev.tipo == "fechar" {
                     let mut inner = inner_mut(obj);
                     inner.fechada = true;
+                }
+                // Eventos de mouse vêm em coordenadas da área-cliente;
+                // converte para o espaço lógico do buffer (como mouse_x/y).
+                if ev.tipo == "mouse_mover" || ev.tipo == "mouse_botao" {
+                    let inner = inner_mut(obj);
+                    let (cw, ch) = tamanho_cliente(inner.hwnd);
+                    if cw > 0 && ch > 0 && (cw != inner.largura || ch != inner.altura) {
+                        ev.x = (ev.x as i64 * inner.largura as i64 / cw as i64) as i32;
+                        ev.y = (ev.y as i64 * inner.altura as i64 / ch as i64) as i32;
+                    }
                 }
                 return Ok(dict_evento(&ev));
             }
@@ -696,7 +734,6 @@ fn m_mostrar(obj: &NativeObject) {
     #[cfg(windows)]
     {
         let mut inner = inner_mut(obj);
-        sincronizar_tamanho(&mut inner);
         if inner.fechada || inner.hwnd == 0 || inner.mem_dc == 0 || inner.bits.is_null() { return; }
         unsafe {
             let mut i = 0usize;
@@ -705,7 +742,15 @@ fn m_mostrar(obj: &NativeObject) {
                 i += 1;
             }
             let dc = win::GetDC(inner.hwnd);
-            win::BitBlt(dc, 0, 0, inner.largura, inner.altura, inner.mem_dc, 0, 0, win::SRCCOPY);
+            // Buffer lógico menor/maior que a área-cliente (ex.: maximizou):
+            // estica para preencher a janela inteira; senão, BitBlt 1:1.
+            let (cw, ch) = tamanho_cliente(inner.hwnd);
+            if cw > 0 && ch > 0 && (cw != inner.largura || ch != inner.altura) {
+                win::SetStretchBltMode(dc, 3); // COLORONCOLOR: sem tremulação de cor
+                win::StretchBlt(dc, 0, 0, cw, ch, inner.mem_dc, 0, 0, inner.largura, inner.altura, win::SRCCOPY);
+            } else {
+                win::BitBlt(dc, 0, 0, inner.largura, inner.altura, inner.mem_dc, 0, 0, win::SRCCOPY);
+            }
             win::ReleaseDC(inner.hwnd, dc);
         }
     }
