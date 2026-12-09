@@ -2152,7 +2152,9 @@ extern "C" fn h_map_call_op(ctx: i64, frame: i64, target_reg: i64, func_reg: i64
                     let r = interp.dispatch_value(fv.clone(), vec![item.clone()], Pos::new(line as usize, col as usize))?;
                     if is_filter { if r.truthy() { out.push(item); } } else { out.push(r); }
                 }
-                Ok(Value::List(Rc::new(RefCell::new(out))))
+                // Forma com ponto muta o receptor e o devolve
+                *list.borrow_mut() = out;
+                Ok(Value::List(list.clone()))
             }
             _ => {
                 // cai para membro+chamada pelo despachante (compatível com a referência p/ não-listas)

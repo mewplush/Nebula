@@ -1523,7 +1523,9 @@ impl IRInterp {
                         let r = self.call_value_ir(fv.clone(), vec![item.clone()], *pos, &file)?;
                         if *filter { if r.truthy() { out.push(item); } } else { out.push(r); }
                     }
-                    Value::List(Rc::new(RefCell::new(out)))
+                    // Forma com ponto muta o receptor e o devolve
+                    *list.borrow_mut() = out;
+                    Value::List(list.clone())
                 } else {
                     let cal = self.ir_member_get(t, name, *pos, &file)?;
                     self.call_value_ir(cal, vec![fv], *pos, &file)?

@@ -144,8 +144,10 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                             Ok(Value::Null)
                         })))
                     }
-                    "ordenar" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |_| { let items = list.borrow().clone(); Ok(Value::List(Rc::new(RefCell::new(sort_values(&items)?)))) }))) }
-                    "inverter" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |_| { let mut items = list.borrow().clone(); items.reverse(); Ok(Value::List(Rc::new(RefCell::new(items)))) }))) }
+                    // Forma com ponto muta o receptor e o devolve (a global
+                    // `ordenar(lista)`/`inverter(lista)` segue pura).
+                    "ordenar" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |_| { let sorted = { let items = list.borrow().clone(); sort_values(&items)? }; *list.borrow_mut() = sorted; Ok(Value::List(list.clone())) }))) }
+                    "inverter" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |_| { list.borrow_mut().reverse(); Ok(Value::List(list.clone())) }))) }
                     "fatiar" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |args| {
                         let items = list.borrow(); let (s, e) = slice_range(items.len(), a_int(&args, 0)?, args.get(1).map(|_| a_int(&args, 1)).transpose()?);
                         Ok(Value::List(Rc::new(RefCell::new(items[s..e].to_vec()))))

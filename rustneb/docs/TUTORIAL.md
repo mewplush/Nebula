@@ -155,7 +155,12 @@ falar(chaves(pessoa))
 
 - Listas: `colocar/adicionar/empurrar`, `estourar/pop`, `inserir`,
   `remover`, `procurar`, `contem`, `ordenar`, `inverter`, `fatiar`,
-  `juntar(separador)`, `mapear`, `filtrar`.
+  `juntar(separador)`, `mapear`, `filtrar`. Os métodos com ponto que
+  transformam a lista (`l.mapear(f)`, `l.filtrar(f)`, `l.ordenar()`,
+  `l.inverter()`) **atualizam a própria lista** e a devolvem; as
+  funções globais/estáticas equivalentes (`ordenar(l)`,
+  `Colecoes.filtrar(l, f)`) devolvem uma lista nova sem mexer na
+  original.
 - Índices negativos contam do fim; texto indexa por caractere Unicode.
 - Dicionários: `d[chave]`, `d.tem(chave)`, `d.apagar(chave)`,
   `chaves(d)`, `valores(d)`. Chaves: nulo, booleano, número ou texto.

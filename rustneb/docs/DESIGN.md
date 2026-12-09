@@ -75,8 +75,12 @@ falar(Texto.maiusculo("nebula") + Texto.preencher("oi", 5))
   caracteres; dicionário → chaves); objeto opaco novo declara o que a
   iteração entrega. Função passada como argumento vai **por último**
   nas globais (`mapear(lista, f)`) e como único argumento nas de método
-  (`lista.mapear(f)`), devolvendo lista nova sem mutar a entrada — salvo
-  nome de mutação óbvia.
+  (`lista.mapear(f)`). As formas **globais/estáticas** devolvem lista
+  nova sem mutar a entrada (`mapear(l, f)`, `Colecoes.filtrar(l, f)`,
+  `ordenar(l)`); as formas **com ponto** que transformam a lista
+  (`l.mapear(f)`, `l.filtrar(f)`, `l.ordenar()`, `l.inverter()`) **mutam
+  o receptor e o devolvem** (para uso como comando e encadeamento) —
+  é o que o usuário espera de um método chamado sem atribuição.
 
 ```nebula
 # antes (ruim)

@@ -372,7 +372,11 @@ impl Interpreter {
                             let r = self.call_value(func_val.clone(), vec![item.clone()], *pos)?;
                             if is_filter { if r.truthy() { out.push(item); } } else { out.push(r); }
                         }
-                        return Ok(Value::List(Rc::new(RefCell::new(out))));
+                        // Forma com ponto MUTA o receptor e o devolve (como
+                        // `l.filtrar(f)` comando); a forma estática
+                        // (Colecoes.filtrar) segue pura — cai no member_get.
+                        *list.borrow_mut() = out;
+                        return Ok(Value::List(list));
                     }
                     self.member_get(t, name, *mpos)?
                 } else {
