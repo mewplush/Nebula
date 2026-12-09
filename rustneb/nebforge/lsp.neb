@@ -177,7 +177,11 @@ funcao _coletar_decls(no, acc)
       senao se no.t == "class" entao
         acc.colocar({nome: no.nome, tipo: "classe", params: [], l: no.l, c: no.c})
       senao se no.t == "decl" entao
-        acc.colocar({nome: no.nome, tipo: "variavel", params: [], l: no.l, c: no.c})
+        declarar cls_init = ""
+        se contem(chaves(no), "valor") e tipo(no.valor) == "dicionário" e contem(chaves(no.valor), "t") e no.valor.t == "call" e contem(chaves(no.valor), "f") e tipo(no.valor.f) == "dicionário" e contem(chaves(no.valor.f), "t") e no.valor.f.t == "var" entao
+          cls_init = no.valor.f.nome
+        fim
+        acc.colocar({nome: no.nome, tipo: "variavel", params: [], l: no.l, c: no.c, classe_init: cls_init})
       fim
     fim
     para cada v em valores(no) faca
@@ -252,7 +256,125 @@ funcao _hover_doc(uri, linha, coluna)
   retornar nulo
 fim
 
-funcao _completar_doc(uri)
+funcao _coletar_classes(no, acc)
+  se tipo(no) == "dicionário" entao
+    se contem(chaves(no), "t") e no.t == "class" entao
+      acc[no.nome] = no
+    fim
+    para cada v em valores(no) faca
+      _coletar_classes(v, acc)
+    fim
+  senao se tipo(no) == "lista" entao
+    para cada item em no faca
+      _coletar_classes(item, acc)
+    fim
+  fim
+fim
+
+funcao _coletar_campos(no, acc)
+  se tipo(no) == "dicionário" entao
+    se contem(chaves(no), "t") e no.t == "memberassign" e contem(chaves(no), "alvo") e tipo(no.alvo) == "dicionário" e contem(chaves(no.alvo), "t") e no.alvo.t == "var" e no.alvo.nome == "esse" entao
+      acc.colocar(no.nome)
+    fim
+    para cada v em valores(no) faca
+      _coletar_campos(v, acc)
+    fim
+  senao se tipo(no) == "lista" entao
+    para cada item em no faca
+      _coletar_campos(item, acc)
+    fim
+  fim
+fim
+
+funcao _membros_de_classe(uri, nome_cls, visitadas)
+  declarar itens = []
+  se contem(chaves(visitadas), nome_cls) entao
+    retornar itens
+  fim
+  visitadas[nome_cls] = verdadeiro
+  declarar classes = {}
+  se contem(chaves(docs_ast_lsp), uri) entao
+    _coletar_classes(docs_ast_lsp[uri], classes)
+  fim
+  se nao contem(chaves(classes), nome_cls) entao
+    retornar itens
+  fim
+  declarar no_cls = classes[nome_cls]
+  para cada mcls em no_cls.metodos faca
+    itens.colocar({label: mcls.nome, kind: 2, detail: "metodo de " + nome_cls})
+  fim
+  declarar campos_cls = []
+  _coletar_campos(no_cls, campos_cls)
+  para cada camp em campos_cls faca
+    itens.colocar({label: camp, kind: 5, detail: "campo de " + nome_cls})
+  fim
+  se contem(chaves(no_cls), "pai") e no_cls.pai != nulo entao
+    para cada item_pai em _membros_de_classe(uri, no_cls.pai, visitadas) faca
+      itens.colocar(item_pai)
+    fim
+  fim
+  retornar itens
+fim
+
+funcao _completar_doc(uri, linha, coluna)
+  se contem(chaves(docs_lsp), uri) e nao contem(chaves(docs_ast_lsp), uri) entao
+    declarar linhas_r = dividir(docs_lsp[uri], "\n")
+    se linha >= 0 e linha < tamanho(linhas_r) entao
+      declarar linha_r = linhas_r[linha]
+      declarar col_r = coluna
+      se col_r > tamanho(linha_r) entao
+        col_r = tamanho(linha_r)
+      fim
+      linhas_r[linha] = subtexto(linha_r, 0, col_r) + "x" + subtexto(linha_r, col_r, tamanho(linha_r))
+      tentar
+        docs_ast_lsp[uri] = analisar(_utf8_bytes(linhas_r.juntar("\n")))
+      capturar erro_rp
+      fim
+    fim
+  fim
+  se contem(chaves(docs_lsp), uri) entao
+    declarar linhas_c = dividir(docs_lsp[uri], "\n")
+    se linha >= 0 e linha < tamanho(linhas_c) entao
+      declarar texto_lc = linhas_c[linha]
+      declarar pos_c = coluna
+      se pos_c > tamanho(texto_lc) entao
+        pos_c = tamanho(texto_lc)
+      fim
+      declarar pref = subtexto(texto_lc, 0, pos_c)
+      declarar tam_pref = tamanho(pref)
+      declarar rec_end = tam_pref
+      se tam_pref > 0 e subtexto(pref, tam_pref - 1, tam_pref) == "." entao
+        rec_end = tam_pref - 1
+      senao
+        declarar iniw = tam_pref
+        enquanto iniw > 0 e (pref[iniw - 1] >= "a" e pref[iniw - 1] <= "z" ou pref[iniw - 1] >= "A" e pref[iniw - 1] <= "Z" ou pref[iniw - 1] >= "0" e pref[iniw - 1] <= "9" ou pref[iniw - 1] == "_") faca
+          iniw = iniw - 1
+        fim
+        se iniw > 0 e pref[iniw - 1] == "." entao
+          rec_end = iniw - 1
+        fim
+      fim
+      se rec_end < tam_pref ou (tam_pref > 0 e subtexto(pref, tam_pref - 1, tam_pref) == ".") entao
+        declarar ini_rec = rec_end
+        enquanto ini_rec > 0 e (pref[ini_rec - 1] >= "a" e pref[ini_rec - 1] <= "z" ou pref[ini_rec - 1] >= "A" e pref[ini_rec - 1] <= "Z" ou pref[ini_rec - 1] >= "0" e pref[ini_rec - 1] <= "9" ou pref[ini_rec - 1] == "_") faca
+          ini_rec = ini_rec - 1
+        fim
+        se ini_rec < rec_end entao
+          declarar nome_rec = subtexto(pref, ini_rec, rec_end)
+          declarar nome_cls_c = nome_rec
+          para cada dcls em _decls_do_doc(uri) faca
+            se dcls.nome == nome_rec e contem(chaves(dcls), "classe_init") e dcls.classe_init != "" entao
+              nome_cls_c = dcls.classe_init
+            fim
+          fim
+          declarar membros_c = _membros_de_classe(uri, nome_cls_c, {})
+          se tamanho(membros_c) > 0 entao
+            retornar {isIncomplete: falso, items: membros_c}
+          fim
+        fim
+      fim
+    fim
+  fim
   declarar itens = []
   declarar vistos = {}
   para cada d em _decls_do_doc(uri) faca
@@ -314,7 +436,7 @@ funcao principal()
       senao se metodo == "textDocument/hover" entao
         _responder(req.id, _hover_doc(req.params.textDocument.uri, req.params.position.line, req.params.position.character))
       senao se metodo == "textDocument/completion" entao
-        _responder(req.id, _completar_doc(req.params.textDocument.uri))
+        _responder(req.id, _completar_doc(req.params.textDocument.uri, req.params.position.line, req.params.position.character))
       senao se eh_req entao
         _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32601, message: "metodo nao suportado: " + metodo}})
       fim
