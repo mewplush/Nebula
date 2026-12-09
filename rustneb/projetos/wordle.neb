@@ -102,7 +102,14 @@ funcao desenhar(sup)
   declarar alt = sup.janela().altura()
   sup.janela().limpar(1184275)
   declarar lacuna = 10
+  declarar y0 = inteiro(alt * 0.12)
   declarar celula = inteiro((larg - 40 - 4 * lacuna) / 5)
+  # altura útil: 6 linhas + mensagens do fim (70px) — sem isto a última
+  # linha nasce fora da janela (620x700: 6*118 + y0 > altura)
+  declarar celula_alt = inteiro((alt - y0 - 70 - 5 * lacuna) / 6)
+  se celula > celula_alt então
+    celula = celula_alt
+  fim
   se celula > 110 então
     celula = 110
   fim
@@ -111,8 +118,9 @@ funcao desenhar(sup)
   fim
   declarar total = 5 * celula + 4 * lacuna
   declarar x0 = inteiro((larg - total) / 2)
-  declarar y0 = inteiro(alt * 0.12)
-  declarar esc = inteiro((celula - 16) / 5)
+  # escala pela ALTURA do glifo (7*esc <= celula); antes era /5 (largura)
+  # e a letra estourava a célula em cima e embaixo
+  declarar esc = inteiro((celula - 16) / 7)
   se esc < 1 então
     esc = 1
   fim

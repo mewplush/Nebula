@@ -10,8 +10,8 @@ declarar janela = Janela(LARGURA, ALTURA, "Pong Nebula")
 declarar bola_x = 400.0
 declarar bola_y = 300.0
 declarar bola_r = 10.0
-declarar vel_x = 6.0
-declarar vel_y = 4.0
+declarar vel_x = 30.0
+declarar vel_y = 40.0
 declarar pad_e_y = 250.0
 declarar pad_d_y = 250.0
 declarar placar_e = 0
@@ -22,8 +22,8 @@ declarar pausa = falso
 declarar tecla_p_ant = falso
 
 funcao reiniciar_bola()
-  bola_x = 400.0
-  bola_y = 300.0
+  bola_x = 200.0
+  bola_y = 150.0
   vel_x = -vel_x
 fim
 
