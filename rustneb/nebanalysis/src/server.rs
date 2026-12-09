@@ -2480,6 +2480,42 @@ mod tests {
     }
 
     #[test]
+    fn completion_unpack_element_type() {
+        // Regressão (print do usuário): depois de `prc, i = f()` com
+        // retorno `tupla[Process, número]?`, `prc.` listava membros
+        // genéricos de tudo — faltava inferir o tipo do elemento do
+        // desempacotamento (`temp[0]` -> Process).
+        let src = "classe Process\n  funcao id(esse) -> inteiro => 1\nfim\nfuncao __better_reader(id: numero) -> tupla[Process, numero]?\n  retornar (nulo, 0)\nfim\nfuncao status(id: numero)\n  prc, i = __better_reader(id)\n  prc.\nfim\n";
+        let uri = "file:///C:/teste_unpack.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 8: `  prc.` — cursor no fim (col 6)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":8,"character":6}}}), &mut out);
+        let r = find_resp(&out, 2);
+        let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
+        assert!(labels.iter().any(|s| s == "id"), "membros de Process ausentes: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "__better_reader" || s == "apagar"), "genéricos vazaram: {:?}", labels);
+        // hover sobre prc mostra o tipo do elemento desempacotado
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":8,"character":4}}}), &mut out);
+        let r = find_resp(&out, 3);
+        let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(h.contains("Process"), "hover prc sem tipo: {}", h);
+    }
+
+    #[test]
     fn hover_class_shows_ctor_and_call_shows_constructor() {
         // Hover na CLASSE: infos da classe (doc, construtor, métodos).
         // Hover em `Classe(`: infos do CONSTRUTOR (assinatura + doc dele).

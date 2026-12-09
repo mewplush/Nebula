@@ -164,6 +164,18 @@ impl Builder {
                 _ => {}
             }
         }
+        if let Expr::Var(n, _) = value {
+            return self.lookup_chain(n, scope_id).and_then(|s| s.ty.clone().or(s.annotation));
+        }
+        if let Expr::Index { target, index, .. } = value {
+            // `temp[k]` do desempacotamento e `lista[T][i]`: tipo do elemento
+            let tt = match &**target {
+                Expr::Var(n, _) => self.lookup_chain(n, scope_id).and_then(|s| s.ty.clone().or(s.annotation)),
+                other => self.infer_value_type(other, scope_id),
+            }?;
+            let k = match &**index { Expr::Int(n, _) => Some(*n), _ => None };
+            return elemento_de_indice(&tt, k);
+        }
         None
     }
 
@@ -499,6 +511,41 @@ impl Builder {
             }
             _ => {}
         }
+    }
+}
+
+/// Tipo do elemento `k` de `lista[T]`/`tupla[A, B]`/`texto` (aceita `?`
+/// final): lista ignora o índice; tupla usa a posição; texto é texto.
+fn elemento_de_indice(tipo: &str, k: Option<i64>) -> Option<String> {
+    let t = tipo.trim();
+    let t = t.strip_suffix('?').unwrap_or(t);
+    if t == "texto" { return Some("texto".to_string()); }
+    let eh_lista = t.starts_with("lista[");
+    let inner = if eh_lista {
+        t.strip_prefix("lista[")?
+    } else if t.starts_with("tupla[") {
+        t.strip_prefix("tupla[")?
+    } else {
+        return None;
+    };
+    let inner = inner.strip_suffix(']')?;
+    let mut partes: Vec<String> = Vec::new();
+    let mut depth = 0i32;
+    let mut atual = String::new();
+    for ch in inner.chars() {
+        match ch {
+            '[' => { depth += 1; atual.push(ch); }
+            ']' => { depth -= 1; atual.push(ch); }
+            ',' if depth == 0 => { partes.push(atual.trim().to_string()); atual = String::new(); }
+            _ => atual.push(ch),
+        }
+    }
+    if !atual.trim().is_empty() { partes.push(atual.trim().to_string()); }
+    if eh_lista {
+        partes.first().cloned()
+    } else {
+        let i = k?;
+        if i < 0 { None } else { partes.get(i as usize).cloned() }
     }
 }
 
