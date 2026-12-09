@@ -1,7 +1,7 @@
 ; Nebula (rustneb) installer (Inno Setup 6)
 ; Compile com:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" neb_installer.iss
 ; Pré-requisito: target\release\neb.exe construído (cargo build --release)
-; e, opcionalmente, vscode-nebula\nebula-language-1.0.4.vsix empacotado
+; e, opcionalmente, vscode-nebula\nebula-language-1.0.5.vsix empacotado
 ; e os executaveis dos projetos em projetos\builds\*.exe.
 
 #define MyAppName "Nebula"
@@ -48,7 +48,7 @@ Name: "installext"; Description: "{cm:InstallExt}"; GroupDescription: "{cm:Integ
 [Files]
 Source: "target\release\neb.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stdlib\*.neb"; DestDir: "{app}\stdlib"; Flags: ignoreversion
-Source: "vscode-nebula\nebula-language-1.0.4.vsix"; DestDir: "{app}"; Flags: ignoreversion
+Source: "vscode-nebula\nebula-language-1.0.5.vsix"; DestDir: "{app}"; Flags: ignoreversion
 Source: "projetos\builds\fisica2d.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
 Source: "projetos\builds\pong.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
 Source: "projetos\builds\wordle.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
@@ -132,7 +132,7 @@ begin
     AddToPath(ExpandConstant('{app}'));
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('installext') then
   begin
-    if Exec(ExpandConstant('{cmd}'), '/C code --install-extension "' + ExpandConstant('{app}\nebula-language-1.0.4.vsix') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    if Exec(ExpandConstant('{cmd}'), '/C code --install-extension "' + ExpandConstant('{app}\nebula-language-1.0.5.vsix') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       ;
   end;
 end;

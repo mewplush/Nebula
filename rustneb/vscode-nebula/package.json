@@ -2,7 +2,7 @@
   "name": "nebula-language",
   "displayName": "Nebula",
   "description": "Sintaxe, diagnósticos e IntelliSense para a linguagem Nebula (.neb) via `neb lsp`",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "publisher": "mewplush",
   "engines": {
     "vscode": "^1.82.0"
@@ -115,7 +115,10 @@
         "label": "Nebula Icons",
         "path": "./themes.json"
       }
-    ]
+    ],
+    "configurationDefaults": {
+      "workbench.iconTheme": "nebula-icons"
+    }
   },
   "icon": "./neb.png",
   "dependencies": {

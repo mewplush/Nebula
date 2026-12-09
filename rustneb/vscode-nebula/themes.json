@@ -1,17 +1,14 @@
 {
-  "extends": "material-icon-theme",
+  "extends": "vs-seti",
   "iconDefinitions": {
     "nebula-folder": {
-      "iconPath": "../nebfolder.svg"
+      "iconPath": "./neb.svg"
     },
     "nebula-folder-open": {
-      "iconPath": "../nebfolder.svg"
+      "iconPath": "./neb.svg"
     },
     "nebula-file": {
-      "iconPath": "../neb.png"
-    },
-    "nebula-module-file": {
-      "iconPath": "../modneb.png"
+      "iconPath": "./neb.png"
     }
   },
   "folderNames": {
@@ -36,6 +33,6 @@
   },
   "fileExtensions": {
     "neb": "nebula-file",
-    "modneb": "nebula-module-file"
+    "modneb": "nebula-file"
   }
 }
