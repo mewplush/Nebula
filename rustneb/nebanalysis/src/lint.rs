@@ -1,6 +1,7 @@
 //! Linter do nebforge/LSP (Stage 9.3): porta dos 28 códigos NEB do
 //! pyneb (`linter.py`), adaptada à AST do rustneb. Adaptações e
-//! diferenças intencionais em `docs/LSP_DIFFERENCES.md`.
+//! diferenças intencionais em relação ao pyneb são comentadas junto
+//! a cada código/check.
 //!
 //! Tipos do pyneb lembrados aqui: primitivos `número`(=inteiro/real
 //! no rustneb... ver nota), `string`, `booleano`, `nulo`, `lista`,

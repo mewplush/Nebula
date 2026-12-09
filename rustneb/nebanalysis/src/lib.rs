@@ -109,6 +109,9 @@ pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Opt
         for ext in ["neb", "modneb"] {
             let cand = base.join(format!("{}.{}", module, ext));
             let cand_str = cand.to_string_lossy().to_string();
+            if let Some(src) = overlay.get(&cand_str) {
+                return Some((cand_str, src.clone()));
+            }
             if Path::new(&cand_str).exists() {
                 if let Some(src) = read_with_overlay(overlay, &cand_str) {
                     return Some((cand_str, src));
@@ -117,6 +120,76 @@ pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Opt
         }
     }
     None
+}
+
+/// Diretórios de busca de módulos (mesma ordem de `locate_module`).
+fn module_search_dirs(current_file: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = Path::new(current_file).parent() { dirs.push(parent.to_path_buf()); }
+    dirs.push(PathBuf::from("."));
+    if let Ok(val) = std::env::var("NEB_STDLIB") {
+        for d in std::env::split_paths(&val) { dirs.push(d); }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() { dirs.push(dir.join("stdlib")); }
+    }
+    dirs
+}
+
+/// Módulos disponíveis para importar (nome, caminho), na ordem de busca,
+/// sem duplicatas — disco + documentos abertos no overlay. Usado pelo
+/// completion de `importar` (antes só apareciam módulos já importados).
+pub fn available_modules(overlay: &Overlay, current_file: &str) -> Vec<(String, String)> {
+    let dirs = module_search_dirs(current_file);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let push_if_new = |out: &mut Vec<(String, String)>, seen: &mut std::collections::HashSet<String>, name: String, path: String| {
+        if seen.insert(name.clone()) {
+            out.push((name, path));
+        }
+    };
+    for base in &dirs {
+        if let Ok(entries) = std::fs::read_dir(base) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let is_module = matches!(path.extension().and_then(|s| s.to_str()), Some("neb") | Some("modneb"));
+                if path.is_file() && is_module {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        push_if_new(&mut out, &mut seen, stem.to_string(), path.to_string_lossy().to_string());
+                    }
+                }
+            }
+        }
+    }
+    // Documentos abertos (overlay) cujos diretórios estão na busca.
+    let dir_strs: Vec<String> = dirs.iter().map(|d| d.to_string_lossy().replace('\\', "/")).collect();
+    for path in overlay.docs.keys() {
+        let norm = path.replace('\\', "/");
+        if let Some((dir, file)) = norm.rsplit_once('/') {
+            if dir_strs.iter().any(|d| d == dir) {
+                if let Some(stem) = Path::new(file).file_stem().and_then(|s| s.to_str()) {
+                    push_if_new(&mut out, &mut seen, stem.to_string(), path.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Índice de um módulo sob demanda (para completion de `importar X de mod`
+/// antes de o módulo estar no mapa da análise).
+pub fn module_index_for(overlay: &Overlay, current_file: &str, module: &str) -> Option<ModuleIndex> {
+    let (path, src) = locate_module(overlay, current_file, module)?;
+    let (stmts, _errors) = lex_and_parse(&path, &src);
+    let mut b = walk::Builder::new(&path, &src);
+    let _ = b.build(&stmts);
+    let mut symbols: HashMap<String, Symbol> = HashMap::new();
+    for sym in &b.definitions {
+        if sym.kind == SymbolKind::ModuleScope { continue; }
+        if sym.name.starts_with('_') { continue; }
+        symbols.insert(sym.name.clone(), sym.clone());
+    }
+    Some(ModuleIndex { path, symbols })
 }
 
 /// Analisa um documento (arquivo em disco ou overlay).
