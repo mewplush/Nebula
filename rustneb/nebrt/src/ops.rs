@@ -3,7 +3,7 @@
 //! pela IR e pela VM — e expostas à ABI em `ffi.rs`.
 
 use std::rc::Rc;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use crate::ast::*;
 use crate::error::{NebError, Pos};
 use crate::value::*;
@@ -18,8 +18,8 @@ pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IRes
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float(a as f64 + b)),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a + b as f64)),
                 (Value::Str(a),Value::Str(b))=>Ok(Value::Str(a+&b)),
-                (Value::Str(a),b)=>Ok(Value::Str(format!("{}{}",a,b))),
-                (a,Value::Str(b))=>Ok(Value::Str(format!("{}{}",a,b))),
+                (Value::Str(a),b)=>Ok(Value::Str(format!("{}{}",a,stringify(&b)))),
+                (a,Value::Str(b))=>Ok(Value::Str(format!("{}{}",stringify(&a),b))),
                 (Value::List(a),Value::List(b))=>{ let mut v=a.borrow().clone(); v.extend(b.borrow().clone()); Ok(Value::List(Rc::new(RefCell::new(v)))) }
                 _=>Err(NebError::runtime("Operação '+' inválida", file, Some(pos)))
             },
@@ -183,7 +183,7 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                     }))) }
                     "juntar" => { let list = l.clone(); Ok(Value::Native(Rc::new(move |args| {
                         let sep = if args.is_empty() { String::new() } else { a_str(&args, 0)? };
-                        let parts: Vec<String> = list.borrow().iter().map(val_to_string).collect();
+                        let parts: Vec<String> = list.borrow().iter().map(stringify).collect();
                         Ok(Value::Str(parts.join(&sep)))
                     }))) }
                     _ => Err(NebError::runtime(format!("Lista não tem membro '{}'", name), file, Some(pos)))
@@ -326,6 +326,51 @@ pub(crate) fn a_list(args: &[Value], i: usize) -> Result<Rc<RefCell<Vec<Value>>>
 }
 pub(crate) fn val_to_string(v: &Value) -> String {
     match v { Value::Str(s) => s.clone(), other => format!("{}", other) }
+}
+
+/// Hook de conversão para texto: o hospedeiro (interpretador/IR) registra
+/// como chamar o método `texto(esse)` de uma instância. Sem hook, vale o
+/// fallback via HOST_CALL da ABI (backend nativo/.exe standalone).
+pub type TextoHook = fn(&Value) -> Option<Value>;
+
+thread_local! {
+    static TEXTO_HOOK: Cell<Option<TextoHook>> = const { Cell::new(None) };
+    static IN_TEXTO: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn set_texto_hook(h: Option<TextoHook>) { TEXTO_HOOK.with(|c| c.set(h)); }
+
+fn class_has_method(class: &Rc<Class>, name: &str) -> bool {
+    if class.methods.contains_key(name) || class.ir_methods.contains_key(name) || class.native_methods.contains_key(name) { return true; }
+    match &class.parent { Some(p) => class_has_method(p, name), None => false }
+}
+
+/// Conversão para texto visível ao usuário (`texto()`, `falar`,
+/// interpolação, concatenação, `juntar`): se a instância declara método
+/// `texto`, ele é chamado (uma vez — guarda de reentrância) e o retorno
+/// vira o texto. Sem método, se a chamada falhar, ou se ela retornar a
+/// própria instância, vale o formato padrão `<instância de X>`.
+/// NÃO usar em mensagens de erro/diagnóstico.
+pub fn stringify(v: &Value) -> String {
+    let (inst_rc, class) = match v {
+        Value::Instance(inst) => (inst.clone(), inst.borrow().class.clone()),
+        _ => return val_to_string(v),
+    };
+    if !class_has_method(&class, "texto") { return val_to_string(v); }
+    if IN_TEXTO.with(|c| c.get()) { return val_to_string(v); }
+    IN_TEXTO.with(|c| c.set(true));
+    let r = TEXTO_HOOK.with(|c| c.get()).and_then(|h| h(v)).or_else(|| crate::ffi::try_rt_texto(v));
+    IN_TEXTO.with(|c| c.set(false));
+    match r {
+        Some(Value::Str(s)) => s,
+        Some(other) => {
+            if let Value::Instance(o) = &other {
+                if Rc::ptr_eq(o, &inst_rc) { return val_to_string(v); }
+            }
+            val_to_string(&other)
+        }
+        None => val_to_string(v),
+    }
 }
 /// Intervalo [início, fim) normalizado para len: negativos contam do fim, valores são limitados.
 pub(crate) fn slice_range(len: usize, start: i64, end: Option<i64>) -> (usize, usize) {

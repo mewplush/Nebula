@@ -3,7 +3,7 @@
 //! e o interpretador de IR abaixo roda só para teste — a saída deve ser
 //! idêntica à do interpretador de referência em toda a suíte.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use crate::ast::*;
@@ -942,12 +942,39 @@ pub fn builtins_globals() -> Rc<RefCell<Globals>> {
     Rc::new(RefCell::new(Globals { vars: inner.vars.clone(), consts: inner.consts.clone() }))
 }
 
+thread_local! {
+    static CURRENT_IR: Cell<*mut IRInterp> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// Hook de `stringify` do nebrt para a IR (e, por consequência, para a VM
+/// do nebforge, que roda sobre este hospedeiro): resolve `texto` entre os
+/// métodos IR da classe e chama a closure ligada à instância.
+fn texto_hook_ir(v: &Value) -> Option<Value> {
+    let p = CURRENT_IR.with(|c| c.get());
+    if p.is_null() { return None; }
+    let interp = unsafe { &mut *p };
+    let inst = match v { Value::Instance(i) => i.clone(), _ => return None };
+    let class = inst.borrow().class.clone();
+    let (mname, m) = interp.find_ir_method(&class, "texto")?;
+    let clos = interp.method_closure(&mname, &m, Some(v.clone()));
+    interp.call_value_ir(Value::IRClosure(clos), Vec::new(), Pos::new(0, 0), "").ok()
+}
+
 impl IRInterp {
     pub fn new(bundle: HashMap<String, String>) -> Self {
         Self { modules: Vec::new(), bundle, importing: Vec::new(), depth: 0, vm_modules: None, regs_pool: Vec::new(), member_cache: HashMap::new() }
     }
 
     pub fn run_compiled(&mut self, module: IRModule) -> Result<(), NebError> {
+        let prev = CURRENT_IR.with(|c| { let p = c.get(); c.set(self as *mut IRInterp); p });
+        nebrt::ops::set_texto_hook(Some(texto_hook_ir));
+        let r = self.run_compiled_inner(module);
+        CURRENT_IR.with(|c| c.set(prev));
+        if prev.is_null() { nebrt::ops::set_texto_hook(None); }
+        r
+    }
+
+    fn run_compiled_inner(&mut self, module: IRModule) -> Result<(), NebError> {
         self.modules.push(Rc::new(module));
         let globals = builtins_globals();
         let main = IRClosure {
@@ -966,6 +993,15 @@ impl IRInterp {
     /// Executa um programa decodificado do bytecode (Stage 3): pool único de
     /// funções, módulos resolvidos pela tabela `module_mains` (nome -> func principal).
     pub fn run_bytecode(&mut self, funcs: Vec<IRFunction>, main_file: String, module_mains: HashMap<String, usize>, entry_func: usize) -> Result<(), NebError> {
+        let prev = CURRENT_IR.with(|c| { let p = c.get(); c.set(self as *mut IRInterp); p });
+        nebrt::ops::set_texto_hook(Some(texto_hook_ir));
+        let r = self.run_bytecode_inner(funcs, main_file, module_mains, entry_func);
+        CURRENT_IR.with(|c| c.set(prev));
+        if prev.is_null() { nebrt::ops::set_texto_hook(None); }
+        r
+    }
+
+    fn run_bytecode_inner(&mut self, funcs: Vec<IRFunction>, main_file: String, module_mains: HashMap<String, usize>, entry_func: usize) -> Result<(), NebError> {
         self.modules.push(Rc::new(IRModule { file: Rc::from(main_file.as_str()), functions: funcs }));
         self.vm_modules = Some(module_mains);
         let globals = builtins_globals();

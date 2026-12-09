@@ -1,0 +1,19 @@
+classe X
+  construtor()
+  fim
+  funcao texto usando (esse) -> texto
+    retornar "a"
+  fim
+fim
+
+classe Y
+  funcao texto usando (esse) -> texto
+    retornar esse
+  fim
+fim
+
+falar(X())
+falar(texto(X()))
+falar("valor: " + X())
+falar("[${X()}]")
+falar(Y())

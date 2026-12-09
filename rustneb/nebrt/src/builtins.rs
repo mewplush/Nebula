@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::cell::RefCell;
 use crate::value::*;
-use crate::ops::{a_float, a_int, a_list, a_str, as_int, eq_val, slice_range, sort_values, val_to_string};
+use crate::ops::{a_float, a_int, a_list, a_str, as_int, eq_val, slice_range, sort_values, stringify, val_to_string};
 
 fn format_neb(fmt: &str, args: &[Value]) -> String {
     let mut out = String::new();
@@ -21,7 +21,7 @@ fn format_neb(fmt: &str, args: &[Value]) -> String {
                 chars.next();
                 let idx = if num.is_empty() { let i = next; next += 1; Some(i) } else { num.parse::<usize>().ok() };
                 match idx.and_then(|i| args.get(i)) {
-                    Some(v) => out.push_str(&val_to_string(v)),
+                    Some(v) => out.push_str(&stringify(v)),
                     None => { out.push('{'); out.push_str(&num); out.push('}'); }
                 }
             } else {
@@ -158,7 +158,7 @@ pub fn native_specs() -> &'static [NativeSpec] {
 
 pub fn install_builtins_into(g: &Env) {
         g.define("falar", Value::Native(Rc::new(|args| {
-            let out: Vec<String> = args.iter().map(|v| format!("{}", v)).collect();
+            let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
             println!("{}", out.join(" "));
             Ok(Value::Null)
         })));
@@ -198,10 +198,10 @@ pub fn install_builtins_into(g: &Env) {
                 _=>Err(NativeError::Msg("inteiro() argumento inválido".to_string()))
             }
         })));
-        g.define("texto", Value::Native(Rc::new(|args| { Ok(Value::Str(format!("{}", args.get(0).unwrap_or(&Value::Null)))) })));
-        g.define("str", Value::Native(Rc::new(|args| { Ok(Value::Str(format!("{}", args.get(0).unwrap_or(&Value::Null)))) })));
+        g.define("texto", Value::Native(Rc::new(|args| { Ok(Value::Str(stringify(args.get(0).unwrap_or(&Value::Null)))) })));
+        g.define("str", Value::Native(Rc::new(|args| { Ok(Value::Str(stringify(args.get(0).unwrap_or(&Value::Null)))) })));
         g.define("mostrar", Value::Native(Rc::new(|args| {
-            let out: Vec<String> = args.iter().map(|v| format!("{}", v)).collect();
+            let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
             println!("{}", out.join(" "));
             Ok(Value::Null)
         })));
@@ -290,7 +290,7 @@ pub fn install_stdlib_into(g: &Env) {
         }));
         def("escrever", Rc::new(|args| {
             use std::io::Write;
-            let out: Vec<String> = args.iter().map(|v| format!("{}", v)).collect();
+            let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
             print!("{}", out.join(" "));
             let _ = std::io::stdout().flush();
             Ok(Value::Null)
@@ -511,7 +511,7 @@ pub fn install_stdlib_into(g: &Env) {
             match args.get(1) {
                 Some(Value::Str(v)) => std::env::set_var(&nome, v),
                 Some(Value::Null) | None => std::env::remove_var(&nome),
-                Some(other) => std::env::set_var(&nome, format!("{}", other)),
+                Some(other) => std::env::set_var(&nome, stringify(&other)),
             }
             Ok(Value::Null)
         }));
@@ -540,7 +540,7 @@ pub fn install_stdlib_into(g: &Env) {
             let lista = a_list(&args, 1)?;
             let mut argv: Vec<String> = Vec::new();
             for v in lista.borrow().iter() {
-                match v { Value::Str(s) => argv.push(s.clone()), other => argv.push(format!("{}", other)) }
+                match v { Value::Str(s) => argv.push(s.clone()), other => argv.push(stringify(&other)) }
             }
             let out = std::process::Command::new(&cmd).args(&argv).output()
                 .map_err(|e| NativeError::typed("Erro de Processo", format!("não consegui executar '{}': {}", cmd, e)))?;

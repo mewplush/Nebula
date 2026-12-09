@@ -50,7 +50,7 @@ use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use crate::ast::BinOp;
 use crate::error::{NebError, Pos};
-use crate::ops::{binop_values, member_get_value, val_to_string};
+use crate::ops::{binop_values, member_get_value, stringify};
 use crate::value::Value;
 
 #[repr(C)]
@@ -511,6 +511,38 @@ pub unsafe extern "C" fn rt_call(callee: *const TValue, args: *const TValue, len
     }
 }
 
+/// Fallback do método `texto(esse)` para o mundo da ABI (backend nativo
+/// in-process e .exe standalone): monta o método ligado (Func do
+/// interpretador ou NativeClosure com `bound`) e chama via rt_call →
+/// HOST_CALL. Sem HOST_CALL registrado, devolve None (o chamador usa o
+/// formato padrão). Chamadas que retornam erro viram None — conversão
+/// para texto nunca derruba o programa por causa do método.
+pub(crate) fn try_rt_texto(v: &Value) -> Option<Value> {
+    use crate::ops::find_method;
+    use crate::value::NativeClosure;
+    use std::rc::Rc;
+    if HOST_CALL.with(|c| c.get()).is_none() { return None; }
+    let inst = match v { Value::Instance(i) => i.clone(), _ => return None };
+    fn find_native(class: &Rc<crate::value::Class>, name: &str) -> Option<Rc<NativeClosure>> {
+        if let Some(m) = class.native_methods.get(name) { return Some(m.clone()); }
+        match &class.parent { Some(p) => find_native(p, name), None => None }
+    }
+    let class = inst.borrow().class.clone();
+    let bound: Value = if let Some(m) = find_method(&class, "texto") {
+        Value::Func(Rc::new(m.bind(inst)))
+    } else if let Some(t) = find_native(&class, "texto") {
+        Value::NativeClosure(Rc::new(NativeClosure {
+            name: t.name.clone(), func: t.func, captures: t.captures.clone(),
+            default_closures: t.default_closures.clone(), bound: Some(v.clone()), globals: t.globals.clone(),
+        }))
+    } else { return None; };
+    let cal = value_to_tvalue(bound);
+    let mut out = value_to_tvalue(Value::Null);
+    // SAFETY: cal/out são TValue da ABI válidas e graváveis; sem argumentos.
+    let rc = unsafe { rt_call(&cal, std::ptr::null(), 0, &mut out) };
+    if rc == RT_OK { Some(unsafe { value_from(&out) }) } else { None }
+}
+
 // ---------- saída, erros e utilidades ----------
 
 /// Imprime os valores como `falar` (separados por espaço, com quebra de linha).
@@ -523,7 +555,7 @@ pub unsafe extern "C" fn rt_print(args: *const TValue, len: u32) -> i32 {
         let slice = unsafe { std::slice::from_raw_parts(args, len as usize) };
         for a in slice {
             let v = unsafe { value_from(a) };
-            parts.push(format!("{}", v));
+            parts.push(stringify(&v));
         }
     }
     println!("{}", parts.join(" "));
@@ -604,7 +636,7 @@ pub unsafe extern "C" fn rt_to_string(a: *const TValue, out: *mut TValue) -> i32
     if a.is_null() || out.is_null() { return RT_ARG; }
     // SAFETY: invariantes 1 e 2.
     let v = unsafe { value_from(&*a) };
-    write_out(out, Value::Str(val_to_string(&v)))
+    write_out(out, Value::Str(stringify(&v)))
 }
 
 /// Versão da ABI.

@@ -1,5 +1,5 @@
 use std::rc::Rc;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use crate::ast::*;
 use crate::error::{NebError, Pos};
@@ -29,6 +29,25 @@ enum FlowError { Err(NebError), Return(Value), Break(Pos), Continue(Pos) }
 
 impl From<NebError> for FlowError { fn from(e: NebError) -> Self { FlowError::Err(e) } }
 
+thread_local! {
+    static CURRENT: Cell<*mut Interpreter> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// Hook de `stringify` do nebrt: chama o método `texto(esse)` da instância
+/// pelo despachante do interpretador (reentrância segura: o interpretador
+/// já executa chamadas aninhadas; o CURRENT é o mesmo truque do backend
+/// nativo). Retorno não-texto ou erro viram None → formato padrão.
+fn texto_hook(v: &Value) -> Option<Value> {
+    let p = CURRENT.with(|c| c.get());
+    if p.is_null() { return None; }
+    let interp = unsafe { &mut *p };
+    let inst = match v { Value::Instance(i) => i.clone(), _ => return None };
+    let class = inst.borrow().class.clone();
+    let m = find_method(&class, "texto")?;
+    let bound = Value::Func(Rc::new(m.bind(inst)));
+    interp.call_value(bound, Vec::new(), Pos::new(0, 0)).ok()
+}
+
 impl Interpreter {
     pub fn new() -> Self { Self::new_with_file("<program>") }
     pub fn new_with_file(file: &str) -> Self {
@@ -43,6 +62,15 @@ impl Interpreter {
 
 impl Interpreter {
     pub fn run(&mut self, stmts: &[Stmt]) -> IResult {
+        let prev = CURRENT.with(|c| { let p = c.get(); c.set(self as *mut Interpreter); p });
+        nebrt::ops::set_texto_hook(Some(texto_hook));
+        let r = self.run_inner(stmts);
+        CURRENT.with(|c| c.set(prev));
+        if prev.is_null() { nebrt::ops::set_texto_hook(None); }
+        r
+    }
+
+    fn run_inner(&mut self, stmts: &[Stmt]) -> IResult {
         let env = self.globals.clone();
         match self.exec_block(stmts, &env) {
             Ok(()) => {
