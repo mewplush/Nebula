@@ -83,12 +83,5 @@
       "fim"
     ],
     "description": "tentar … capturar … fim"
-  },
-  "importar … de …": {
-    "prefix": "importar",
-    "body": [
-      "importar ${1:nome} de ${2:módulo}"
-    ],
-    "description": "importar … de …"
   }
 }
