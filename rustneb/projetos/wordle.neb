@@ -1,0 +1,167 @@
+importar Janela de janela
+importar Superficie de jogo
+importar Gerador de aleatorio
+importar Sistema de sistema
+
+# Wordle-like — projeto final de aceitacao (Stage 11).
+# Adivinhe a palavra de 5 letras em ate 6 tentativas.
+# Teclado: letras digitam, enter confirma, voltar apaga; R reinicia apos o fim.
+# Modo --teste: le palpites de stdin e imprime codigos por letra (2 verde, 1 amarelo, 0 cinza).
+
+declarar PALAVRAS = ["abriu", "acaso", "acesa", "adubo", "afeto", "agora", "ajuda", "amigo", "anima", "anexo", "antes", "apelo", "apito", "apoio", "arame", "arena", "armas", "armar", "aroma", "arrum", "asilo", "atada", "baile", "baixa", "baixo", "balao", "banal", "bando", "banho", "barba", "barca", "barra", "barro", "basta", "biela", "bingo", "birra", "blusa", "boato", "bolas", "bolha", "bolos", "bolso", "bomba", "bonde", "bordo", "botas", "botao", "braba", "brasa", "brava", "bravo", "brejo", "breve", "briga", "brisa", "brita", "broas", "broto", "bruxa", "bruxo", "bruta", "bruto", "bucal", "cabaz", "cabos", "caber", "cacau", "cacto", "cadar", "cafes", "calda", "caldo", "calha", "calmo", "calor", "calva", "calvo", "camas", "campo", "canal", "canas", "canil", "canja", "canso", "canta", "canto", "capaz", "capar", "capim", "capto", "capuz", "caras", "carga", "cargo", "carne", "caros", "carpo", "carro", "carta", "casal", "casar", "casca", "casos", "casto", "catar", "caule", "cauto", "cavar", "cavas", "cavou", "ceder", "cedro", "cegar", "cegou", "ceias", "ceifa", "celas", "celta", "cenho", "censo", "cento", "cepos", "cerca", "cerco", "cerda", "cerne", "cerra", "cerro", "certa", "certo", "cesta", "cesto", "cetim", "cetra", "cetro", "chata", "chato", "chave", "colar", "colas", "colha", "colom"]
+declarar VERDE = 5475662
+declarar AMARELO = 11902779
+declarar CINZA = 3815996
+declarar gerador = Gerador(42)
+declarar segredo = ""
+declarar tentativas = []
+declarar atual = ""
+declarar acabou = falso
+declarar venceu = falso
+
+funcao avaliar(palpite)
+  declarar cores = [0, 0, 0, 0, 0]
+  declarar usado = [falso, falso, falso, falso, falso]
+  declarar i = 0
+  enquanto i < 5 faca
+    se subtexto(palpite, i, i + 1) == subtexto(segredo, i, i + 1) então
+      cores[i] = 2
+      usado[i] = verdadeiro
+    fim
+    i = i + 1
+  fim
+  declarar j = 0
+  enquanto j < 5 faca
+    se cores[j] == 0 então
+      declarar k = 0
+      enquanto k < 5 faca
+        se nao usado[k] e subtexto(segredo, k, k + 1) == subtexto(palpite, j, j + 1) então
+          cores[j] = 1
+          usado[k] = verdadeiro
+          k = 5
+        senão
+          k = k + 1
+        fim
+      fim
+    fim
+    j = j + 1
+  fim
+  retornar cores
+fim
+
+funcao aplicar(palpite)
+  declarar cores = avaliar(palpite)
+  tentativas.colocar([palpite, cores])
+  atual = ""
+  se cores == [2, 2, 2, 2, 2] então
+    venceu = verdadeiro
+    acabou = verdadeiro
+  senão se tamanho(tentativas) >= 6 então
+    acabou = verdadeiro
+  fim
+  retornar cores
+fim
+
+funcao nova_rodada()
+  segredo = PALAVRAS[gerador.inteiro_ate(tamanho(PALAVRAS))]
+  tentativas = []
+  atual = ""
+  acabou = falso
+  venceu = falso
+fim
+
+funcao modo_teste()
+  segredo = PALAVRAS[Gerador(42).inteiro_ate(tamanho(PALAVRAS))]
+  enquanto nao acabou faca
+    declarar linha = limpar(entrada())
+    se linha == nulo então
+      quebrar
+    fim
+    se tamanho(linha) != 5 então
+      falar("invalida")
+    senão
+      falar(juntar(aplicar(minusculo(linha)), ""))
+    fim
+  fim
+  falar("fim")
+fim
+
+funcao cor_de(codigo)
+  se codigo == 2 então
+    retornar VERDE
+  fim
+  se codigo == 1 então
+    retornar AMARELO
+  fim
+  retornar CINZA
+fim
+
+funcao desenhar(sup)
+  sup.janela().limpar(1184275)
+  sup.desenhar_texto(270, 24, "WORDLE", 16777215)
+  declarar linha_i = 0
+  enquanto linha_i < tamanho(tentativas) faca
+    declarar par = tentativas[linha_i]
+    declarar p = par[0]
+    declarar cores = par[1]
+    declarar c = 0
+    enquanto c < 5 faca
+      sup.desenhar_retangulo(110 + c * 90, 70 + linha_i * 90, 80, 80, cor_de(cores[c]))
+      sup.desenhar_texto(142 + c * 90, 105 + linha_i * 90, maiusculo(subtexto(p, c, c + 1)), 16777215)
+      c = c + 1
+    fim
+    linha_i = linha_i + 1
+  fim
+  se nao acabou então
+    declarar texto_atual = atual
+    declarar c2 = tamanho(atual)
+    enquanto c2 < 5 faca
+      sup.desenhar_retangulo(110 + c2 * 90, 70 + tamanho(tentativas) * 90, 80, 80, 2763309)
+      c2 = c2 + 1
+    fim
+    declarar c3 = 0
+    enquanto c3 < tamanho(texto_atual) faca
+      sup.desenhar_retangulo(110 + c3 * 90, 70 + tamanho(tentativas) * 90, 80, 80, 5658198)
+      sup.desenhar_texto(142 + c3 * 90, 105 + tamanho(tentativas) * 90, maiusculo(subtexto(texto_atual, c3, c3 + 1)), 16777215)
+      c3 = c3 + 1
+    fim
+  fim
+  se venceu então
+    sup.desenhar_texto(220, 640, "VOCE VENCEU!", 548488)
+  senão se acabou então
+    sup.desenhar_texto(200, 640, "FIM - era " + maiusculo(segredo), 16711680)
+  fim
+  se acabou então
+    sup.desenhar_texto(220, 665, "R para jogar de novo", 8421504)
+  fim
+fim
+
+se contem(Sistema.argumentos(), "--teste") então
+  modo_teste()
+senão
+  nova_rodada()
+  declarar janela = Janela(620, 700, "Wordle Nebula")
+  declarar sup = Superficie(janela)
+  enquanto janela.esta_aberta() faca
+    declarar ev = janela.esperar_evento(30)
+    se ev != nulo então
+      se ev.tipo == "fechar" então
+        janela.fechar()
+      senão se ev.tipo == "tecla" então
+        se acabou e ev.tecla == "r" então
+          nova_rodada()
+        senão se nao acabou então
+          se ev.tecla == "enter" e tamanho(atual) == 5 então
+            aplicar(atual)
+          senão se ev.tecla == "voltar" e tamanho(atual) > 0 então
+            atual = subtexto(atual, 0, tamanho(atual) - 1)
+          senão se tamanho(ev.tecla) == 1 e ev.tecla >= "a" e ev.tecla <= "z" e tamanho(atual) < 5 então
+            atual = atual + ev.tecla
+          fim
+        fim
+      fim
+    fim
+    desenhar(sup)
+    janela.mostrar()
+  fim
+fim

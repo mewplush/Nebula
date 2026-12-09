@@ -4,8 +4,11 @@ Estado em 2026-12-08. Auditoria completa: `../docs/STDLIB_AUDIT.md`.
 Regras de estilo: `../docs/STYLE.md`. Desenho nativo: `../docs/NATIVE_MODULES.md`.
 Concorrência: `../docs/CONCURRENCY.md`.
 
-- **Sub-estágio atual:** Stage 10 completo; **11.0 (desenho) pronto em
-  `docs/STAGE11_DESIGN.md`, aguardando decisões D1–D8**.
+- **Sub-estágio atual:** **Stage 11 completo** (11.1 `matrizd`, 11.2
+  `janela` Win32/opacos, 11.3 `jogo`, projetos finais em `projetos/` na
+  branch `projects/aceite`, tipagem completa da stdlib, LSP com cadeias
+  de chamadas e specs de nativos). Decisões D1–D8 aprovadas conforme
+  `docs/STAGE11_DESIGN.md`.
 - `stdlib/` tem 20+ módulos (ver Concluído). Os globais nativos seguem
   como núcleo/compatibilidade sob as classes utilitárias.
 
@@ -52,14 +55,21 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
 
 ## Próximo trabalho
 
-1. **Stage 11.0 aguardando decisões D1–D8** (`docs/STAGE11_DESIGN.md`):
-   `matrizd`, `janela`, `jogo` — desenho pronto, nenhum código.
-2. Projetos finais de aceitação (física 2D, pong, wordle-like com GUI)
-   dependem de `janela`/`jogo` (11.2/11.3) — ver §5 do desenho.
-3. Infraestrutura adiada (não bloqueia Nebula): registro único de specs
-   (`NativeSpec`) do desenho nativo; objetos opacos nativos de verdade
-   (`Bytes`/`Processo` hoje são Nebula/dict com a mesma API). Q1–Q8
-   seguem como registro; decisões tomadas anotadas junto de cada uma.
+1. **Stage 11 completo** (branch `projects/aceite`): `matrizd`
+   (NumPy-verificado, bench: matmul ~1.8× mais lento que loop manual no
+   interpretador — sem crate de álgebra, Gauss-Jordan em Nebula),
+   `janela` Win32 (objetos opacos nativos, tag 12; Linux/macOS fora),
+   `jogo`, tipagem completa (`-> Tipo` + parâmetros anotados em toda a
+   stdlib), LSP com resolução de cadeias de chamadas e retorno inferido,
+   e `native_specs()` (assinatura/doc de todos os nativos no hover e no
+   completion). Projetos finais em `projetos/`: `fisica2d.neb` (com
+   `--teste` determinístico), `pong.neb`, `wordle.neb` (com `--teste`
+   via stdin). Demos `snake`/platformer do 11.3 não foram escritos —
+   substituídos pelos projetos finais escolhidos pelo autor.
+2. Restam adiados: objetos opacos para `Bytes`/`Processo` (infra pronta,
+   APIs estáveis em Nebula/dict), listas de nomes do LSP geradas do
+   registro (resolver/lint ainda à mão, servidor consome `native_specs`),
+   som em `jogo`, `gui` 11.4 (não aprovado), Linux/macOS da `janela`.
 
 ## Questões abertas (bloqueiam o item indicado)
 

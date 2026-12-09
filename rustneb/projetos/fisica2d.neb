@@ -1,0 +1,177 @@
+importar Janela de janela
+importar LacoDeJogo de jogo
+importar Sistema de sistema
+
+# Fisica 2D — projeto final de aceitacao (Stage 11).
+# Corpos circulares com gravidade, colisoes elasticas (com massa),
+# paredes com atrito leve, arrastar com o mouse.
+# Controles: espaco = pausa, G = ciclo de gravidade, R = reinicia, ESC = sai.
+# Modo --teste: roda 120 passos sem janela e imprime o estado final.
+
+declarar LARGURA = 1000
+declarar ALTURA = 700
+declarar GRAVS = [0.0, 0.3, 0.6, 1.0]
+declarar grav_idx = 2
+declarar pausa = falso
+declarar arrastando = nulo
+declarar mouse_ant_x = 0
+declarar mouse_ant_y = 0
+declarar tecla_ant = falso
+
+funcao novo_corpo(x, y, vx, vy, r, cor)
+  retornar {x: x * 1.0, y: y * 1.0, vx: vx * 1.0, vy: vy * 1.0, r: r * 1.0, cor: cor, m: r * r * 3.14159 / 100.0}
+fim
+
+funcao corpos_iniciais()
+  retornar [
+    novo_corpo(200, 120, 2.0, 0.0, 26, 16711680),
+    novo_corpo(720, 200, -3.0, 1.0, 34, 65280),
+    novo_corpo_pequeno()
+  ]
+fim
+
+funcao novo_corpo_pequeno()
+  retornar novo_corpo(500, 420, 1.0, -2.0, 20, 255)
+fim
+
+declarar corpos = corpos_iniciais()
+declarar janela = nulo
+
+funcao passo_fisica(dt)
+  declarar g = GRAVS[grav_idx]
+  para cada c em corpos faca
+    c["vy"] = c["vy"] + g * dt
+    c["x"] = c["x"] + c["vx"] * dt
+    c["y"] = c["y"] + c["vy"] * dt
+    se c["x"] - c["r"] < 0.0 então
+      c["x"] = c["r"]
+      c["vx"] = -c["vx"] * 0.98
+    fim
+    se c["x"] + c["r"] > LARGURA * 1.0 então
+      c["x"] = LARGURA - c["r"]
+      c["vx"] = -c["vx"] * 0.98
+    fim
+    se c["y"] - c["r"] < 0.0 então
+      c["y"] = c["r"]
+      c["vy"] = -c["vy"] * 0.98
+    fim
+    se c["y"] + c["r"] > ALTURA * 1.0 então
+      c["y"] = ALTURA - c["r"]
+      c["vy"] = -c["vy"] * 0.98
+    fim
+  fim
+  declarar i = 0
+  enquanto i < tamanho(corpos) faca
+    declarar j = i + 1
+    enquanto j < tamanho(corpos) faca
+      declarar a = corpos[i]
+      declarar b = corpos[j]
+      declarar dx = b["x"] - a["x"]
+      declarar dy = b["y"] - a["y"]
+      declarar dist2 = dx * dx + dy * dy
+      declarar soma_r = a["r"] + b["r"]
+      se dist2 < soma_r * soma_r e dist2 > 0.0 então
+        declarar dist = raiz_quadrada(dist2)
+        declarar nx = dx / dist
+        declarar ny = dy / dist
+        declarar sobreposicao = (soma_r - dist) / 2.0
+        a["x"] = a["x"] - nx * sobreposicao
+        a["y"] = a["y"] - ny * sobreposicao
+        b["x"] = b["x"] + nx * sobreposicao
+        b["y"] = b["y"] + ny * sobreposicao
+        declarar vrx = b["vx"] - a["vx"]
+        declarar vry = b["vy"] - a["vy"]
+        declarar vel_ao_longo = vrx * nx + vry * ny
+        se vel_ao_longo < 0.0 então
+          declarar impulso = -2.0 * vel_ao_longo / (1.0 / a["m"] + 1.0 / b["m"])
+          a["vx"] = a["vx"] - impulso * nx / a["m"]
+          a["vy"] = a["vy"] - impulso * ny / a["m"]
+          b["vx"] = b["vx"] + impulso * nx / b["m"]
+          b["vy"] = b["vy"] + impulso * ny / b["m"]
+        fim
+      fim
+      j = j + 1
+    fim
+    i = i + 1
+  fim
+fim
+
+funcao modo_teste()
+  declarar passo_i = 0
+  enquanto passo_i < 120 faca
+    passo_fisica(1.0)
+    passo_i = passo_i + 1
+  fim
+  para cada c em corpos faca
+    falar(inteiro(c["x"] * 1000) + "," + inteiro(c["y"] * 1000) + "," + inteiro(c["vx"] * 1000) + "," + inteiro(c["vy"] * 1000))
+  fim
+fim
+
+funcao atualizar(dt)
+  declarar fator = dt / 16.0
+  se janela.tecla_pressionada("escape") então
+    janela.fechar()
+    retornar
+  fim
+  declarar espaco = janela.tecla_pressionada("espaço")
+  se espaco e nao tecla_ant então
+    pausa = nao pausa
+  fim
+  tecla_ant = espaco
+  se janela.tecla_pressionada("g") e grav_idx >= 0 então
+    grav_idx = (grav_idx + 1) % 4
+  fim
+  se janela.tecla_pressionada("r") então
+    corpos = corpos_iniciais()
+  fim
+  declarar mx = janela.mouse_x()
+  declarar my = janela.mouse_y()
+  se janela.mouse_botao_pressionado("esquerda") então
+    se arrastando == nulo então
+      declarar idx = 0
+      enquanto idx < tamanho(corpos) faca
+        declarar c = corpos[idx]
+        declarar dx = mx - c["x"]
+        declarar dy = my - c["y"]
+        se dx * dx + dy * dy <= c["r"] * c["r"] + 100.0 então
+          arrastando = idx
+        fim
+        idx = idx + 1
+      fim
+    fim
+    se arrastando != nulo então
+      declarar arr = corpos[arrastando]
+      arr["vx"] = (mx - mouse_ant_x) * 2.0
+      arr["vy"] = (my - mouse_ant_y) * 2.0
+      arr["x"] = mx * 1.0
+      arr["y"] = my * 1.0
+    fim
+  senão se arrastando != nulo então
+    arrastando = nulo
+  fim
+  mouse_ant_x = mx
+  mouse_ant_y = my
+  se nao pausa então
+    passo_fisica(fator)
+  fim
+fim
+
+funcao desenhar(sup)
+  sup.janela().limpar(0)
+  para cada c em corpos faca
+    sup.desenhar_circulo(inteiro(c["x"]), inteiro(c["y"]), inteiro(c["r"]), c["cor"])
+  fim
+  declarar texto_g = "gravidade: " + texto(GRAVS[grav_idx])
+  se pausa então
+    texto_g = texto_g + "  PAUSADO"
+  fim
+  sup.desenhar_texto(12, 12, texto_g, 16777215)
+  sup.desenhar_texto(12, 30, "espaco pausa - G gravidade - R reinicia - ESC sai", 8421504)
+fim
+
+se contem(Sistema.argumentos(), "--teste") então
+  modo_teste()
+senão
+  janela = Janela(LARGURA, ALTURA, "Fisica 2D Nebula")
+  LacoDeJogo.executar(janela, atualizar, desenhar, 60)
+fim
