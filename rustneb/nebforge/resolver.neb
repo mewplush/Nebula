@@ -519,6 +519,14 @@ classe Resolver
       retornar
     fim
     se t == "decl" entao
+      # Alvo anotado de desempacotamento sobre nome existente: comporta-se
+      # como atribuição, não redeclaração (espelho do resolver Rust).
+      se st.valor.t == "index" e st.valor.alvo.t == "var" e comeca_com(st.valor.alvo.nome, "_tupla_desempacotar_") e contem(esse.escopo_topo().defined, st.nome) entao
+        declarar r_u = esse.resolve_var(st.nome, st.l, st.c)
+        esse.out.assigns[chave_pos_no(st)] = r_u
+        esse.expr(st.valor)
+        retornar
+      fim
       declarar res = esse.declare(st.nome, st.l, st.c)
       esse.out.decls[chave_pos_no(st)] = res
       se st.tipo != nulo entao

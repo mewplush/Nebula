@@ -357,8 +357,15 @@ impl<'a> Lowerer<'a> {
             Stmt::Expr(e) => { self.expr(ctx, e); }
             Stmt::Decl { name, value, pos, constant, .. } => {
                 let r = self.expr(ctx, value);
-                let res = self.res.decls.get(pos).copied().unwrap_or(DeclRes::Global);
-                self.store_decl(ctx, res, name, r, *constant);
+                // Decl sintético de desempacotamento sobre nome existente é
+                // resolvido como atribuição (sem entrada em decls).
+                if let Some(res) = self.res.decls.get(pos).copied() {
+                    self.store_decl(ctx, res, name, r, *constant);
+                } else if let Some(res) = self.res.assigns.get(pos).copied() {
+                    self.store_res(ctx, res, name, r, *pos);
+                } else {
+                    self.store_decl(ctx, DeclRes::Global, name, r, *constant);
+                }
             }
             Stmt::Assign { name, value, pos } => {
                 let r = self.expr(ctx, value);

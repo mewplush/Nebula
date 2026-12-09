@@ -246,11 +246,25 @@ classe Parser
     declarar p0 = esse.peek()
     declarar expr0 = esse.expr()
 
-    se esse.peek().kind == TipoToken.COMMA entao
-      declarar alvos_u = [expr0]
+    declarar tipo0_u = nulo
+    declarar salvo_u = esse.i
+    se esse.peek().kind == TipoToken.COLON entao
+      tipo0_u = esse.parse_type_annotation()
+      se esse.peek().kind != TipoToken.COMMA entao
+        esse.i = salvo_u
+        tipo0_u = nulo
+      fim
+    fim
+    se tipo0_u != nulo ou esse.peek().kind == TipoToken.COMMA entao
+      declarar alvos_u = [[expr0, tipo0_u]]
       enquanto esse.peek().kind == TipoToken.COMMA faca
         esse.avancar()
-        alvos_u.colocar(esse.expr())
+        declarar alvo_t = esse.expr()
+        declarar tipo_t = nulo
+        se esse.peek().kind == TipoToken.COLON entao
+          tipo_t = esse.parse_type_annotation()
+        fim
+        alvos_u.colocar([alvo_t, tipo_t])
       fim
       se esse.peek().kind != TipoToken.EQ entao
         esse.falhar("Esperava-se '=' no desempacotamento")
@@ -406,7 +420,9 @@ classe Parser
     decl_tmp.valor = rhs
     decl_tmp.eh_const = falso
     declarar idx = 0
-    para cada alvo em alvos faca
+    para cada par_alvo em alvos faca
+      declarar alvo = par_alvo[0]
+      declarar tipo_alvo = par_alvo[1]
       declarar vn = esse.novo_no("var", p.linha, p.coluna)
       vn.nome = tmp_nome
       declarar iv = esse.novo_no("int", p.linha, p.coluna)
@@ -414,7 +430,14 @@ classe Parser
       declarar ix = esse.novo_no("index", p.linha, p.coluna)
       ix.alvo = vn
       ix.indice = iv
-      se alvo.t == "var" entao
+      se alvo.t == "var" e tipo_alvo != nulo entao
+        declarar no = esse.novo_no("decl", alvo.l, alvo.c)
+        no.nome = alvo.nome
+        no.tipo = tipo_alvo
+        no.valor = ix
+        no.eh_const = falso
+        esse.decls_extras.colocar(no)
+      senão se alvo.t == "var" entao
         declarar no = esse.novo_no("assign", alvo.l, alvo.c)
         no.nome = alvo.nome
         no.valor = ix

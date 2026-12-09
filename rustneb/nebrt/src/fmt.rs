@@ -43,6 +43,12 @@ fn fmt_unpack_fold(stmts: &[Stmt], i: usize, indent: usize) -> Option<(String, u
     let mut j = i + 1;
     while j < stmts.len() {
         let (alvo, val): (String, &Expr) = match &stmts[j] {
+            // alvo anotado do desempacotamento vira Decl no açúcar
+            Stmt::Decl { name, ty, value, .. } => {
+                let mut s = name.clone();
+                if let Some(t) = ty { s.push_str(&format!(": {}", t)); }
+                (s, value)
+            }
             Stmt::Assign { name, value, .. } => (name.clone(), value),
             Stmt::MemberAssign { target, name, value, .. } => (format!("{}.{}", fmt_prec(target, 9, indent), name), value),
             Stmt::IndexAssign { target, index, value, .. } => (format!("{}[{}]", fmt_prec(target, 9, indent), fmt_expr(index, indent)), value),

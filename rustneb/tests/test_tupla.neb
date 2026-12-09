@@ -10,3 +10,5 @@ declarar x = 0
 declarar y = ""
 x, y = par()
 falar(x, y)
+x: inteiro, y: texto = par()
+falar(x, y)

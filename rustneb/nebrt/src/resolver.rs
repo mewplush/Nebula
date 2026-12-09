@@ -397,6 +397,16 @@ impl Resolver {
         match stmt {
             Stmt::Expr(e) => self.expr(e),
             Stmt::Decl { name, ty, value, pos, .. } => {
+                // Alvo anotado de desempacotamento sobre nome já declarado:
+                // o Decl sintético (`prc: Process` = temp[0]) comporta-se
+                // como atribuição, não redeclaração.
+                let from_unpack = matches!(value, Expr::Index { target, .. }
+                    if matches!(&**target, Expr::Var(n, _) if n.starts_with("_tupla_desempacotar_")));
+                if from_unpack && self.scopes.last().map(|s| s.defined.contains(name)).unwrap_or(false) {
+                    let r = self.resolve_var(name, *pos)?;
+                    self.out.assigns.insert(*pos, r);
+                    return self.expr(value);
+                }
                 let res = self.declare(name, *pos)?;
                 self.out.decls.insert(*pos, res);
                 if let Some(ann) = ty {

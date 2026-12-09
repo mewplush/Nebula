@@ -156,11 +156,27 @@ impl Parser {
                     return self.inc_dec_stmt(target, op, p);
                 }
                 let expr = self.expr()?;
-                // desempacotamento `a, b = expr` (rhs avaliado uma vez, via temporário)
-                if matches!(self.peek(), TokKind::Comma) {
+                // desempacotamento `a, b = expr` (rhs avaliado uma vez, via temporário);
+                // alvos podem ter anotação: `prc: Process, i: número = f()`
+                let mut first_ty: Option<String> = None;
+                let save0 = self.i;
+                if matches!(self.peek(), TokKind::Colon) {
+                    first_ty = self.parse_type_annotation();
+                    if !matches!(self.peek(), TokKind::Comma) {
+                        // anotação sem desempacotamento: não é unpack — devolve
+                        self.i = save0;
+                        first_ty = None;
+                    }
+                }
+                if first_ty.is_some() || matches!(self.peek(), TokKind::Comma) {
                     let p = self.peek_pos();
-                    let mut alvos = vec![expr];
-                    while matches!(self.peek(), TokKind::Comma) { self.advance(); alvos.push(self.expr()?); }
+                    let mut alvos: Vec<(Expr, Option<String>)> = vec![(expr, first_ty)];
+                    while matches!(self.peek(), TokKind::Comma) {
+                        self.advance();
+                        let t = self.expr()?;
+                        let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
+                        alvos.push((t, ty));
+                    }
                     if !matches!(self.peek(), TokKind::Eq) { return Err(self.err("Esperava-se '=' no desempacotamento")); }
                     self.advance();
                     let rhs = self.expr()?;
@@ -231,13 +247,15 @@ impl Parser {
     /// o valor (avaliado UMA vez) e atribui cada alvo de `temp[i]`.
     /// Os extras vão para `pending`; o `neb fmt` reconhece o padrão e
     /// volta a emitir a forma `a, b = expr`.
-    fn unpack_stmt(&mut self, targets: Vec<Expr>, rhs: Expr, p: Pos) -> Result<Stmt, NebError> {
+    fn unpack_stmt(&mut self, targets: Vec<(Expr, Option<String>)>, rhs: Expr, p: Pos) -> Result<Stmt, NebError> {
         self.unpack_seq += 1;
         let tmp = format!("_tupla_desempacotar_{}", self.unpack_seq);
         let first = Stmt::Decl { name: tmp.clone(), ty: None, value: rhs, pos: p, constant: false };
-        for (idx, t) in targets.into_iter().enumerate() {
+        for (idx, (t, ty_alvo)) in targets.into_iter().enumerate() {
             let v = Expr::Index { target: Box::new(Expr::Var(tmp.clone(), p)), index: Box::new(Expr::Int(idx as i64, p)), pos: p };
             let st = match t {
+                // alvo com anotação (`prc: Process`) vira declaração com tipo
+                Expr::Var(name, pos) if ty_alvo.is_some() => Stmt::Decl { name, ty: ty_alvo, value: v, pos, constant: false },
                 Expr::Var(name, pos) => Stmt::Assign { name, value: v, pos },
                 Expr::Member { target, name, pos } => Stmt::MemberAssign { target: *target, name, value: v, pos },
                 Expr::Index { target, index, pos } => Stmt::IndexAssign { target: *target, index: *index, value: v, pos },
