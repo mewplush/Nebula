@@ -46,7 +46,7 @@ funcao _utf8(s)
 fim
 
 funcao _eh_builtin(nome)
-  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho"
+  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho" ou nome == "_rt_escrever_pedaco"
 fim
 
 classe GeradorNativo
@@ -70,6 +70,9 @@ classe GeradorNativo
   declarar usa_alocar: booleano = falso
   declarar off_escrever: inteiro = -1
   declarar off_printint: inteiro = -1
+  declarar id_rt_printint: inteiro = -1
+  declarar id_rt_escrever_texto: inteiro = -1
+  declarar usa_runtime: booleano = falso
 
   construtor(esse)
   fim
@@ -194,6 +197,17 @@ classe GeradorNativo
     # ConstStr unica como [u64 len][bytes][0].
     esse.blob = [10]
     esse.blob_strs = {}
+    # Registra "\n" como texto (cabeca de 8 bytes + byte + NUL).
+    declarar off_nl = tamanho(esse.blob)
+    esse.blob_strs["\n"] = off_nl
+    declarar bnl = 0
+    enquanto bnl < 8 faca
+      esse.blob.colocar(0)
+      bnl = bnl + 1
+    fim
+    esse.blob[off_nl] = 1
+    esse.blob.colocar(10)
+    esse.blob.colocar(0)
     declarar si = 0
     enquanto si < nf faca
       para cada bs em esse.funcs[si].blocks faca
@@ -284,6 +298,26 @@ classe GeradorNativo
   fim
 
   funcao emitir_chamada_builtin usando (esse, nome: texto, ins: dicionário, analise: dicionário) -> nulo
+    se nome == "_rt_escrever_pedaco" entao
+      # Intrinseco (runtime.neb): base, cabeca, inicio, quantos ->
+      # escreve [base+cabeca+inicio .. +quantos] no stdout.
+      se tamanho(ins.args) != 4 entao
+        esse.erro("_rt_escrever_pedaco com != 4 argumentos")
+      fim
+      esse.usa_escrever = verdadeiro
+      esse.carregar_reg(ins.args[0], R10)
+      esse.carregar_reg(ins.args[1], RCX)
+      esse.enc.add_rr(R10, RCX)
+      esse.carregar_reg(ins.args[2], RCX)
+      esse.enc.add_rr(R10, RCX)
+      esse.carregar_reg(ins.args[3], RDX)
+      esse.enc.mov_rr(RCX, R10)
+      declarar ppi = esse.enc.call_rel32()
+      esse.patches_rotulo.colocar([ppi, "escrever"])
+      esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+      retornar
+    fim
     se nome == "tamanho" entao
       se tamanho(ins.args) != 1 entao
         esse.erro("tamanho() com != 1 argumento")
@@ -303,27 +337,43 @@ classe GeradorNativo
       declarar off_s2 = esse.blob_strs[analise.conststr[texto(a0)]]
       declarar pl = esse.enc.lea_rip(RCX)
       esse.patches_dados.colocar([pl, "rdata", off_s2])
-      esse.enc.carregar_indireto(RDX, RCX)
-      esse.enc.add_ri8(RCX, 8)
-      declarar pc1 = esse.enc.call_rel32()
-      esse.patches_rotulo.colocar([pc1, "escrever"])
-      se nome == "falar" entao
-        declarar pl2 = esse.enc.lea_rip(RCX)
-        esse.patches_dados.colocar([pl2, "rdata", 0])
-        esse.enc.mov_ri32(RDX, 1)
-        declarar pc2 = esse.enc.call_rel32()
-        esse.patches_rotulo.colocar([pc2, "escrever"])
+      se esse.usa_runtime entao
+        declarar pc1 = esse.enc.call_rel32()
+        esse.patches_chamada.colocar([pc1, esse.id_rt_escrever_texto])
+        se nome == "falar" entao
+          declarar pl2 = esse.enc.lea_rip(RCX)
+          esse.patches_dados.colocar([pl2, "rdata", esse.blob_strs["\n"]])
+          declarar pc2 = esse.enc.call_rel32()
+          esse.patches_chamada.colocar([pc2, esse.id_rt_escrever_texto])
+        fim
+      senao
+        esse.enc.carregar_indireto(RDX, RCX)
+        esse.enc.add_ri8(RCX, 8)
+        declarar pc3 = esse.enc.call_rel32()
+        esse.patches_rotulo.colocar([pc3, "escrever"])
+        se nome == "falar" entao
+          declarar pl3 = esse.enc.lea_rip(RCX)
+          esse.patches_dados.colocar([pl3, "rdata", 0])
+          esse.enc.mov_ri32(RDX, 1)
+          declarar pc4 = esse.enc.call_rel32()
+          esse.patches_rotulo.colocar([pc4, "escrever"])
+        fim
       fim
     senao
-      esse.usa_printint = verdadeiro
-      esse.carregar_reg(a0, RCX)
       declarar flag_nl = 0
       se nome == "falar" entao
         flag_nl = 1
       fim
+      esse.carregar_reg(a0, RCX)
       esse.enc.mov_ri32(RDX, flag_nl)
-      declarar pc3 = esse.enc.call_rel32()
-      esse.patches_rotulo.colocar([pc3, "printint"])
+      se esse.usa_runtime entao
+        declarar pc5 = esse.enc.call_rel32()
+        esse.patches_chamada.colocar([pc5, esse.id_rt_printint])
+      senao
+        esse.usa_printint = verdadeiro
+        declarar pc6 = esse.enc.call_rel32()
+        esse.patches_rotulo.colocar([pc6, "printint"])
+      fim
     fim
     esse.enc.mov_ri32(RAX, 0)
     esse.guardar_reg(ins.dst, RAX)
@@ -704,9 +754,34 @@ classe GeradorNativo
     fim
   fim
 
-  funcao gerar_binario usando (esse, modulo: dicionário, alvo_in: texto) -> lista
+  funcao gerar_binario usando (esse, modulo: dicionário, alvo_in: texto, mod_rt: dicionário) -> lista
     esse.alvo = alvo_in
-    esse.preparar(modulo)
+    declarar modulo_ef = modulo
+    se mod_rt != nulo entao
+      declarar fundidas = fatiar(modulo.functions, 0)
+      declarar fr_id = 1
+      enquanto fr_id < tamanho(mod_rt.functions) faca
+        fundidas.colocar(mod_rt.functions[fr_id])
+        fr_id = fr_id + 1
+      fim
+      modulo_ef = {functions: fundidas, file: modulo.file}
+    fim
+    esse.preparar(modulo_ef)
+    esse.usa_runtime = falso
+    se mod_rt != nulo entao
+      declarar kri = 0
+      enquanto kri < tamanho(esse.funcs) faca
+        se esse.funcs[kri].name == "_rt_imprimir_inteiro" entao
+          esse.id_rt_printint = kri
+        senao se esse.funcs[kri].name == "_rt_escrever_texto" entao
+          esse.id_rt_escrever_texto = kri
+        fim
+        kri = kri + 1
+      fim
+      se esse.id_rt_printint >= 0 e esse.id_rt_escrever_texto >= 0 entao
+        esse.usa_runtime = verdadeiro
+      fim
+    fim
     esse.enc = CodificadorX86()
     declarar piat = -1
     esse.enc.sub_ri8(RSP, 40)
@@ -785,10 +860,15 @@ fim
 
 funcao gerar_pe_de_modulo(modulo: dicionário) -> lista
   declarar g = GeradorNativo()
-  retornar g.gerar_binario(modulo, "pe")
+  retornar g.gerar_binario(modulo, "pe", nulo)
 fim
 
 funcao gerar_binario_de_modulo(modulo: dicionário, alvo: texto) -> lista
   declarar g = GeradorNativo()
-  retornar g.gerar_binario(modulo, alvo)
+  retornar g.gerar_binario(modulo, alvo, nulo)
+fim
+
+funcao gerar_binario_com_runtime(modulo: dicionário, alvo: texto, mod_rt: dicionário) -> lista
+  declarar g = GeradorNativo()
+  retornar g.gerar_binario(modulo, alvo, mod_rt)
 fim

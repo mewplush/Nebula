@@ -1,0 +1,43 @@
+# Runtime minimo do backend nativo do Nebforge (Stage 12.4):
+# primitivas escritas em Nebula, compiladas pelo proprio codegen
+# (12.3+) e ligadas no executavel gerado -- sem stub Rust.
+# _rt_escrever_pedaco e' intrinseco do codegen (emite a chamada de
+# escrita WriteFile/syscall); o resto e' Nebula comum do subconjunto.
+# Declarado aqui para o resolver aceitar o nome; o codegen nao emite
+# storage para ele (nunca aparece como global de valor nos alvos).
+
+declarar _rt_escrever_pedaco = nulo
+
+funcao _rt_escrever_texto(s)
+  _rt_escrever_pedaco(s, 8, 0, tamanho(s))
+fim
+
+funcao _rt_imprimir_inteiro(v, quebra)
+  declarar buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  declarar pos = 24
+  declarar sinal = 0
+  declarar x = v
+  se x < 0 entao
+    sinal = 1
+    x = -x
+  fim
+  declarar primeiro = verdadeiro
+  enquanto primeiro ou x != 0 faca
+    primeiro = falso
+    pos = pos - 1
+    buf[pos] = 48 + (x % 10)
+    x = x / 10
+  fim
+  se sinal == 1 entao
+    pos = pos - 1
+    buf[pos] = 45
+  fim
+  declarar ip = pos
+  enquanto ip < 24 faca
+    _rt_escrever_pedaco(buf, 16, ip * 8, 1)
+    ip = ip + 1
+  fim
+  se quebra == 1 entao
+    falar("")
+  fim
+fim

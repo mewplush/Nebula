@@ -6,6 +6,9 @@ primeiro, runtime portado à Nebula depois) + Windows primeiro.
 (PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4/12.5 ✓-parcial
 (PE sem stub: texto/listas/globais/`falar`/`tamanho`; helpers de runtime
 são asm emitido pelo codegen — porte p/ fonte Nebula continua aberto) ·
+12.4 ✓ (runtime em `nebforge/runtime.neb` compilado pelo próprio
+codegen — `_rt_imprimir_inteiro`/`_rt_escrever_texto` em Nebula via
+intrínseco `_rt_escrever_pedaco`; fallback asm mantido) ·
 12.6 ✓-parcial (bench publicado; alocador de registradores não feito) ·
 12.7 ✓ (ELF executado em Linux real via GitHub Actions
 `.github/workflows/stage12-elf.yml`: ola/lista/global com saída

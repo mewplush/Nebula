@@ -363,6 +363,33 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # CALL reg (FF /2) e JMP reg (FF /4).
+  funcao call_reg usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(255)
+    esse.modrm(3, 2, reg)
+    retornar esse
+  fim
+
+  funcao jmp_reg usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(255)
+    esse.modrm(3, 4, reg)
+    retornar esse
+  fim
+
+  # MOVZX dst, byte [base] (0F B6 /r mod=00 rm=base).
+  funcao carregar_indireto_b usando (esse, dst: inteiro, base: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(0, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
   funcao syscall_instr usando (esse) -> CodificadorX86
     esse.byte(15)
     esse.byte(5)

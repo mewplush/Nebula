@@ -60,7 +60,7 @@ funcao quebrar_mensagem(mensagem)
   declarar cc = inteiro(cs)
   retornar [ll, cc, subtexto(resto, sep2 + 1, tamanho(resto))]
 fim
-de codegen importar gerar_pe_de_modulo, gerar_binario_de_modulo
+de codegen importar gerar_pe_de_modulo, gerar_binario_de_modulo, gerar_binario_com_runtime
 importar decodificar_programa, coletar_imports, localizar_modulo, filtrar_definicoes, dir_de de loader
 importar executar_programa de vm
 
@@ -178,12 +178,21 @@ funcao principal_driver_fn(args)
     se saida == nulo entao
       saida = "prog.exe"
     fim
+    declarar mod_rt_drv = nulo
+    tentar
+      se arquivo_existe("nebforge/runtime.neb") entao
+        declarar pares_rt_drv = compilar_programa("nebforge/runtime.neb")
+        mod_rt_drv = pares_rt_drv[0][1]
+      fim
+    capturar erro_rt_drv
+      mod_rt_drv = nulo
+    fim
     se modo == "build-native-nebforge" entao
-      escrever_bytes(saida, gerar_pe_de_modulo(pares_x[0][1]))
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "pe", mod_rt_drv))
     senao se modo == "build-linux" entao
-      escrever_bytes(saida, gerar_binario_de_modulo(pares_x[0][1], "elf"))
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "elf", mod_rt_drv))
     senao
-      escrever_bytes(saida, gerar_binario_de_modulo(pares_x[0][1], "macho"))
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "macho", mod_rt_drv))
     fim
     retornar
   fim
