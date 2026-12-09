@@ -1,0 +1,97 @@
+# Por do sol procedural em ASCII: roda igual no backend Cranelift
+# e no backend nativo do Nebforge (Stage 12).
+
+funcao abs_int(v)
+  se v < 0 entao
+    retornar -v
+  fim
+  retornar v
+fim
+
+funcao altura_montanha(col)
+  declarar ha = 8 - abs_int(col - 16)
+  se ha < 0 entao
+    ha = 0
+  fim
+  declarar hb = 10 - abs_int(col - 44)
+  se hb < 0 entao
+    hb = 0
+  fim
+  se hb > ha entao
+    retornar hb
+  fim
+  retornar ha
+fim
+
+funcao principal()
+  falar("        *  N E B U L A    S U N S E T  *")
+  declarar semente = 987654321
+  declarar linha = 0
+  enquanto linha < 14 faca
+    declarar col = 0
+    enquanto col < 60 faca
+      semente = (semente * 1103515245 + 12345) % 2147483648
+      declarar dx = col - 29
+      declarar dy = linha - 8
+      se dx * dx + dy * dy <= 20 entao
+        escrever("@")
+      senao se dx * dx + dy * dy <= 32 entao
+        escrever("O")
+      senao se semente % 41 == 0 entao
+        escrever("*")
+      senao se linha < 3 entao
+        escrever(".")
+      senao se linha < 6 entao
+        escrever(":")
+      senao se linha < 10 entao
+        escrever("-")
+      senao
+        escrever("=")
+      fim
+      col = col + 1
+    fim
+    escrever("\n")
+    linha = linha + 1
+  fim
+  linha = 14
+  enquanto linha < 20 faca
+    declarar colm = 0
+    enquanto colm < 60 faca
+      declarar h = altura_montanha(colm)
+      se h > 0 e linha >= 20 - h entao
+        se linha == 20 - h entao
+          escrever("^")
+        senao
+          escrever("#")
+        fim
+      senao se linha >= 19 entao
+        escrever("-")
+      senao
+        escrever(" ")
+      fim
+      colm = colm + 1
+    fim
+    escrever("\n")
+    linha = linha + 1
+  fim
+  linha = 20
+  enquanto linha < 24 faca
+    declarar colr = 0
+    enquanto colr < 60 faca
+      declarar brilho = abs_int(colr - 29) + (linha - 20) * 2
+      se brilho <= 2 entao
+        escrever("@")
+      senao se brilho <= 5 e (colr + linha) % 3 == 0 entao
+        escrever("o")
+      senao se (colr + linha) % 5 == 0 entao
+        escrever("~")
+      senao
+        escrever(".")
+      fim
+      colr = colr + 1
+    fim
+    escrever("\n")
+    linha = linha + 1
+  fim
+  falar("   (ceu gerado por Nebula, nos dois backends!)")
+fim
