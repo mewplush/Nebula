@@ -185,7 +185,13 @@ pub fn module_index_for(overlay: &Overlay, current_file: &str, module: &str) -> 
     let _ = b.build(&stmts);
     let mut symbols: HashMap<String, Symbol> = HashMap::new();
     for sym in &b.definitions {
+        // Export = só definição de TOPO do módulo (escopo 0): métodos de
+        // classes, parâmetros e locais NÃO são importáveis — incluí-los
+        // fazia o completion de import listar `mdc`/`mmc`/... como se
+        // fossem exports do módulo.
         if sym.kind == SymbolKind::ModuleScope { continue; }
+        if sym.kind == SymbolKind::Method || sym.kind == SymbolKind::Parameter { continue; }
+        if sym.scope_id != 0 { continue; }
         if sym.name.starts_with('_') { continue; }
         symbols.insert(sym.name.clone(), sym.clone());
     }
@@ -314,7 +320,11 @@ fn collect_module_indexes(
             // Índice de símbolos públicos do módulo.
             let mut symbols: HashMap<String, Symbol> = HashMap::new();
             for sym in &b.definitions {
+                // Export = só definição de TOPO do módulo (escopo 0) — ver
+                // module_index_for: método/parâmetro/local não é importável.
                 if sym.kind == SymbolKind::ModuleScope { continue; }
+                if sym.kind == SymbolKind::Method || sym.kind == SymbolKind::Parameter { continue; }
+                if sym.scope_id != 0 { continue; }
                 if sym.name.starts_with('_') { continue; }
                 symbols.insert(sym.name.clone(), sym.clone());
             }

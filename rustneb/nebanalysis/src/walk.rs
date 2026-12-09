@@ -209,7 +209,10 @@ impl Builder {
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 });
-                if self.cur_class.is_some() {
+                // Só `declarar` DIRETO no corpo da classe é atributo.
+                // Dentro de método, `declarar` é local — coletar ali vazava
+                // variáveis locais (s, i, j, tmp...) como campos da classe.
+                if self.scopes[scope_id].kind == ScopeKind::Class {
                     if let Some(cn) = self.cur_class.clone() {
                         if let Some(ci) = self.classes.get_mut(&cn) {
                             if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
@@ -319,6 +322,16 @@ impl Builder {
                 self.outline(name, SymbolKind::Enum, npos, depth);
             }
             Stmt::Import { names, module, alias, pos } => {
+                // `importar modulo` (bare): o próprio módulo é o símbolo
+                // namespace — sem ele, `modulo.` não resolvia no completion.
+                if names.is_empty() && alias.is_none() {
+                    self.add_symbol(scope_id, Symbol {
+                        name: module.clone(), kind: SymbolKind::Import, ty: Some(format!("modulo {}", module)), annotation: None,
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
+                        return_type: None, owner_class: None, class_info: None,
+                        line: pos.line, col: pos.col, scope_id,
+                    });
+                }
                 if let Some(a) = alias {
                     self.add_symbol(scope_id, Symbol {
                         name: a.clone(), kind: SymbolKind::Import, ty: Some(format!("modulo {}", module)), annotation: None,

@@ -17,6 +17,15 @@ fn log(msg: &str) {
     eprintln!("[{}] {}", SERVER_NAME, msg);
 }
 
+/// Log de requisições (método + id, ida e volta) — ligado com
+/// `NEB_LSP_LOG=1` no ambiente do servidor. Sem a variável, o servidor
+/// só loga o ciclo de vida (início/fim, JSON inválido, panic recuperado),
+/// que é o que aparece no canal "Nebula LSP" do VS Code por padrão.
+fn log_requests() -> bool {
+    static V: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var_os("NEB_LSP_LOG").map(|v| v != "0").unwrap_or(false))
+}
+
 pub struct Server {
     documents: HashMap<String, String>,
     analyses: HashMap<String, crate::Analysis>,
@@ -372,7 +381,7 @@ const SNIPPETS: &[(&str, &str, &str)] = &[
     ("caminhando … de … até … fim", "caminhando", "caminhando ${1:i} de ${2:0} até ${3:10} faça\n\t$0\nfim"),
     ("função … fim", "função", "função ${1:nome} usando (${2})\n\t$0\nfim"),
     ("função … => …", "função", "função ${1:nome} usando (${2}) => ${0:valor}"),
-    ("classe … fim", "classe", "classe ${1:Nome}\n\tfunção principal usando (esse${2})\n\t\t$0\n\tfim\nfim"),
+    ("classe … fim", "classe", "classe ${1:Nome}\n\tconstrutor(esse${2})\n\t\t$0\n\tfim\nfim"),
     ("tentar … capturar … fim", "tentar", "tentar\n\t$1\ncapturar ${2:erro}\n\t$0\nfim"),
     ("de … importar …", "de", "de ${1:módulo} importar ${2:nome}"),
 ];
@@ -1208,7 +1217,7 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
     // Cadeia com chamada no meio/fim: resolve pelo tipo de retorno.
     if chain.len() > 1 && chain[1..].iter().any(|s| s.contains('(')) {
         if let Some(class_sym) = resolve_call_chain(analysis, scope, chain) {
-            return class_member_items(&analysis.modules, analysis, &class_sym, false);
+            return class_member_items(&analysis.modules, analysis, &class_sym, true, false);
         }
         return builtin_member_items(None);
     }
@@ -1223,12 +1232,12 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
                         if let Some(ci) = &sym.class_info {
                             if let Some(parent) = &ci.parent {
                                 if let Some(psym) = analysis.definitions.iter().find(|s| s.name == *parent && s.kind == crate::model::SymbolKind::Class) {
-                                    return class_member_items(&analysis.modules, analysis, psym, true);
+                                    return class_member_items(&analysis.modules, analysis, psym, true, true);
                                 }
                                 // superclasse em módulo importado
                                 for (_mn, idx) in &analysis.modules {
                                     if let Some(psym) = idx.symbols.get(parent) {
-                                        return class_member_items(&analysis.modules, analysis, psym, true);
+                                        return class_member_items(&analysis.modules, analysis, psym, true, true);
                                     }
                                 }
                             }
@@ -1249,30 +1258,48 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
     };
     match &sym.kind {
         crate::model::SymbolKind::ModuleScope | crate::model::SymbolKind::Import => {
-            // modulo.X: exports ou membros de classe
-            let modname = sym.ty.clone().and_then(|t| t.strip_prefix("módulo ").map(|s| s.to_string()))
-                .unwrap_or_else(|| sym.name.clone());
-            if let Some(idx) = analysis.modules.get(&modname) {
-                if chain.len() == 1 {
-                    let mut items = Vec::new();
-                    for (name, msym) in &idx.symbols {
-                        let kind = completion_kind(&msym.kind);
-                        let detail = if msym.kind == crate::model::SymbolKind::Class { "classe".to_string() } else { signature_of(msym) };
-                        items.push(make_item(name, kind, &detail, Some(describe_symbol(msym)), "2", None, false, None));
+            let modname = sym.ty.clone().and_then(|t| t.strip_prefix("módulo ").map(|s| s.to_string()));
+            match modname {
+                Some(modname) => {
+                    // namespace (alias ou import bare): modulo.X
+                    if let Some(idx) = analysis.modules.get(&modname) {
+                        if chain.len() == 1 {
+                            let mut items = Vec::new();
+                            for (name, msym) in &idx.symbols {
+                                let kind = completion_kind(&msym.kind);
+                                let detail = if msym.kind == crate::model::SymbolKind::Class { "classe".to_string() } else { signature_of(msym) };
+                                items.push(make_item(name, kind, &detail, Some(describe_symbol(msym)), "2", None, false, None));
+                            }
+                            return items;
+                        }
+                        if let Some(member) = idx.symbols.get(&chain[1]) {
+                            if member.kind == crate::model::SymbolKind::Class && chain.len() == 2 {
+                                return class_member_items(&analysis.modules, analysis, member, true, false);
+                            }
+                        }
                     }
-                    return items;
+                    Vec::new()
                 }
-                if let Some(member) = idx.symbols.get(&chain[1]) {
-                    if member.kind == crate::model::SymbolKind::Class && chain.len() == 2 {
-                        return class_member_items(&analysis.modules, analysis, member, true);
+                None => {
+                    // Import NOMEADO (`de sistema importar Sistema`): o símbolo
+                    // é o exportado, não o módulo — resolve nos índices.
+                    // (Antes usava o nome importado como chave de módulo e
+                    // `Sistema.` sempre voltava vazio.)
+                    for (_mn, idx) in &analysis.modules {
+                        if let Some(msym) = idx.symbols.get(&sym.name) {
+                            if msym.kind == crate::model::SymbolKind::Class && chain.len() == 1 {
+                                return class_member_items(&analysis.modules, analysis, msym, true, false);
+                            }
+                            return Vec::new();
+                        }
                     }
+                    Vec::new()
                 }
             }
-            Vec::new()
         }
         crate::model::SymbolKind::Class => {
             if chain.len() == 1 {
-                class_member_items(&analysis.modules, analysis, &sym, true)
+                class_member_items(&analysis.modules, analysis, &sym, true, false)
             } else { Vec::new() }
         }
         _ => {
@@ -1281,7 +1308,7 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
                 if let Some(sc) = scope {
                     if let Some(cn) = method_class_of(analysis, sc) {
                         if let Some(csym) = analysis.definitions.iter().find(|s| s.name == cn && s.kind == crate::model::SymbolKind::Class) {
-                            return class_member_items(&analysis.modules, analysis, csym, false);
+                            return class_member_items(&analysis.modules, analysis, csym, false, true);
                         }
                     }
                 }
@@ -1294,11 +1321,11 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
                 Some("dicionário") => builtin_member_items(Some("dict")),
                 Some(t) => {
                     if let Some(csym) = analysis.definitions.iter().find(|s| s.name == t && s.kind == crate::model::SymbolKind::Class) {
-                        return class_member_items(&analysis.modules, analysis, csym, false);
+                        return class_member_items(&analysis.modules, analysis, csym, true, false);
                     }
                     for (_mn, idx) in &analysis.modules {
                         if let Some(csym) = idx.symbols.get(t) {
-                            return class_member_items(&analysis.modules, analysis, csym, false);
+                            return class_member_items(&analysis.modules, analysis, csym, true, false);
                         }
                     }
                     builtin_member_items(None)
@@ -1729,6 +1756,7 @@ fn class_member_items(
     analysis: &crate::Analysis,
     class_sym: &crate::model::Symbol,
     skip_ctor: bool,
+    include_private: bool,
 ) -> Vec<Value> {
     let mut items = Vec::new();
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -1745,11 +1773,13 @@ fn class_member_items(
             for (mname, msym) in &ci.methods {
                 if seen.contains(mname) { continue; }
                 if skip_ctor && (mname == "principal" || mname == "construtor") { continue; }
+                if !include_private && mname.starts_with('_') { continue; }
                 seen.insert(mname.clone());
                 let detail = format!("{}{}", signature_of(msym), if origin.is_empty() { String::new() } else { format!("  ({})", origin) });
                 items.push(make_item(mname, 2, &detail, Some(describe_symbol(msym)), sort, None, false, None));
             }
             for attr in &ci.attributes {
+                if !include_private && attr.starts_with('_') { continue; }
                 if seen.insert(attr.clone()) {
                     items.push(make_item(attr, 5, if origin.is_empty() { "atributo" } else { &origin }, None, sort, None, false, None));
                 }
@@ -1885,6 +1915,14 @@ pub fn serve() {
                 continue;
             }
         };
+        let rotulo: String = match req.get("method").and_then(|m| m.as_str()) {
+            Some(m) => {
+                let id = req.get("id").map(|v| v.to_string()).unwrap_or_else(|| "-".to_string());
+                format!("{} id={}", m, id)
+            }
+            None => format!("resposta-do-cliente id={}", req.get("id").map(|v| v.to_string()).unwrap_or_else(|| "-".to_string())),
+        };
+        if log_requests() { log(&format!("-> {}", rotulo)); }
         let mut out_msgs: Vec<String> = Vec::new();
         {
             let mut sink = |m: String| out_msgs.push(m);
@@ -1898,9 +1936,11 @@ pub fn serve() {
                 out_msgs.push(frame(&msg));
             }
         }
+        let n_out = out_msgs.len();
         for m in out_msgs {
             writer(m, &mut stdout);
         }
+        if log_requests() { log(&format!("<- {} concluído ({} msg)", rotulo, n_out)); }
         if server.shutdown_requested && req.get("method").and_then(|v| v.as_str()) == Some("exit") {
             break;
         }
@@ -1931,6 +1971,9 @@ fn read_headers(reader: &mut impl BufRead) -> Option<HashMap<String, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Testes que mexem em NEB_STDLIB (processo inteiro) precisam rodar
+    // serializados — senão um sobrescreve o stdlib temporário do outro.
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn utf16_positions() {
@@ -1970,6 +2013,7 @@ mod tests {
         std::fs::write(dir.join("stdlib/texto.neb"), "# doc do modulo texto\nclasse Texto\n  estatico funcao dividir usando (s: texto, sep: texto) -> lista => dividir(s, sep)\nfim\n").unwrap();
         std::fs::write(dir.join("stdlib/matematica.neb"), "classe Matematica\nfim\n").unwrap();
         std::fs::write(dir.join("main.neb"), "importar \n").unwrap();
+        let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("NEB_STDLIB");
         std::env::set_var("NEB_STDLIB", dir.join("stdlib"));
         let uri_of = |p: &std::path::Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
@@ -2014,6 +2058,7 @@ mod tests {
         std::fs::write(dir.join("stdlib/texto.neb"), "classe Texto\n  estatico funcao dividir usando (s: texto, sep: texto) -> lista => dividir(s, sep)\nfim\n").unwrap();
         std::fs::write(dir.join("stdlib/matematica.neb"), "classe Matematica\nfim\n").unwrap();
         std::fs::write(dir.join("main.neb"), "de \n").unwrap();
+        let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("NEB_STDLIB");
         std::env::set_var("NEB_STDLIB", dir.join("stdlib"));
         let uri_of = |p: &std::path::Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
@@ -2045,6 +2090,56 @@ mod tests {
         let labels = labels_of(&find_resp(&out, 3));
         assert!(labels.iter().any(|s| s == "Texto"), "exports ausentes apos `importar`: {:?}", labels);
         assert!(!labels.iter().any(|s| s == "matematica"), "modulos vazaram para nomes: {:?}", labels);
+        // métodos de classes do módulo NÃO são exports
+        assert!(!labels.iter().any(|s| s == "dividir"), "metodo de classe vazou como export: {:?}", labels);
+        match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn member_completion_imported_class() {
+        // Regressão (prints do usuário): `Sistema.` após import NOMEADO
+        // voltava vazio (o nome importado era usado como chave de módulo),
+        // e `rng.` oferecia `construtor`/privados/variáveis locais de
+        // métodos como se fossem membros da instância.
+        let dir = std::env::temp_dir().join(format!("neb_lsp_member_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stdlib")).unwrap();
+        std::fs::write(dir.join("stdlib/sistema.neb"),
+            "classe Sistema\n  construtor(esse, semente: inteiro = 0)\n    declarar tmp = semente\n    esse.__estado = tmp\n  fim\n  estatico funcao argumentos usando () -> lista => argumentos()\n  funcao _privado usando (esse) -> inteiro => 1\n  funcao metodo_real usando (esse, x: inteiro) -> inteiro => x\nfim\n").unwrap();
+        let texto = "de sistema importar Sistema\ndeclarar rng = Sistema()\nSistema.\nrng.\n";
+        std::fs::write(dir.join("main.neb"), texto).unwrap();
+        let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("NEB_STDLIB");
+        std::env::set_var("NEB_STDLIB", dir.join("stdlib"));
+        let uri_of = |p: &std::path::Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
+        let main_uri = uri_of(&dir.join("main.neb"));
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        let labels_completion = |server: &mut Server, out: &mut Vec<String>, id: u64, line: u32, ch: u32| -> Vec<String> {
+            handle(server, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":line,"character":ch}}}), out);
+            let r = find_resp(out, id);
+            r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":main_uri,"languageId":"nebula","version":1,"text":texto}}}), &mut out);
+        let labels = labels_completion(&mut server, &mut out, 2, 2, 8);
+        assert!(labels.iter().any(|s| s == "metodo_real") && labels.iter().any(|s| s == "argumentos"), "Sistema. sem membros: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "_privado" || s == "construtor" || s == "tmp" || s == "__estado"), "Sistema. com vazamentos: {:?}", labels);
+        let labels = labels_completion(&mut server, &mut out, 3, 3, 4);
+        assert!(labels.iter().any(|s| s == "metodo_real"), "rng. sem membros: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "_privado" || s == "construtor" || s == "tmp" || s == "__estado"), "rng. com vazamentos: {:?}", labels);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
     }
