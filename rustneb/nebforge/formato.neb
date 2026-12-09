@@ -1,0 +1,284 @@
+# Escritor de executaveis sem imports (Stage 12.7/12.8): ELF64 Linux e
+# Mach-O x86-64 macOS a partir do mesmo .text/.rdata(blob)/.data que o PE.
+# Patches RIP-relativos de dados sao resolvidos aqui (deslocamento no
+# .text -> RVA/VA do alvo). Syscalls ficam por conta do codegen.
+
+funcao _f_alinhar(v: inteiro, a: inteiro) -> inteiro
+  se v % a == 0 entao
+    retornar v
+  fim
+  retornar v + (a - v % a)
+fim
+
+funcao _f_u16(buf: lista, v: inteiro) -> nulo
+  buf.colocar(bit_e(v, 255))
+  buf.colocar(bit_e(deslocar_direita(v, 8), 255))
+fim
+
+funcao _f_u32(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_u64(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 8 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_em_u32(buf: lista, pos: inteiro, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf[pos + i] = bit_e(x, 255)
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_zeros(buf: lista, quantos: inteiro) -> nulo
+  declarar i = 0
+  enquanto i < quantos faca
+    buf.colocar(0)
+    i = i + 1
+  fim
+fim
+
+funcao _f_pad(buf: lista, alvo: inteiro) -> nulo
+  enquanto tamanho(buf) < alvo faca
+    buf.colocar(0)
+  fim
+fim
+
+funcao _f_nome16(buf: lista, s: texto) -> nulo
+  declarar n = tamanho(s)
+  declarar i = 0
+  enquanto i < 16 faca
+    se i < n entao
+      buf.colocar(bit_e(codigo_char(s[i]), 255))
+    senao
+      buf.colocar(0)
+    fim
+    i = i + 1
+  fim
+fim
+
+funcao _f_patches(codigo: lista, patches: lista, text_va: inteiro, rdata_va: inteiro, data_va: inteiro) -> lista
+  declarar copia = fatiar(codigo, 0)
+  para cada pd em patches faca
+    declarar alvo = data_va + pd[2]
+    se pd[1] == "rdata" entao
+      alvo = rdata_va + pd[2]
+    fim
+    _f_em_u32(copia, pd[0], alvo - (text_va + pd[0] + 4))
+  fim
+  retornar copia
+fim
+
+classe MontadorNeutro
+  construtor(esse)
+  fim
+
+  # ELF64: base 0x400000, .text em 0x401000 (offset de arquivo 0x1000).
+  funcao montar_elf usando (esse, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    declarar text_va = 4198400
+    declarar text_off = 4096
+    declarar cod_a = _f_alinhar(tamanho(codigo), 4096)
+    declarar rdata_va = text_va + cod_a
+    declarar rdata_off = text_off + _f_alinhar(tamanho(codigo), 4096)
+    declarar data_va = rdata_va + _f_alinhar(tamanho(blob), 4096)
+    declarar data_off = rdata_off + _f_alinhar(tamanho(blob), 4096)
+    declarar cod = _f_patches(codigo, patches, text_va, rdata_va, data_va)
+    declarar buf = []
+    buf.colocar(127)
+    buf.colocar(69)
+    buf.colocar(76)
+    buf.colocar(70)
+    buf.colocar(2)
+    buf.colocar(1)
+    buf.colocar(1)
+    buf.colocar(0)
+    _f_zeros(buf, 8)
+    _f_u16(buf, 2)
+    _f_u16(buf, 62)
+    _f_u32(buf, 1)
+    _f_u64(buf, text_va)
+    _f_u64(buf, 64)
+    _f_u64(buf, 0)
+    _f_u32(buf, 0)
+    _f_u16(buf, 64)
+    _f_u16(buf, 56)
+    _f_u16(buf, 4)
+    _f_u16(buf, 0)
+    _f_u16(buf, 0)
+    _f_u16(buf, 0)
+    # PHDR 0: o proprio cabecalho (R)
+    _f_u32(buf, 1)
+    _f_u32(buf, 4)
+    _f_u64(buf, 0)
+    _f_u64(buf, 4194304)
+    _f_u64(buf, 4194304)
+    _f_u64(buf, 288)
+    _f_u64(buf, 288)
+    _f_u64(buf, 4096)
+    # PHDR 1: .text (RX)
+    _f_u32(buf, 1)
+    _f_u32(buf, 5)
+    _f_u64(buf, text_off)
+    _f_u64(buf, text_va)
+    _f_u64(buf, text_va)
+    _f_u64(buf, tamanho(cod))
+    _f_u64(buf, tamanho(cod))
+    _f_u64(buf, 4096)
+    # PHDR 2: .rdata/blob (R)
+    _f_u32(buf, 1)
+    _f_u32(buf, 4)
+    _f_u64(buf, rdata_off)
+    _f_u64(buf, rdata_va)
+    _f_u64(buf, rdata_va)
+    _f_u64(buf, tamanho(blob))
+    _f_u64(buf, tamanho(blob))
+    _f_u64(buf, 4096)
+    # PHDR 3: .data (RW)
+    _f_u32(buf, 1)
+    _f_u32(buf, 6)
+    _f_u64(buf, data_off)
+    _f_u64(buf, data_va)
+    _f_u64(buf, data_va)
+    _f_u64(buf, tam_dados)
+    _f_u64(buf, tam_dados)
+    _f_u64(buf, 4096)
+    _f_pad(buf, text_off)
+    para cada b em cod faca
+      buf.colocar(b)
+    fim
+    _f_pad(buf, rdata_off)
+    para cada b2 em blob faca
+      buf.colocar(b2)
+    fim
+    _f_pad(buf, data_off)
+    _f_zeros(buf, tam_dados)
+    retornar buf
+  fim
+
+  # Mach-O 64 x86-64: base 0x100000000, .text em +0x1000, LC_MAIN entry.
+  funcao montar_macho usando (esse, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    declarar base = 4294967296
+    declarar text_va = base + 4096
+    declarar text_off = 4096
+    declarar cod_a = _f_alinhar(tamanho(codigo), 4096)
+    declarar rdata_va = text_va + cod_a
+    declarar rdata_off = text_off + _f_alinhar(tamanho(codigo), 4096)
+    declarar data_va = rdata_va + _f_alinhar(tamanho(blob), 4096)
+    declarar data_off = rdata_off + _f_alinhar(tamanho(blob), 4096)
+    declarar cod = _f_patches(codigo, patches, text_va, rdata_va, data_va)
+    declarar tem_dados = 0
+    se tam_dados > 0 entao
+      tem_dados = 80
+    fim
+    declarar tam_cmds = 152 + 72 + tem_dados + 24
+    declarar buf = []
+    _f_u32(buf, 4277009103)
+    _f_u32(buf, 16777223)
+    _f_u32(buf, 3)
+    _f_u32(buf, 2)
+    declarar ncmds = 3
+    se tam_dados == 0 entao
+      ncmds = 3
+    fim
+    _f_u32(buf, ncmds)
+    _f_u32(buf, tam_cmds)
+    _f_u32(buf, 16777218)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __TEXT (cmdsize 152 = 72 + secao de 80)
+    _f_u32(buf, 25)
+    _f_u32(buf, 152)
+    _f_nome16(buf, "__TEXT")
+    _f_u64(buf, base)
+    _f_u64(buf, data_va - base)
+    _f_u64(buf, 0)
+    _f_u64(buf, data_off)
+    _f_u32(buf, 7)
+    _f_u32(buf, 5)
+    _f_u32(buf, 1)
+    _f_u32(buf, 0)
+    _f_nome16(buf, "__text")
+    _f_nome16(buf, "__TEXT")
+    _f_u64(buf, text_va)
+    _f_u64(buf, tamanho(cod))
+    _f_u32(buf, text_off)
+    _f_u32(buf, 4)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 2148532224)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __DATA
+    declarar cmd_dados = 72
+    se tam_dados > 0 entao
+      cmd_dados = 152
+    fim
+    _f_u32(buf, 25)
+    _f_u32(buf, cmd_dados)
+    _f_nome16(buf, "__DATA")
+    _f_u64(buf, data_va)
+    _f_u64(buf, _f_alinhar(tam_dados, 4096))
+    _f_u64(buf, data_off)
+    _f_u64(buf, tam_dados)
+    _f_u32(buf, 7)
+    _f_u32(buf, 3)
+    declarar nsec_d = 0
+    se tam_dados > 0 entao
+      nsec_d = 1
+    fim
+    _f_u32(buf, nsec_d)
+    _f_u32(buf, 0)
+    se tam_dados > 0 entao
+      _f_nome16(buf, "__data")
+      _f_nome16(buf, "__DATA")
+      _f_u64(buf, data_va)
+      _f_u64(buf, tam_dados)
+      _f_u32(buf, data_off)
+      _f_u32(buf, 3)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+    fim
+    # LC_MAIN (entry point)
+    _f_u32(buf, 2147483688)
+    _f_u32(buf, 24)
+    _f_u64(buf, text_off)
+    _f_u64(buf, 0)
+    _f_pad(buf, text_off)
+    para cada b em cod faca
+      buf.colocar(b)
+    fim
+    _f_pad(buf, rdata_off)
+    para cada b2 em blob faca
+      buf.colocar(b2)
+    fim
+    _f_pad(buf, data_off)
+    _f_zeros(buf, tam_dados)
+    retornar buf
+  fim
+
+  funcao montar_alvo usando (esse, alvo: texto, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    se alvo == "elf" entao
+      retornar esse.montar_elf(codigo, blob, patches, tam_dados)
+    fim
+    retornar esse.montar_macho(codigo, blob, patches, tam_dados)
+  fim
+fim

@@ -1,14 +1,18 @@
-# Codegen v1 do Nebforge (Stage 12.3): baixa IR (dicts de lowering.neb)
-# para codigo x86-64 + PE (MontadorPE). Subconjunto inteiro, frames
-# ingenuos: todo registrador/slot IR tem casa na pilha ([rbp-...]),
-# aritmetica inteira inline, chamadas diretas a funcoes conhecidas
-# (MakeFunc sem capturas, via regfunc/slotfunc/globfunc analisados),
-# entry stub chama <main> (+ principal se houver) e ExitProcess(resultado).
-# Fora do subconjunto (float, texto, listas, closures, metodos, try,
-# globais de valor) => erro explicito "12.3 nao suportado" (12.5 amplia).
+# Codegen do Nebforge (Stage 12.3-12.5): baixa IR (dicts de lowering.neb)
+# para codigo x86-64 + PE/ELF/Mach-O. Frames ingenuos: todo registrador/
+# slot IR tem casa na pilha ([rbp-...]). Subconjunto atual:
+#  - inteiros/booleano/nulo inline; texto como [u64 len][bytes][0] no blob
+#  - globais de valor inteiro na secao de dados; globais-funcao diretos
+#  - listas (cabeca [len][cap][itens...] via VirtualAlloc/mmap), indice,
+#    iteracao for-each (IterInit/IterAdvance), tamanho de texto/lista
+#  - builtins falar/escrever/tamanho (helpers de runtime emitidos aqui:
+#    escrever (WriteFile/syscall write) e imprimir-inteiro com divisao)
+# Fora do subconjunto (float, dicionario, closures/capturas, metodos,
+# try, texto dinamico nao-constante) => erro explicito "12.3".
 
-de x86 importar CodificadorX86, RAX, RCX, RDX, RSP, RBP, R8, R9, CC_E, CC_NE, CC_LE, CC_GE, CC_L, CC_G
+de x86 importar CodificadorX86, RAX, RBX, RCX, RDX, RSP, RBP, R8, R9, R10, R11, RDI, RSI, CC_E, CC_NE, CC_AE, CC_LE, CC_GE, CC_L, CC_G
 de pe importar MontadorPE
+de formato importar MontadorNeutro
 
 funcao _alinhar16(v)
   se v % 16 == 0 entao
@@ -17,15 +21,55 @@ funcao _alinhar16(v)
   retornar v + (16 - v % 16)
 fim
 
+# Codifica o texto em bytes UTF-8 (lista de inteiros 0..255).
+funcao _utf8(s)
+  declarar out = []
+  para cada c em s faca
+    declarar cp = codigo_char(c)
+    se cp < 128 entao
+      out.colocar(cp)
+    senao se cp < 2048 entao
+      out.colocar(192 + deslocar_direita(cp, 6))
+      out.colocar(128 + bit_e(cp, 63))
+    senao se cp < 65536 entao
+      out.colocar(224 + deslocar_direita(cp, 12))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 6), 63))
+      out.colocar(128 + bit_e(cp, 63))
+    senao
+      out.colocar(240 + deslocar_direita(cp, 18))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 12), 63))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 6), 63))
+      out.colocar(128 + bit_e(cp, 63))
+    fim
+  fim
+  retornar out
+fim
+
+funcao _eh_builtin(nome)
+  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho"
+fim
+
 classe GeradorNativo
   declarar funcs: lista = []
   declarar enc = nulo
   declarar offsets: lista = []
   declarar patches_chamada: lista = []
+  declarar patches_rotulo: lista = []
+  declarar patches_iat_rt: lista = []
+  declarar patches_dados: lista = []
   declarar global_funcs = {}
+  declarar globais_valor = {}
+  declarar blob_strs = {}
+  declarar blob: lista = []
   declarar analises: lista = []
   declarar principal_id: inteiro = -1
   declarar slots_cur: inteiro = 0
+  declarar alvo: texto = "pe"
+  declarar usa_escrever: booleano = falso
+  declarar usa_printint: booleano = falso
+  declarar usa_alocar: booleano = falso
+  declarar off_escrever: inteiro = -1
+  declarar off_printint: inteiro = -1
 
   construtor(esse)
   fim
@@ -42,22 +86,23 @@ classe GeradorNativo
     retornar -((esse.slots_cur + reg + 1) * 8)
   fim
 
-  # Carrega casa do registrador IR `reg` para registrador de maquina `dst`.
   funcao carregar_reg usando (esse, reg: inteiro, dst: inteiro) -> nulo
     esse.enc.carregar_rbp(dst, esse.disp_reg(reg))
   fim
 
-  # Guarda registrador de maquina `src` na casa do registrador IR `reg`.
   funcao guardar_reg usando (esse, reg: inteiro, src: inteiro) -> nulo
     esse.enc.guardar_rbp(esse.disp_reg(reg), src)
   fim
 
-  # Analise de funcoes conhecidas por registrador (fixpoint simples):
-  # MakeFunc sem capturas, Copy, LoadLocal/StoreLocal, LoadGlobal
-  # (via esse.global_funcs), Decl/StoreGlobal (se coletar_globais).
+  # Analise por funcao (fixpoint): regfunc (alvos diretos), conststr
+  # (registradores com texto constante conhecido) e regbuiltin
+  # (falar/escrever/tamanho carregados de global).
   funcao analisar_func usando (esse, fi: inteiro, coletar_globais: booleano) -> dicionário
     declarar rf = {}
     declarar sf = {}
+    declarar cs = {}
+    declarar scs = {}
+    declarar rb = {}
     declarar fn = esse.funcs[fi]
     declarar volta = 0
     enquanto volta < 16 faca
@@ -68,21 +113,38 @@ classe GeradorNativo
             se tamanho(ins.capture_srcs) == 0 entao
               rf[texto(ins.dst)] = ins.func
             fim
+          senao se ins.t == "ConstStr" entao
+            cs[texto(ins.dst)] = ins.val
           senao se ins.t == "Copy" entao
             se contem(chaves(rf), texto(ins.src)) entao
               rf[texto(ins.dst)] = rf[texto(ins.src)]
+            fim
+            se contem(chaves(cs), texto(ins.src)) entao
+              cs[texto(ins.dst)] = cs[texto(ins.src)]
+            fim
+            se contem(chaves(rb), texto(ins.src)) entao
+              rb[texto(ins.dst)] = rb[texto(ins.src)]
             fim
           senao se ins.t == "LoadLocal" entao
             se contem(chaves(sf), texto(ins.slot)) entao
               rf[texto(ins.dst)] = sf[texto(ins.slot)]
             fim
+            se contem(chaves(scs), texto(ins.slot)) entao
+              cs[texto(ins.dst)] = scs[texto(ins.slot)]
+            fim
           senao se ins.t == "LoadGlobal" entao
             se contem(chaves(esse.global_funcs), ins.name) entao
               rf[texto(ins.dst)] = esse.global_funcs[ins.name]
             fim
+            se _eh_builtin(ins.name) entao
+              rb[texto(ins.dst)] = ins.name
+            fim
           senao se ins.t == "DeclLocal" ou ins.t == "StoreLocal" entao
             se contem(chaves(rf), texto(ins.src)) entao
               sf[texto(ins.slot)] = rf[texto(ins.src)]
+            fim
+            se contem(chaves(cs), texto(ins.src)) entao
+              scs[texto(ins.slot)] = cs[texto(ins.src)]
             fim
           senao se ins.t == "DeclGlobal" ou ins.t == "StoreGlobal" entao
             se coletar_globais e contem(chaves(rf), texto(ins.src)) entao
@@ -92,7 +154,7 @@ classe GeradorNativo
         fim
       fim
     fim
-    retornar {regfunc: rf, slotfunc: sf}
+    retornar {regfunc: rf, slotfunc: sf, conststr: cs, regbuiltin: rb}
   fim
 
   funcao preparar usando (esse, modulo: dicionário) -> nulo
@@ -112,8 +174,50 @@ classe GeradorNativo
       fim
       jj = jj + 1
     fim
-    # Coleta globais-funcion a partir do <main> (functions[0]).
     esse.analisar_func(0, verdadeiro)
+    # Globais de valor (nao-funcao): deslocamentos de 8 bytes na .data.
+    esse.globais_valor = {}
+    declarar prox = 0
+    declarar gi = 0
+    enquanto gi < nf faca
+      para cada bg em esse.funcs[gi].blocks faca
+        para cada ig em bg.instrs faca
+          se (ig.t == "DeclGlobal" ou ig.t == "StoreGlobal") e nao contem(chaves(esse.global_funcs), ig.name) e nao contem(chaves(esse.globais_valor), ig.name) entao
+            esse.globais_valor[ig.name] = prox * 8
+            prox = prox + 1
+          fim
+        fim
+      fim
+      gi = gi + 1
+    fim
+    # Blob de textos: byte 0 = '\n' (rotina de print); depois cada
+    # ConstStr unica como [u64 len][bytes][0].
+    esse.blob = [10]
+    esse.blob_strs = {}
+    declarar si = 0
+    enquanto si < nf faca
+      para cada bs em esse.funcs[si].blocks faca
+        para cada is2 em bs.instrs faca
+          se is2.t == "ConstStr" e nao contem(chaves(esse.blob_strs), is2.val) entao
+            declarar bytes_s = _utf8(is2.val)
+            declarar off_s = tamanho(esse.blob)
+            esse.blob_strs[is2.val] = off_s
+            declarar bx = tamanho(bytes_s)
+            declarar bb = 0
+            enquanto bb < 8 faca
+              esse.blob.colocar(bit_e(bx, 255))
+              bx = deslocar_direita(bx, 8)
+              bb = bb + 1
+            fim
+            para cada bbyte em bytes_s faca
+              esse.blob.colocar(bbyte)
+            fim
+            esse.blob.colocar(0)
+          fim
+        fim
+      fim
+      si = si + 1
+    fim
     esse.analises = []
     declarar kk = 0
     enquanto kk < nf faca
@@ -179,6 +283,52 @@ classe GeradorNativo
     fim
   fim
 
+  funcao emitir_chamada_builtin usando (esse, nome: texto, ins: dicionário, analise: dicionário) -> nulo
+    se nome == "tamanho" entao
+      se tamanho(ins.args) != 1 entao
+        esse.erro("tamanho() com != 1 argumento")
+      fim
+      esse.carregar_reg(ins.args[0], RAX)
+      esse.enc.carregar_indireto(RAX, RAX)
+      esse.guardar_reg(ins.dst, RAX)
+      retornar
+    fim
+    # falar / escrever: 1 argumento
+    se tamanho(ins.args) != 1 entao
+      esse.erro(nome + "() com != 1 argumento")
+    fim
+    esse.usa_escrever = verdadeiro
+    declarar a0 = ins.args[0]
+    se contem(chaves(analise.conststr), texto(a0)) entao
+      declarar off_s2 = esse.blob_strs[analise.conststr[texto(a0)]]
+      declarar pl = esse.enc.lea_rip(RCX)
+      esse.patches_dados.colocar([pl, "rdata", off_s2])
+      esse.enc.carregar_indireto(RDX, RCX)
+      esse.enc.add_ri8(RCX, 8)
+      declarar pc1 = esse.enc.call_rel32()
+      esse.patches_rotulo.colocar([pc1, "escrever"])
+      se nome == "falar" entao
+        declarar pl2 = esse.enc.lea_rip(RCX)
+        esse.patches_dados.colocar([pl2, "rdata", 0])
+        esse.enc.mov_ri32(RDX, 1)
+        declarar pc2 = esse.enc.call_rel32()
+        esse.patches_rotulo.colocar([pc2, "escrever"])
+      fim
+    senao
+      esse.usa_printint = verdadeiro
+      esse.carregar_reg(a0, RCX)
+      declarar flag_nl = 0
+      se nome == "falar" entao
+        flag_nl = 1
+      fim
+      esse.enc.mov_ri32(RDX, flag_nl)
+      declarar pc3 = esse.enc.call_rel32()
+      esse.patches_rotulo.colocar([pc3, "printint"])
+    fim
+    esse.enc.mov_ri32(RAX, 0)
+    esse.guardar_reg(ins.dst, RAX)
+  fim
+
   funcao emitir_instr usando (esse, ins: dicionário, analise: dicionário) -> nulo
     declarar t = ins.t
     se t == "ConstInt" entao
@@ -199,6 +349,10 @@ classe GeradorNativo
     senao se t == "ConstNull" entao
       esse.enc.mov_ri32(RAX, 0)
       esse.guardar_reg(ins.dst, RAX)
+    senao se t == "ConstStr" entao
+      declarar pstr = esse.enc.lea_rip(RAX)
+      esse.patches_dados.colocar([pstr, "rdata", esse.blob_strs[ins.val]])
+      esse.guardar_reg(ins.dst, RAX)
     senao se t == "Copy" entao
       esse.carregar_reg(ins.src, RAX)
       esse.guardar_reg(ins.dst, RAX)
@@ -215,15 +369,102 @@ classe GeradorNativo
       esse.enc.mov_ri32(RAX, 0)
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "LoadGlobal" entao
-      se nao contem(chaves(esse.global_funcs), ins.name) entao
-        esse.erro("LoadGlobal nao-funcao '" + ins.name + "'")
+      se contem(chaves(esse.global_funcs), ins.name) ou _eh_builtin(ins.name) entao
+        esse.enc.mov_ri32(RAX, 0)
+      senao se contem(chaves(esse.globais_valor), ins.name) entao
+        declarar pgl = esse.enc.lea_rip(RAX)
+        esse.patches_dados.colocar([pgl, "dado", esse.globais_valor[ins.name]])
+        esse.enc.carregar_indireto(RAX, RAX)
+      senao
+        esse.erro("LoadGlobal desconhecido '" + ins.name + "'")
       fim
-      esse.enc.mov_ri32(RAX, 0)
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "DeclGlobal" ou t == "StoreGlobal" entao
-      se nao contem(chaves(esse.global_funcs), ins.name) entao
-        esse.erro("global de valor '" + ins.name + "'")
+      se contem(chaves(esse.globais_valor), ins.name) entao
+        esse.carregar_reg(ins.src, RAX)
+        declarar pgs = esse.enc.lea_rip(RCX)
+        esse.patches_dados.colocar([pgs, "dado", esse.globais_valor[ins.name]])
+        esse.enc.guardar_indireto(RCX, RAX)
+      senao se nao contem(chaves(esse.global_funcs), ins.name) entao
+        esse.erro("global nao-funcao desconhecido '" + ins.name + "'")
       fim
+    senao se t == "MakeList" entao
+      declarar nit = tamanho(ins.items)
+      declarar tam_lista = 16 + nit * 8
+      esse.usa_alocar = verdadeiro
+      se esse.alvo == "pe" entao
+        esse.enc.sub_ri8(RSP, 40)
+        esse.enc.xor_rr(RCX, RCX)
+        esse.enc.mov_ri32(RDX, tam_lista)
+        esse.enc.mov_ri32(R8, 12288)
+        esse.enc.mov_ri32(R9, 4)
+        declarar pall = esse.enc.call_mem()
+        esse.patches_iat_rt.colocar([pall, "VirtualAlloc"])
+        esse.enc.add_ri8(RSP, 40)
+      senao
+        esse.enc.xor_rr(RCX, RCX)
+        esse.enc.mov_ri32(RSI, tam_lista)
+        esse.enc.mov_ri32(RDX, 3)
+        declarar flags_m = 34
+        se esse.alvo == "macho" entao
+          flags_m = 4098
+        fim
+        esse.enc.mov_ri32(R10, flags_m)
+        esse.enc.mov_ri32(R8, -1)
+        esse.enc.xor_rr(R9, R9)
+        declarar num_mmap = 9
+        se esse.alvo == "macho" entao
+          num_mmap = 33554629
+        fim
+        esse.enc.mov_ri32(RAX, num_mmap)
+        esse.enc.syscall_instr()
+      fim
+      esse.enc.mov_rr(R10, RAX)
+      esse.enc.mov_ri32(R11, nit)
+      esse.enc.guardar_indireto(R10, R11)
+      declarar ix = 0
+      para cada itemr em ins.items faca
+        esse.carregar_reg(itemr, RAX)
+        esse.enc.guardar_indireto_disp(R10, 16 + ix * 8, RAX)
+        ix = ix + 1
+      fim
+      esse.guardar_reg(ins.dst, R10)
+    senao se t == "IndexGet" entao
+      esse.carregar_reg(ins.target, R10)
+      esse.carregar_reg(ins.index, RCX)
+      esse.enc.add_ri8(R10, 16)
+      esse.enc.carregar_indice(RAX, R10, RCX)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "IndexSet" entao
+      esse.carregar_reg(ins.target, R10)
+      esse.carregar_reg(ins.index, RCX)
+      esse.carregar_reg(ins.src, RDX)
+      esse.enc.add_ri8(R10, 16)
+      esse.enc.guardar_indice(R10, RCX, RDX)
+    senao se t == "IterInit" entao
+      esse.carregar_reg(ins.src, RAX)
+      esse.enc.guardar_rbp(esse.disp_slot(ins.items_slot), RAX)
+      esse.enc.mov_ri32(RAX, 0)
+      esse.enc.guardar_rbp(esse.disp_slot(ins.idx_slot), RAX)
+    senao se t == "IterAdvance" entao
+      esse.enc.carregar_rbp(R10, esse.disp_slot(ins.items_slot))
+      esse.enc.carregar_rbp(RCX, esse.disp_slot(ins.idx_slot))
+      esse.enc.carregar_indireto(RAX, R10)
+      esse.enc.cmp_rr(RCX, RAX)
+      declarar p_fim = esse.enc.jcc_rel32(CC_AE)
+      esse.enc.add_ri8(R10, 16)
+      esse.enc.carregar_indice(RAX, R10, RCX)
+      esse.enc.guardar_rbp(esse.disp_slot(ins.item_slot), RAX)
+      esse.enc.add_ri8(RCX, 1)
+      esse.enc.guardar_rbp(esse.disp_slot(ins.idx_slot), RCX)
+      esse.enc.mov_ri32(RAX, 1)
+      esse.guardar_reg(ins.dst, RAX)
+      declarar p_pulo = esse.enc.jmp_rel32()
+      declarar lbl_falso = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_fim, lbl_falso)
+      esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+      esse.enc.patch_rel32(p_pulo, esse.enc.tamanho_bytes())
     senao se t == "Binary" entao
       esse.emitir_binario(ins)
     senao se t == "Unary" entao
@@ -240,29 +481,32 @@ classe GeradorNativo
       fim
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "Call" entao
-      se nao contem(chaves(analise.regfunc), texto(ins.callee)) entao
+      se contem(chaves(analise.regbuiltin), texto(ins.callee)) entao
+        esse.emitir_chamada_builtin(analise.regbuiltin[texto(ins.callee)], ins, analise)
+      senao se contem(chaves(analise.regfunc), texto(ins.callee)) entao
+        declarar fid = analise.regfunc[texto(ins.callee)]
+        declarar nai = 0
+        para cada argr em ins.args faca
+          esse.carregar_reg(argr, RAX)
+          se nai == 0 entao
+            esse.enc.mov_rr(RCX, RAX)
+          senao se nai == 1 entao
+            esse.enc.mov_rr(RDX, RAX)
+          senao se nai == 2 entao
+            esse.enc.mov_rr(R8, RAX)
+          senao se nai == 3 entao
+            esse.enc.mov_rr(R9, RAX)
+          senao
+            esse.enc.guardar_rsp(32 + (nai - 4) * 8, RAX)
+          fim
+          nai = nai + 1
+        fim
+        declarar pch = esse.enc.call_rel32()
+        esse.patches_chamada.colocar([pch, fid])
+        esse.guardar_reg(ins.dst, RAX)
+      senao
         esse.erro("chamada indireta sem alvo conhecido (reg r" + texto(ins.callee) + ")")
       fim
-      declarar fid = analise.regfunc[texto(ins.callee)]
-      declarar nai = 0
-      para cada argr em ins.args faca
-        esse.carregar_reg(argr, RAX)
-        se nai == 0 entao
-          esse.enc.mov_rr(RCX, RAX)
-        senao se nai == 1 entao
-          esse.enc.mov_rr(RDX, RAX)
-        senao se nai == 2 entao
-          esse.enc.mov_rr(R8, RAX)
-        senao se nai == 3 entao
-          esse.enc.mov_rr(R9, RAX)
-        senao
-          esse.enc.guardar_rsp(32 + (nai - 4) * 8, RAX)
-        fim
-        nai = nai + 1
-      fim
-      declarar pch = esse.enc.call_rel32()
-      esse.patches_chamada.colocar([pch, fid])
-      esse.guardar_reg(ins.dst, RAX)
     senao
       esse.erro("instrucao " + t)
     fim
@@ -300,7 +544,6 @@ classe GeradorNativo
         esse.enc.sub_ri32(RSP, tamquadro)
       fim
     fim
-    # Parametros -> slots 0..: s0=RCX s1=RDX s2=R8 s3=R9 s>=4 em [rbp+48+..].
     declarar npar = fn.param_count
     declarar ps = 0
     enquanto ps < npar faca
@@ -358,41 +601,194 @@ classe GeradorNativo
     fim
   fim
 
-  funcao gerar_pe usando (esse, modulo: dicionário) -> lista
+  # Helper _rt_escrever: RCX=ptr, RDX=len. Escreve no stdout.
+  funcao gerar_helper_escrever usando (esse) -> nulo
+    esse.off_escrever = esse.enc.tamanho_bytes()
+    se esse.alvo == "pe" entao
+      esse.enc.push_reg(RBX)
+      esse.enc.sub_ri8(RSP, 48)
+      esse.enc.mov_rr(RBX, RCX)
+      esse.enc.guardar_rsp(40, RDX)
+      esse.enc.mov_ri32(RCX, -11)
+      declarar pg1 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([pg1, "GetStdHandle"])
+      esse.enc.mov_rr(RCX, RAX)
+      esse.enc.mov_rr(RDX, RBX)
+      esse.enc.carregar_rsp(R8, 40)
+      esse.enc.xor_rr(RAX, RAX)
+      esse.enc.guardar_rsp(32, RAX)
+      esse.enc.lea_rsp8(R9, 40)
+      declarar pg2 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([pg2, "WriteFile"])
+      esse.enc.add_ri8(RSP, 48)
+      esse.enc.pop_reg(RBX)
+      esse.enc.ret()
+    senao
+      declarar num_write = 1
+      se esse.alvo == "macho" entao
+        num_write = 33554436
+      fim
+      esse.enc.mov_rr(RSI, RCX)
+      esse.enc.mov_ri32(RDI, 1)
+      esse.enc.mov_ri32(RAX, num_write)
+      esse.enc.syscall_instr()
+      esse.enc.ret()
+    fim
+  fim
+
+  # Helper _rt_printint: RCX=valor, RDX=1 se quebra linha. Divisao por 10
+  # em buffer de pilha (preenchido ao contrario), sinal opcional.
+  funcao gerar_helper_printint usando (esse) -> nulo
+    esse.off_printint = esse.enc.tamanho_bytes()
+    esse.enc.push_reg(RBX)
+    esse.enc.sub_ri8(RSP, 64)
+    esse.enc.mov_rr(RBX, RCX)
+    esse.enc.guardar_rsp(48, RDX)
+    esse.enc.xor_rr(RAX, RAX)
+    esse.enc.guardar_rsp(32, RAX)
+    esse.enc.lea_rsp8(R10, 56)
+    esse.enc.guardar_rsp(40, R10)
+    esse.enc.test_rr(RBX, RBX)
+    declarar p_pos = esse.enc.jcc_rel32(CC_GE)
+    esse.enc.neg_rr(RBX)
+    esse.enc.mov_ri32(RAX, 1)
+    esse.enc.guardar_rsp(32, RAX)
+    declarar lbl_laco = esse.enc.tamanho_bytes()
+    esse.enc.mov_rr(RAX, RBX)
+    esse.enc.xor_rr(RDX, RDX)
+    esse.enc.mov_ri32(RCX, 10)
+    esse.enc.idiv_rr(RCX)
+    esse.enc.add_ri8(RDX, 48)
+    esse.enc.sub_ri8(R10, 1)
+    esse.enc.guardar_indireto_b(R10, RDX)
+    esse.enc.mov_rr(RBX, RAX)
+    esse.enc.test_rr(RAX, RAX)
+    declarar p_laco = esse.enc.jcc_rel32(CC_NE)
+    esse.enc.patch_rel32(p_laco, lbl_laco)
+    esse.enc.patch_rel32(p_pos, lbl_laco)
+    esse.enc.carregar_rsp(RAX, 32)
+    esse.enc.test_rr(RAX, RAX)
+    declarar p_sem_sinal = esse.enc.jcc_rel32(CC_E)
+    esse.enc.sub_ri8(R10, 1)
+    esse.enc.mov_ri32(RDX, 45)
+    esse.enc.guardar_indireto_b(R10, RDX)
+    declarar lbl_sem = esse.enc.tamanho_bytes()
+    esse.enc.patch_rel32(p_sem_sinal, lbl_sem)
+    esse.enc.carregar_rsp(RAX, 40)
+    esse.enc.sub_rr(RAX, R10)
+    esse.enc.mov_rr(RDX, RAX)
+    esse.enc.mov_rr(RCX, R10)
+    declarar p_ch1 = esse.enc.call_rel32()
+    esse.patches_rotulo.colocar([p_ch1, "escrever"])
+    esse.enc.carregar_rsp(RAX, 48)
+    esse.enc.test_rr(RAX, RAX)
+    declarar p_fim = esse.enc.jcc_rel32(CC_E)
+    declarar p_nl = esse.enc.lea_rip(RCX)
+    esse.patches_dados.colocar([p_nl, "rdata", 0])
+    esse.enc.mov_ri32(RDX, 1)
+    declarar p_ch2 = esse.enc.call_rel32()
+    esse.patches_rotulo.colocar([p_ch2, "escrever"])
+    declarar lbl_fim = esse.enc.tamanho_bytes()
+    esse.enc.patch_rel32(p_fim, lbl_fim)
+    esse.enc.add_ri8(RSP, 64)
+    esse.enc.pop_reg(RBX)
+    esse.enc.ret()
+  fim
+
+  funcao gerar_helpers usando (esse) -> nulo
+    se esse.usa_escrever entao
+      esse.gerar_helper_escrever()
+    fim
+    se esse.usa_printint entao
+      esse.gerar_helper_printint()
+    fim
+  fim
+
+  funcao gerar_binario usando (esse, modulo: dicionário, alvo_in: texto) -> lista
+    esse.alvo = alvo_in
     esse.preparar(modulo)
     esse.enc = CodificadorX86()
-    # Entry stub: sub rsp,40; call <main>; call principal (se houver);
-    # mov rcx,rax; call [ExitProcess]; int3.
+    declarar piat = -1
     esse.enc.sub_ri8(RSP, 40)
     declarar pmain = esse.enc.call_rel32()
     esse.patches_chamada.colocar([pmain, 0])
     se esse.principal_id >= 0 entao
       declarar ppr = esse.enc.call_rel32()
       esse.patches_chamada.colocar([ppr, esse.principal_id])
-      esse.enc.mov_rr(RCX, RAX)
     senao
-      esse.enc.xor_rr(RCX, RCX)
+      esse.enc.xor_rr(RAX, RAX)
     fim
-    declarar piat = esse.enc.call_mem()
-    esse.enc.byte(204)
+    se alvo_in == "pe" entao
+      esse.enc.mov_rr(RCX, RAX)
+      piat = esse.enc.call_mem()
+      esse.enc.byte(204)
+    senao
+      esse.enc.mov_rr(RDI, RAX)
+      declarar num_exit = 60
+      se alvo_in == "macho" entao
+        num_exit = 33554433
+      fim
+      esse.enc.mov_ri32(RAX, num_exit)
+      esse.enc.syscall_instr()
+    fim
     declarar nf2 = tamanho(esse.funcs)
     declarar fii = 0
     enquanto fii < nf2 faca
       esse.gerar_funcao(fii)
       fii = fii + 1
     fim
+    esse.gerar_helpers()
     para cada pch2 em esse.patches_chamada faca
       esse.enc.patch_rel32(pch2[0], esse.offsets[pch2[1]])
     fim
-    declarar mnt = MontadorPE()
-    mnt.adicionar_codigo(esse.enc.bytes())
-    mnt.importar_dll("kernel32.dll", ["ExitProcess"])
-    mnt.relocar_iat(piat, "kernel32.dll", "ExitProcess")
-    retornar mnt.montar(0)
+    para cada prt em esse.patches_rotulo faca
+      declarar dest = esse.off_printint
+      se prt[1] == "escrever" entao
+        dest = esse.off_escrever
+      fim
+      esse.enc.patch_rel32(prt[0], dest)
+    fim
+    se alvo_in == "pe" entao
+      declarar mnt = MontadorPE()
+      mnt.adicionar_codigo(esse.enc.bytes())
+      declarar nomes_imp = ["ExitProcess"]
+      se esse.usa_escrever entao
+        nomes_imp.colocar("GetStdHandle")
+        nomes_imp.colocar("WriteFile")
+      fim
+      se esse.usa_alocar entao
+        nomes_imp.colocar("VirtualAlloc")
+      fim
+      mnt.importar_dll("kernel32.dll", nomes_imp)
+      mnt.relocar_iat(piat, "kernel32.dll", "ExitProcess")
+      para cada pir em esse.patches_iat_rt faca
+        mnt.relocar_iat(pir[0], "kernel32.dll", pir[1])
+      fim
+      mnt.adicionar_dados(esse.blob)
+      se tamanho(esse.globais_valor) > 0 entao
+        mnt.reservar_dados(tamanho(esse.globais_valor))
+      fim
+      para cada pdd em esse.patches_dados faca
+        se pdd[1] == "rdata" entao
+          mnt.relocar_rdata(pdd[0], pdd[2])
+        senao
+          mnt.relocar_dado(pdd[0], pdd[2])
+        fim
+      fim
+      retornar mnt.montar(0)
+    fim
+    declarar mntr = MontadorNeutro()
+    declarar tam_dados_b = tamanho(esse.globais_valor) * 8
+    retornar mntr.montar_alvo(alvo_in, esse.enc.bytes(), esse.blob, esse.patches_dados, tam_dados_b)
   fim
 fim
 
 funcao gerar_pe_de_modulo(modulo: dicionário) -> lista
   declarar g = GeradorNativo()
-  retornar g.gerar_pe(modulo)
+  retornar g.gerar_binario(modulo, "pe")
+fim
+
+funcao gerar_binario_de_modulo(modulo: dicionário, alvo: texto) -> lista
+  declarar g = GeradorNativo()
+  retornar g.gerar_binario(modulo, alvo)
 fim

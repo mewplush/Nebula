@@ -53,7 +53,14 @@
   escritor PE (`pe.neb`, exe roda `ExitProcess(42)`) e codegen v1
   inteiro (`codegen.neb`; driver `--build-native-nebforge`): fib=55,
   ops=43, 6 args=231 por exit code, inclusive gerado pelo S2
-  auto-hospedado. Bootstrap segue verde (hash `421EE8AB…`).
+  auto-hospedado. Bootstrap segue verde.
+- **Stage 12.4/12.5 (PE)**: `.data` + blob de texto no `MontadorPE`;
+  helpers `_rt_escrever`/`_rt_printint` emitidos pelo codegen
+  (`WriteFile`/`GetStdHandle` via IAT, `VirtualAlloc` p/ listas);
+  `falar`/`escrever`/`tamanho`, `ConstStr`, globais inteiros, `MakeList`,
+  `IndexGet/Set`, `IterInit/Advance`. Verificado por stdout/exit
+  (ola, lista=130/4/4, −42/0/7, global=42, fib/ops/seis regressão).
+  Bootstrap verde (hash `357A6101…`).
 
 ## Próximo
 

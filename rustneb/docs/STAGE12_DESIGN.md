@@ -2,10 +2,11 @@
 
 **Estado:** aprovado (2026-12-09) — runtime faseado (ABI `RuntimeTable`
 primeiro, runtime portado à Nebula depois) + Windows primeiro.
-**Progresso:** 12.0 ✓ (este doc) · 12.1 ✓ (codificador, byte-idêntico
-ao `ml64`) · 12.2 ✓ (PE escrito em Nebula executando `ExitProcess(42)`,
-verificado via `dumpbin` + exit code) · 12.3 ✓ (codegen v1 inteiro,
-`--build-native-nebforge`, verificado por exit codes incl. via S2).
+**Progresso:** 12.0 ✓ · 12.1 ✓ (byte-idêntico ao `ml64`) · 12.2 ✓
+(PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4/12.5-parcial ✓
+(runtime de saída + texto/listas/globais; PE sem stub não — runtime
+ainda é asm emitido pelo codegen, ver §12.4) · 12.7/12.8 código pronto
+(ELF testado via WSL; Mach-O sem máquina p/ testar).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o

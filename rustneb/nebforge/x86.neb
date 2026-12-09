@@ -268,6 +268,107 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # LEA dst, [rip + disp32] (8D /r mod=00 rm=101): devolve pos do disp32.
+  funcao lea_rip usando (esse, dst: inteiro) -> inteiro
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(141)
+    esse.modrm(0, dst, 5)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # MOV dst, [base] (8B /r mod=00 rm=base; base=rsp exige SIB 0x24).
+  funcao carregar_indireto usando (esse, dst: inteiro, base: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(0, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base], src (89 /r mod=00 rm=base).
+  funcao guardar_indireto usando (esse, base: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(0, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base], src8 (88 /r mod=00 rm=base) — byte baixo de src.
+  funcao guardar_indireto_b usando (esse, base: inteiro, src: inteiro) -> CodificadorX86
+    se base >= 8 entao
+      esse.byte(65)
+    fim
+    esse.byte(136)
+    esse.modrm(0, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base + disp32], src (89 /r mod=10 rm=base).
+  funcao guardar_indireto_disp usando (esse, base: inteiro, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(2, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV dst, [rsp + disp32] (8B /r mod=10 rm=rsp + SIB 0x24).
+  funcao carregar_rsp usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(139)
+    esse.modrm(2, dst, 4)
+    esse.byte(36)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # LEA dst, [rsp + disp8] (8D /r mod=01 rm=rsp + SIB 0x24 + disp8).
+  funcao lea_rsp8 usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(141)
+    esse.modrm(1, dst, 4)
+    esse.byte(36)
+    esse.byte(disp)
+    retornar esse
+  fim
+
+  # MOV dst, [base + idx*8] (8B /r mod=00 rm=100 SIB scale=3,index=idx,base).
+  funcao carregar_indice usando (esse, dst: inteiro, base: inteiro, idx: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(0, dst, 4)
+    esse.byte(192 + bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
+  # MOV [base + idx*8], src (89 /r mod=00 rm=100 SIB).
+  funcao guardar_indice usando (esse, base: inteiro, idx: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(0, src, 4)
+    esse.byte(192 + bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
+  funcao syscall_instr usando (esse) -> CodificadorX86
+    esse.byte(15)
+    esse.byte(5)
+    retornar esse
+  fim
+
   funcao leave usando (esse) -> CodificadorX86 => esse.byte(201)
   funcao ud2 usando (esse) -> CodificadorX86
     esse.byte(15)
