@@ -96,11 +96,6 @@ jobs:
           echo "== nosso CD =="
           codesign -dvvv /tmp/ola-macho || true
           codesign --verify -vv /tmp/ola-macho || true
-          /tmp/ola-macho || echo "exec-antes-de-reassinar rc=$?"
-          echo "== reassinando com codesign do runner =="
-          for t in ola lista global; do codesign -s - -f /tmp/$t-macho || true; done
-          codesign -dvvv /tmp/ola-macho || true
-          otool -l /tmp/ola-macho | grep -A3 -E 'LC_CODE_SIGNATURE|__LINKEDIT' || true
           /tmp/ola-macho || echo "exec-ola rc=$?"
           echo "== clang hello x86_64 (sanidade) =="
           printf '#include <unistd.h>\nint main(){write(1,"hi\\n",3);return 0;}\n' > /tmp/hello.c
