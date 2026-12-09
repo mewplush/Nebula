@@ -1256,10 +1256,19 @@ fn field_type_name(analysis: &crate::Analysis, class_name: &str, field: &str) ->
 
 /// Membros da classe de um campo: resolve o tipo do atributo e lista os
 /// membros dessa classe (completion de `esse.campo.` / `obj.campo.`).
+/// Campo de tipo embutido (`lista[Process]?`, `texto`, ...) cai para os
+/// membros builtin do tipo — sem classe para encontrar.
 fn field_member_items(analysis: &crate::Analysis, class_name: &str, field: &str) -> Option<Vec<Value>> {
     let ft = field_type_name(analysis, class_name, field)?;
-    let fsym = find_class_symbol(analysis, &ft)?;
-    Some(class_member_items(&analysis.modules, analysis, &fsym, true, false))
+    match find_class_symbol(analysis, &ft) {
+        Some(fsym) => Some(class_member_items(&analysis.modules, analysis, &fsym, true, false)),
+        None => match ft.as_str() {
+            "lista" => Some(builtin_member_items(Some("list"))),
+            "texto" | "string" => Some(builtin_member_items(Some("string"))),
+            "dicionário" => Some(builtin_member_items(Some("dict"))),
+            _ => None,
+        },
+    }
 }
 
 fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<Value> {
@@ -1774,7 +1783,10 @@ fn member_markdown(analysis: &crate::Analysis, line0: usize, col_cp: usize, chai
     for seg in &chain[1..] {
         class_name = field_type_name(analysis, &class_name, seg)?;
     }
-    let mut cur = find_class_symbol(analysis, &class_name)?;
+    let mut cur = match find_class_symbol(analysis, &class_name) {
+        Some(c) => c,
+        None => return builtin_member_markdown(&class_name, member),
+    };
     for _ in 0..64 {
         let ci = cur.class_info.clone()?;
         if let Some(m) = ci.methods.get(member) {
@@ -1818,6 +1830,23 @@ fn lookup_in_scope(analysis: &crate::Analysis, scope: Option<&crate::model::Scop
         sc = s.parent.and_then(|pid| analysis.scopes.iter().find(|x| x.id == pid));
     }
     analysis.definitions.iter().find(|s| s.name == name && matches!(s.kind, crate::model::SymbolKind::Class | crate::model::SymbolKind::ModuleScope | crate::model::SymbolKind::Import)).cloned()
+}
+
+/// Hover de membro de tipo embutido (`lista.colocar`, `texto.limpar`):
+/// as listas são só nomes (sem assinatura registrada), então o hover é
+/// mínimo — melhor que nada quando a cadeia resolve para um tipo builtin.
+fn builtin_member_markdown(type_name: &str, member: &str) -> Option<String> {
+    let (list, label): (&[&str], &str) = match type_name {
+        "lista" => (LIST_MEMBERS, "lista"),
+        "texto" | "string" => (STRING_MEMBERS, "texto"),
+        "dicionário" => (DICT_MEMBERS, "dicionário"),
+        _ => return None,
+    };
+    if list.contains(&member) {
+        Some(format!("```nebula\nmétodo {} de {}\n```", member, label))
+    } else {
+        None
+    }
 }
 
 fn builtin_member_items(group: Option<&str>) -> Vec<Value> {
@@ -2288,6 +2317,40 @@ mod tests {
         assert!(h.contains("empilhar"), "hover esse.__loads.empilhar vazio/errado: {}", h);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn member_completion_via_esse_list_field() {
+        // `esse.__reader.` com tipo `lista[Process]?`: o tipo do campo é
+        // embutido (não é classe) — completion tem de listar os membros
+        // builtin de lista, não vazar exports/genéricos.
+        let src = "classe Porta\n  declarar __fila: lista[inteiro]?\n  construtor(esse)\n    esse.__fila = []\n  fim\n  funcao add(esse) -> nulo => esse.__fila.colocar(1)\nfim\n";
+        let uri = "file:///C:/teste_campo_lista.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 5: cursor logo após `esse.__fila.` (coluna 42)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":42}}}), &mut out);
+        let r = find_resp(&out, 2);
+        let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
+        assert!(labels.iter().any(|s| s == "colocar") && labels.iter().any(|s| s == "contem"), "membros de lista ausentes: {:?}", labels);
+        // hover em dois saltos para tipo embutido
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":46}}}), &mut out);
+        let r = find_resp(&out, 3);
+        let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(h.contains("colocar"), "hover esse.__fila.colocar vazio/errado: {}", h);
     }
 
     #[test]
