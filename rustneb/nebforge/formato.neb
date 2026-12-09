@@ -293,16 +293,29 @@ classe MontadorNeutro
     fim
     declarar cd_len = 88 + 7 + numpag * 32
     declarar sig_len = 20 + cd_len
-    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16
+    declarar link_va = data_va + _f_alinhar(tam_dados, 4096)
+    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16 + 72 + 72
     declarar buf = []
     _f_u32(buf, 4277009103)
     _f_u32(buf, 16777223)
     _f_u32(buf, 3)
     _f_u32(buf, 2)
-    declarar ncmds = 4
+    declarar ncmds = 6
     _f_u32(buf, ncmds)
     _f_u32(buf, tam_cmds)
     _f_u32(buf, 16777218)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __PAGEZERO
+    _f_u32(buf, 25)
+    _f_u32(buf, 72)
+    _f_nome16(buf, "__PAGEZERO")
+    _f_u64(buf, 0)
+    _f_u64(buf, 4294967296)
+    _f_u64(buf, 0)
+    _f_u64(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
     _f_u32(buf, 0)
     # LC_SEGMENT_64 __TEXT (cmdsize 152 = 72 + secao de 80)
     _f_u32(buf, 25)
@@ -367,6 +380,18 @@ classe MontadorNeutro
     _f_u32(buf, 24)
     _f_u64(buf, text_off)
     _f_u64(buf, 0)
+    # LC_SEGMENT_64 __LINKEDIT (cobre a assinatura)
+    _f_u32(buf, 25)
+    _f_u32(buf, 72)
+    _f_nome16(buf, "__LINKEDIT")
+    _f_u64(buf, link_va)
+    _f_u64(buf, _f_alinhar(sig_len, 4096))
+    _f_u64(buf, sig_off)
+    _f_u64(buf, sig_len)
+    _f_u32(buf, 7)
+    _f_u32(buf, 1)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
     # LC_CODE_SIGNATURE (assinatura ad-hoc anexada ao fim do arquivo)
     _f_u32(buf, 29)
     _f_u32(buf, 16)
