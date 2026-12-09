@@ -9,6 +9,7 @@
 declarar _rt_escrever_pedaco = nulo
 declarar _rt_ler_byte = nulo
 declarar _rt_levantar = nulo
+declarar _rt_anexar_no_lugar = nulo
 
 funcao _rt_escrever_texto(s)
   _rt_escrever_pedaco(s, 8, 0, tamanho(s))
@@ -59,15 +60,23 @@ funcao _rt_texto_igual(a, b)
   retornar verdadeiro
 fim
 
-# Dicionario (chaves texto): lista [cabeca], pares [chave, valor, anterior].
-funcao _rt_dict_novo()
-  retornar [0]
+# Dicionario: lista [cabeca, modo]; pares [chave, valor, proximo] em
+# ordem de insercao. modo 1 = chaves texto; 0 = chaves inteiras.
+funcao _rt_dict_novo(modo)
+  retornar [0, modo]
+fim
+
+funcao _rt_chave_igual(a, b, modo)
+  se modo == 1 entao
+    retornar _rt_texto_igual(a, b)
+  fim
+  retornar a == b
 fim
 
 funcao _rt_dict_obter(d, chave)
   declarar par = d[0]
   enquanto par != 0 faca
-    se _rt_texto_igual(par[0], chave) entao
+    se _rt_chave_igual(par[0], chave, d[1]) entao
       retornar par[1]
     fim
     par = par[2]
@@ -77,15 +86,167 @@ funcao _rt_dict_obter(d, chave)
 fim
 
 funcao _rt_dict_guardar(d, chave, valor)
-  d[0] = [chave, valor, d[0]]
+  declarar par = _rt_dict_buscar_par(d, chave)
+  se par != 0 entao
+    par[1] = valor
+    retornar valor
+  fim
+  declarar novo = [chave, valor, 0]
+  se d[0] == 0 entao
+    d[0] = novo
+  senao
+    declarar ult = d[0]
+    enquanto ult[2] != 0 faca
+      ult = ult[2]
+    fim
+    ult[2] = novo
+  fim
   retornar valor
+fim
+
+funcao _rt_dict_chaves(d)
+  declarar out = []
+  declarar par = d[0]
+  enquanto par != 0 faca
+    _rt_lista_anexar(out, par[0])
+    par = par[2]
+  fim
+  retornar out
+fim
+
+funcao _rt_dict_valores(d)
+  declarar out = []
+  declarar par = d[0]
+  enquanto par != 0 faca
+    _rt_lista_anexar(out, par[1])
+    par = par[2]
+  fim
+  retornar out
+fim
+
+funcao _rt_dict_tamanho(d)
+  declarar n = 0
+  declarar par = d[0]
+  enquanto par != 0 faca
+    n = n + 1
+    par = par[2]
+  fim
+  retornar n
+fim
+
+funcao _rt_dict_contem(d, chave)
+  retornar _rt_dict_buscar_par(d, chave) != 0
+fim
+
+funcao _rt_dict_apagar(d, chave)
+  declarar par = d[0]
+  declarar ant = 0
+  enquanto par != 0 faca
+    se _rt_chave_igual(par[0], chave, d[1]) entao
+      se ant == 0 entao
+        d[0] = par[2]
+      senao
+        ant[2] = par[2]
+      fim
+      retornar verdadeiro
+    fim
+    ant = par
+    par = par[2]
+  fim
+  retornar falso
+fim
+
+funcao _rt_texto_comparar(a, b)
+  declarar n = tamanho(a)
+  declarar m = tamanho(b)
+  declarar menor = n
+  se m < menor entao
+    menor = m
+  fim
+  declarar i = 0
+  enquanto i < menor faca
+    declarar d = _rt_ler_byte(a + 8 + i) - _rt_ler_byte(b + 8 + i)
+    se d < 0 entao
+      retornar -1
+    fim
+    se d > 0 entao
+      retornar 1
+    fim
+    i = i + 1
+  fim
+  se n < m entao
+    retornar -1
+  fim
+  se n > m entao
+    retornar 1
+  fim
+  retornar 0
+fim
+
+funcao _rt_lista_anexar(l, v)
+  _rt_anexar_no_lugar(l, v)
+  retornar l
+fim
+
+funcao _rt_lista_igual(a, b)
+  se tamanho(a) != tamanho(b) entao
+    retornar falso
+  fim
+  declarar i = 0
+  enquanto i < tamanho(a) faca
+    se a[i] != b[i] entao
+      retornar falso
+    fim
+    i = i + 1
+  fim
+  retornar verdadeiro
+fim
+
+funcao _rt_imprimir_lista(v, quebra)
+  escrever("[")
+  declarar i = 0
+  enquanto i < tamanho(v) faca
+    se i > 0 entao
+      escrever(", ")
+    fim
+    _rt_imprimir_inteiro(v[i], 0)
+    i = i + 1
+  fim
+  escrever("]")
+  se quebra == 1 entao
+    falar("")
+  fim
+fim
+
+funcao _rt_imprimir_dict(d, quebra)
+  escrever("{")
+  declarar par = d[0]
+  declarar prim = verdadeiro
+  enquanto par != 0 faca
+    se nao prim entao
+      escrever(", ")
+    fim
+    prim = falso
+    se d[1] == 1 entao
+      _rt_escrever_texto(par[0])
+    senao
+      _rt_imprimir_inteiro(par[0], 0)
+    fim
+    escrever(": ")
+    _rt_imprimir_inteiro(par[1], 0)
+    par = par[2]
+  fim
+  escrever("}")
+  se quebra == 1 entao
+    falar("")
+  fim
 fim
 
 # Busca sem lancar (retorna 0 se ausente).
 funcao _rt_dict_tentar_obter(d, chave)
   declarar par = d[0]
   enquanto par != 0 faca
-    se _rt_texto_igual(par[0], chave) entao
+    se _rt_chave_igual(par[0], chave, d[1]) entao
       retornar par[1]
     fim
     par = par[2]
@@ -106,10 +267,21 @@ funcao _rt_buscar_metodo(cls, nome)
   retornar 0
 fim
 
+funcao _rt_dict_buscar_par(d, chave)
+  declarar par = d[0]
+  enquanto par != 0 faca
+    se _rt_chave_igual(par[0], chave, d[1]) entao
+      retornar par
+    fim
+    par = par[2]
+  fim
+  retornar 0
+fim
+
 funcao _rt_membro_obter(inst, nome)
-  declarar v = _rt_dict_tentar_obter(inst[1], nome)
-  se v != 0 entao
-    retornar v
+  declarar par_c = _rt_dict_buscar_par(inst[1], nome)
+  se par_c != 0 entao
+    retornar par_c[1]
   fim
   declarar molde = _rt_buscar_metodo(inst[0], nome)
   se molde == 0 entao
@@ -129,7 +301,7 @@ funcao _rt_retornar_esse(v)
 fim
 
 funcao _rt_instanciar(cls, a0, a1, a2, a3, a4, a5)
-  declarar inst = [cls, _rt_dict_novo()]
+  declarar inst = [cls, _rt_dict_novo(1)]
   declarar atual = cls
   enquanto atual != 0 faca
     se atual[2] != 0 entao
@@ -139,6 +311,9 @@ funcao _rt_instanciar(cls, a0, a1, a2, a3, a4, a5)
     atual = atual[3]
   fim
   declarar moldec = _rt_buscar_metodo(cls, "construtor")
+  se moldec == 0 entao
+    moldec = _rt_buscar_metodo(cls, "principal")
+  fim
   se moldec != 0 entao
     declarar ligc = [moldec[0], inst, 1]
     ligc(a0, a1, a2, a3, a4, a5)

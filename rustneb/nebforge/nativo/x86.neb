@@ -481,6 +481,16 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # MOVZX dst, byte [base + idx] (0F B6 /r mod=00 rm=100 SIB scale=0).
+  funcao carregar_indice_b usando (esse, dst: inteiro, base: inteiro, idx: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(0, dst, 4)
+    esse.byte(bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
   funcao syscall_instr usando (esse) -> CodificadorX86
     esse.byte(15)
     esse.byte(5)
