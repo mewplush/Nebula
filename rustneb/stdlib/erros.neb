@@ -2,20 +2,26 @@
 # Os tipos nomeados nascem dos nativos (NativeError::Typed em nebrt);
 # este modulo le o dict entregue ao `capturar` e expoe os nomes.
 
+# Leitura do dict de erro do `capturar` e nomes dos tipos nomeados.
 classe Erros
+  # Todos os tipos de erro nomeados conhecidos.
   estatico funcao nomes usando () -> lista
     retornar ["Erro de Arquivo", "Erro de Valor", "Erro de Tipo", "Erro de Índice", "Erro de Conversão", "Erro de Tempo", "Erro de Processo", "Erro em Tempo de Execução"]
   fim
 
+  # Campo tipo do dict de erro.
   estatico funcao tipo_de usando (erro: dicionário) -> texto => erro["tipo"]
 
+  # Campo mensagem do dict de erro.
   estatico funcao mensagem_de usando (erro: dicionário) -> texto => erro["mensagem"]
 
+  # O tipo do erro é o nome dado?
   estatico funcao eh_tipo usando (erro: dicionário, nome: texto) -> booleano
     retornar tipo(erro) == "dicionário" e erro["tipo"] == nome
   fim
 
   # Chama f(); se levantar qualquer erro, devolve `padrao`.
+  # Chama f(); se levantar qualquer erro, devolve padrao.
   estatico funcao tentar_ou usando (f: função, padrao: qualquer) -> qualquer
     tentar
       retornar f()

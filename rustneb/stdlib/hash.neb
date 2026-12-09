@@ -142,6 +142,7 @@ funcao _fnv1a_hex usando (bytes: lista) -> texto
   retornar saida
 fim
 
+# Hash incremental: acumula dados e finaliza em hex (sha256 ou fnv1a de 32 bits).
 classe Hasher
   construtor(esse, algoritmo: texto = "sha256")
     conferir algoritmo == "sha256" ou algoritmo == "fnv1a" usando "Erro de Valor" detalhes "Hasher: algoritmo desconhecido '${algoritmo}'"
@@ -149,6 +150,7 @@ classe Hasher
     esse.__bytes = []
   fim
 
+  # Acumula texto (UTF-8), Bytes ou lista de bytes.
   funcao atualizar usando (esse, dados: qualquer) -> Hasher
     se tipo(dados) == "string" então
       para cada b em _utf8_bytes(dados) faca
@@ -162,6 +164,7 @@ classe Hasher
     retornar esse
   fim
 
+  # Hex digest minúsculo do algoritmo escolhido.
   funcao finalizar_hex usando (esse) -> texto
     se esse.__algoritmo == "fnv1a" então
       retornar _fnv1a_hex(esse.__bytes)
@@ -169,6 +172,8 @@ classe Hasher
     retornar _sha256_hex(esse.__bytes)
   fim
 
+  # SHA-256 de um texto, direto.
   estatico funcao sha256 usando (s: texto) -> texto => Hasher("sha256").atualizar(s).finalizar_hex()
+  # FNV-1a 32 bits de um texto, direto.
   estatico funcao fnv1a usando (s: texto) -> texto => Hasher("fnv1a").atualizar(s).finalizar_hex()
 fim

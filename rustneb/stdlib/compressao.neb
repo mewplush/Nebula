@@ -3,7 +3,9 @@ importar Bytes de bytes
 # neblib 0.1.0 — compressao: zlib sobre Bytes (Tier 4, desde 0.1.0)
 # O nucleo DEFLATE e nativo (flate2 puro-Rust); aqui so a fachada.
 
+# Compressão zlib sobre Bytes/listas (núcleo flate2 no nativo).
 classe Compressao
+  # Comprime bytes.
   estatico funcao comprimir_bytes usando (entrada: Bytes ou lista) -> Bytes
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
@@ -12,6 +14,7 @@ classe Compressao
     retornar Bytes(comprimir_bytes(lista))
   fim
 
+  # Descomprime; Erro de Valor se os dados forem inválidos.
   estatico funcao descomprimir_bytes usando (entrada: Bytes ou lista) -> Bytes
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
@@ -20,10 +23,12 @@ classe Compressao
     retornar Bytes(descomprimir_bytes(lista))
   fim
 
+  # Comprime os códigos dos caracteres de s (<= 255).
   estatico funcao comprimir_texto usando (s: texto) -> Bytes
     retornar Compressao.comprimir_bytes(Bytes.de_texto(s))
   fim
 
+  # Descomprime e converte pelos códigos para texto.
   estatico funcao descomprimir_texto usando (entrada: Bytes ou lista) -> texto
     retornar Compressao.descomprimir_bytes(entrada).para_texto()
   fim

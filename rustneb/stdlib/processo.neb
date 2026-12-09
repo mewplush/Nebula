@@ -2,6 +2,7 @@
 # O executor nativo roda o programa direto (sem interprete de comandos);
 # falha de spawn levanta "Erro de Processo".
 
+# Resultado de executar_processo: codigo (inteiro ou nulo se morto por sinal), saida e erro_texto.
 classe ResultadoProcesso
   construtor(esse, codigo: inteiro ou nulo, saida: texto, erro_texto: texto)
     esse.codigo = codigo
@@ -9,6 +10,7 @@ classe ResultadoProcesso
     esse.erro_texto = erro_texto
   fim
 
+  # Código de saída == 0.
   funcao sucesso usando (esse) -> booleano => esse.codigo == 0
 
   funcao texto usando (esse) -> texto
@@ -16,11 +18,14 @@ classe ResultadoProcesso
   fim
 fim
 
+# Execução de comandos externos sem shell (seguro por construção).
 classe Processo
+  # Roda comando com args e espera terminar (sem timeout na v1). Erro de Processo se não achar o programa.
   estatico funcao executar usando (comando: texto, args: lista = []) -> ResultadoProcesso
     declarar r = executar_processo(comando, args)
     retornar ResultadoProcesso(r["codigo"], r["saida"], r["erro_texto"])
   fim
 
+  # O comando está no PATH?
   estatico funcao existe usando (comando: texto) -> booleano => comando_existe(comando)
 fim

@@ -2,6 +2,7 @@
 # Rotulo, Botao, EntradaTexto, CaixaSelecao e paineis Linha/Coluna/Painel.
 # Widgets tem campos x/y publicos, desenhar(sup) e processar_evento(ev).
 
+# Texto fixo na tela.
 classe Rotulo
   construtor(esse, texto, x = 0, y = 0, cor = 16777215)
     esse.texto = texto
@@ -20,6 +21,7 @@ classe Rotulo
   funcao processar_evento usando (esse, ev) => falso
 fim
 
+# Botão retangular: clique (mouse_botao dentro) chama ao_clicar().
 classe Botao
   construtor(esse, texto, x, y, largura, altura, ao_clicar, cor = 5658198)
     esse.texto = texto
@@ -37,6 +39,7 @@ classe Botao
     retornar px >= esse.x e px < esse.x + esse.largura_valor e py >= esse.y e py < esse.y + esse.altura
   fim
 
+  # Consome o evento se o clique for dentro do botão.
   funcao processar_evento usando (esse, ev)
     se ev.tipo == "mouse_botao" e ev.botao == "esquerda" e ev.pressionado e esse._dentro(ev.x, ev.y) então
       esse.ao_clicar()
@@ -54,6 +57,7 @@ classe Botao
   fim
 fim
 
+# Caixa de texto editável: clique ativa; letras digitam, voltar apaga.
 classe EntradaTexto
   construtor(esse, x, y, largura, placeholder = "")
     esse.x = x
@@ -104,6 +108,7 @@ classe EntradaTexto
   fim
 fim
 
+# Caixinha marcada/desmarcada com rótulo, alterna no clique.
 classe CaixaSelecao
   construtor(esse, x, y, rotulo = "", marcado = falso)
     esse.x = x
@@ -134,6 +139,7 @@ classe CaixaSelecao
   fim
 fim
 
+# Container genérico: desenha e repassa eventos aos filhos em ordem.
 classe Painel
   construtor(esse, x = 0, y = 0)
     esse.x = x
@@ -165,6 +171,7 @@ classe Painel
   fim
 fim
 
+# Painel horizontal: posiciona os filhos lado a lado com espaçamento.
 classe Linha
   construtor(esse, x, y, espacamento = 8)
     esse.x = x
@@ -190,6 +197,7 @@ classe Linha
   fim
 fim
 
+# Painel vertical: posiciona os filhos um abaixo do outro (passo fixo de 28 + espaçamento).
 classe Coluna
   construtor(esse, x, y, espacamento = 8)
     esse.x = x

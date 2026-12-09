@@ -1,40 +1,49 @@
 # neblib 0.1.0 — tempo: instantes, duracoes e datas (Tier 2, desde 0.1.0)
 # O relogio e nativo (agora_millis/monotonico_millis); datas sao UTC.
 
+# Duração em milissegundos.
 classe Duracao
   construtor(esse, millis: inteiro)
     esse.__ms = inteiro(millis)
   fim
 
+  # Duração de s segundos.
   estatico funcao de_segundos usando (s: numero) -> Duracao => Duracao(inteiro(s * 1000))
   estatico funcao de_minutos usando (s: numero) -> Duracao => Duracao(inteiro(s * 60000))
   estatico funcao de_horas usando (h: numero) -> Duracao => Duracao(inteiro(h * 3600000))
 
   funcao millis usando (esse) -> inteiro => esse.__ms
+  # Duração em segundos (real).
   funcao segundos usando (esse) -> real => esse.__ms / 1000
 
+  # Soma de durações.
   funcao somar usando (esse, outra: Duracao) -> Duracao => Duracao(esse.__ms + outra.millis())
 
   funcao texto usando (esse) -> texto => texto(esse.__ms) + "ms"
 fim
 
+# Instante no tempo (milissegundos desde a época Unix).
 classe Instante
   construtor(esse, millis: inteiro)
     esse.__ms = inteiro(millis)
   fim
 
+  # O instante atual pelo relógio do sistema.
   estatico funcao agora usando () -> Instante => Instante(agora_millis())
 
   funcao millis usando (esse) -> inteiro => esse.__ms
 
+  # Instante deslocado pela duração.
   funcao adicionar usando (esse, duracao: Duracao) -> Instante => Instante(esse.__ms + duracao.millis())
 
+  # Duração entre dois instantes (este - alvo).
   funcao diferenca usando (esse, alvo: Instante) -> Duracao => Duracao(esse.__ms - alvo.millis())
 
   funcao antes_de usando (esse, alvo: Instante) -> booleano => esse.__ms < alvo.millis()
   funcao depois_de usando (esse, alvo: Instante) -> booleano => esse.__ms > alvo.millis()
   funcao igual_a usando (esse, alvo: Instante) -> booleano => esse.__ms == alvo.millis()
 
+  # Converte para data/hora civil UTC.
   funcao data_hora usando (esse) -> DataHora => DataHora.de_millis(esse.__ms)
 
   funcao texto usando (esse) -> texto => esse.data_hora().texto()
@@ -48,6 +57,7 @@ funcao _pad2 usando (n: inteiro) -> texto
 fim
 
 # Data/hora civil (UTC) derivada de millis desde a epoca Unix.
+# Data/hora civil UTC (ano, mes, dia, hora, minuto, segundo).
 classe DataHora
   construtor(esse, ano: inteiro, mes: inteiro, dia: inteiro, hora: inteiro, minuto: inteiro, segundo: inteiro)
     esse.ano = ano
@@ -60,6 +70,7 @@ classe DataHora
 
   estatico funcao agora usando () -> DataHora => Instante.agora().data_hora()
 
+  # Converte millis desde a época (precisa ser >= 0).
   estatico funcao de_millis usando (ms: inteiro) -> DataHora
     conferir ms >= 0 usando "Erro de Valor" detalhes "DataHora: millis negativo"
     declarar total_s = inteiro(ms / 1000)
@@ -87,6 +98,7 @@ classe DataHora
     retornar DataHora(ano, mes, dia, hora, minuto, segundo)
   fim
 
+  # Reconverte para millis desde a época.
   funcao para_millis usando (esse) -> inteiro
     declarar y = esse.ano
     se esse.mes <= 2 então
@@ -112,9 +124,12 @@ classe DataHora
   fim
 fim
 
+# Acesso rápido ao relógio: agora, monotonico, esperar e dormir.
 classe Tempo
   estatico funcao agora usando () -> Instante => Instante.agora()
   estatico funcao monotonico usando () -> inteiro => monotonico_millis()
+  # Dorme por ms milissegundos (negativo vira 0).
   estatico funcao esperar usando (ms: inteiro) -> nulo => esperar_millis(ms)
+  # Dorme por uma Duracao.
   estatico funcao dormir usando (duracao: Duracao) -> nulo => esperar_millis(duracao.millis())
 fim

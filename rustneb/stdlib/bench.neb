@@ -2,6 +2,7 @@ importar Duracao de tempo
 
 # neblib 0.1.0 — bench: cronometro e medicao de repeticoes (Tier 3, desde 0.1.0)
 
+# Resultado de uma medição: nome, iterações e tempo total (ms).
 classe ResultadoBench
   construtor(esse, nome: texto, iteracoes: inteiro, tempo_ms: inteiro)
     esse.nome = nome
@@ -9,6 +10,7 @@ classe ResultadoBench
     esse.tempo_ms = tempo_ms
   fim
 
+  # Milissegundos por iteração (0 se nenhuma).
   funcao tempo_por_iteracao usando (esse) -> real
     se esse.iteracoes == 0 então
       retornar 0
@@ -21,16 +23,19 @@ classe ResultadoBench
   fim
 fim
 
+# Cronômetro monotonico e medição de repetição de uma função.
 classe Cronometro
   construtor(esse)
     esse.__inicio = nulo
   fim
 
+  # Zera o cronômetro. Devolve o próprio cronômetro.
   funcao iniciar usando (esse) -> Cronometro
     esse.__inicio = monotonico_millis()
     retornar esse
   fim
 
+  # Tempo desde iniciar(). Erro de Valor se não iniciou.
   funcao decorrido usando (esse) -> Duracao
     conferir esse.__inicio != nulo usando "Erro de Valor" detalhes "Cronometro: iniciar() não foi chamado"
     retornar Duracao(monotonico_millis() - esse.__inicio)
@@ -39,6 +44,7 @@ classe Cronometro
   funcao encerrar usando (esse) -> Duracao => esse.decorrido()
 
   # Mede `f` repetido `iteracoes` vezes (tempo total em milissegundos).
+  # Chama f() iteracoes vezes medindo o total.
   funcao medir usando (esse, nome: texto, iteracoes: inteiro, f: função) -> ResultadoBench
     esse.iniciar()
     declarar i = 0

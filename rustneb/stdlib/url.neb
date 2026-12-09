@@ -2,6 +2,7 @@
 # Analise simples esquema://host[:porta]/caminho?consulta#fragmento (sem
 # codificacao percentual: o texto e preservado como veio).
 
+# URL analisada: esquema, host, porta, caminho, consulta (dict) e fragmento.
 classe Endereco
   construtor(esse, esquema: texto, host: texto, porta: inteiro ou nulo, caminho: texto, consulta: dicionário, fragmento: texto ou nulo)
     esse.esquema = esquema
@@ -12,6 +13,7 @@ classe Endereco
     esse.fragmento = fragmento
   fim
 
+  # Analisa esquema://host[:porta]/caminho?consulta#fragmento. Erro de Valor sem esquema.
   estatico funcao de_texto usando (s: texto) -> Endereco
     declarar pos = encontrar(s, "://")
     conferir pos > 0 usando "Erro de Valor" detalhes "Endereco: esquema ausente"
@@ -56,6 +58,7 @@ classe Endereco
     retornar Endereco(esquema, host, porta, caminho, consulta, fragmento)
   fim
 
+  # Parâmetro da query ou padrao se ausente.
   funcao parametro usando (esse, nome: texto, padrao: qualquer = nulo) -> qualquer
     se esse.consulta.tem(nome) então
       retornar esse.consulta[nome]
@@ -63,6 +66,7 @@ classe Endereco
     retornar padrao
   fim
 
+  # Reconstrói a URL (sem encoding percentual — preserva o texto).
   funcao texto usando (esse) -> texto
     declarar r = esse.esquema + "://" + esse.host
     se esse.porta != nulo então

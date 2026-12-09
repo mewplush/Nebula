@@ -209,7 +209,9 @@ funcao _toml_escrever_secao usando (dict: dicionário, prefixo: texto, linhas: l
   fim
 fim
 
+# Subconjunto de TOML: comentários, chave = valor, seções [a.b], strings, números, booleanos, listas e dicts inline.
 classe Toml
+  # Analisa o texto TOML para dict aninhado.
   estatico funcao analisar usando (s: texto) -> dicionário
     declarar raiz = {}
     declarar atual = raiz
@@ -234,6 +236,7 @@ classe Toml
     retornar raiz
   fim
 
+  # Serializa dict (escalares primeiro, depois seções em ordem).
   estatico funcao texto_de usando (d: dicionário) -> texto
     conferir tipo(d) == "dicionário" usando "Erro de Valor" detalhes "Toml.texto_de: esperado dicionário"
     declarar linhas = []

@@ -3,6 +3,26 @@ use nebrt::ast::{Expr, Stmt};
 use nebrt::error::Pos;
 use crate::model::{ClassInfo, OutlineEntry, RefSite, Scope, ScopeKind, Symbol, SymbolKind};
 
+/// Texto-fonte de um valor-padrão de parâmetro (literais, nomes, membros).
+fn expr_default_text(e: &Expr) -> String {
+    match e {
+        Expr::Int(n, _) => n.to_string(),
+        Expr::Float(n, _) => format!("{}", n),
+        Expr::Str(s, _) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+        Expr::Bool(b, _) => if *b { "verdadeiro".to_string() } else { "falso".to_string() },
+        Expr::Nulo(_) => "nulo".to_string(),
+        Expr::Var(n, _) => n.clone(),
+        Expr::Member { target, name, .. } => format!("{}.{}", expr_default_text(target), name),
+        Expr::List(items, _) => format!("[{}]", items.iter().map(|i| expr_default_text(i)).collect::<Vec<_>>().join(", ")),
+        Expr::Dict(pairs, _) => format!("{{{}}}", pairs.iter().map(|(k, v)| format!("{}: {}", expr_default_text(k), expr_default_text(v))).collect::<Vec<_>>().join(", ")),
+        Expr::Unary { op, expr, .. } => match op {
+            nebrt::ast::UnOp::Neg => format!("-{}", expr_default_text(expr)),
+            _ => "…".to_string(),
+        },
+        _ => "…".to_string(),
+    }
+}
+
 pub struct Builder {
     pub file: String,
     pub source: String,
@@ -147,6 +167,25 @@ impl Builder {
         None
     }
 
+    /// Docstring por comentário: bloco contíguo de linhas `#` logo acima
+    /// da linha da definição (1-based). Sem mudança de linguagem — o
+    /// parser ignora comentários; quem lê é esta análise.
+    fn doc_acima(&self, linha_def: usize) -> Option<String> {
+        let mut partes: Vec<String> = Vec::new();
+        let mut idx = linha_def as i64 - 2;
+        while idx >= 0 {
+            let raw = self.source_lines.get(idx as usize)?;
+            let t = raw.trim_start();
+            if !t.starts_with('#') { break; }
+            partes.push(t[1..].trim_start().to_string());
+            idx -= 1;
+        }
+        if partes.is_empty() { return None; }
+        partes.reverse();
+        let texto = partes.join("\n").trim().to_string();
+        if texto.is_empty() { None } else { Some(texto) }
+    }
+
     fn outline(&mut self, name: &str, kind: SymbolKind, pos: Pos, depth: usize) {
         self.outline.push(OutlineEntry { name: name.to_string(), kind, line: pos.line, col: pos.col, depth });
     }
@@ -166,7 +205,7 @@ impl Builder {
                     name: name.clone(), kind: kind.clone(),
                     ty: ty.clone().or(inferred),
                     annotation: ty.clone(),
-                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: self.doc_acima(npos.line), param_defaults: Vec::new(),
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 });
@@ -210,6 +249,8 @@ impl Builder {
                     params: params.clone(),
                     has_defaults: defaults.iter().map(|d| d.is_some()).collect(),
                     param_types: param_types.clone(),
+                    param_defaults: defaults.iter().map(|d| d.as_ref().map(|e| expr_default_text(e))).collect(),
+                    doc: self.doc_acima(npos.line),
                     return_type: inferred_return,
                     owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
@@ -227,7 +268,7 @@ impl Builder {
                     let pty = param_types.get(i).cloned().unwrap_or(None);
                     self.scopes[fscope].symbols.push(Symbol {
                         name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
-                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: param_cols[i], scope_id: fscope,
                     });
@@ -238,7 +279,7 @@ impl Builder {
                     if let Some(cn) = self.cur_class.clone() {
                         self.scopes[fscope].symbols.push(Symbol {
                             name: "esse".to_string(), kind: SymbolKind::Parameter, ty: Some(cn), annotation: None,
-                            params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                            params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                             return_type: None, owner_class: None, class_info: None,
                             line: pos.line, col: pos.col, scope_id: fscope,
                         });
@@ -254,7 +295,7 @@ impl Builder {
                 let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: SymbolKind::Class, ty: None, annotation: None,
-                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: self.doc_acima(npos.line), param_defaults: Vec::new(),
                     return_type: None, owner_class: None, class_info: Some(ci),
                     line: npos.line, col: npos.col, scope_id,
                 });
@@ -271,7 +312,7 @@ impl Builder {
                 let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
                     name: name.clone(), kind: SymbolKind::Enum, ty: None, annotation: None,
-                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: self.doc_acima(npos.line), param_defaults: Vec::new(),
                     return_type: None, owner_class: None, class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 });
@@ -281,7 +322,7 @@ impl Builder {
                 if let Some(a) = alias {
                     self.add_symbol(scope_id, Symbol {
                         name: a.clone(), kind: SymbolKind::Import, ty: Some(format!("modulo {}", module)), annotation: None,
-                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: pos.col, scope_id,
                     });
@@ -289,7 +330,7 @@ impl Builder {
                 for n in names {
                     self.add_symbol(scope_id, Symbol {
                         name: n.clone(), kind: SymbolKind::Import, ty: None, annotation: None,
-                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: pos.col, scope_id,
                     });
@@ -308,7 +349,7 @@ impl Builder {
                     self.add_symbol(scope_id, Symbol {
                         name: name.clone(), kind: SymbolKind::Variable,
                         ty, annotation: None,
-                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: self.doc_acima(npos.line), param_defaults: Vec::new(),
                         return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                         line: npos.line, col: npos.col, scope_id,
                     });
@@ -345,7 +386,7 @@ impl Builder {
                 self.add_symbol(scope_id, Symbol {
                     name: var.clone(), kind: SymbolKind::Variable,
                     ty: None, annotation: None,
-                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 });
@@ -358,7 +399,7 @@ impl Builder {
                 self.add_symbol(scope_id, Symbol {
                     name: var.clone(), kind: SymbolKind::Variable,
                     ty: Some("inteiro".to_string()), annotation: None,
-                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                    params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
                 });
@@ -403,7 +444,7 @@ impl Builder {
                     let pty = param_types.get(i).cloned().unwrap_or(None);
                     self.scopes[lscope].symbols.push(Symbol {
                         name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
-                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(),
+                        params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: pos.col, scope_id: lscope,
                     });

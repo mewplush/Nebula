@@ -3,47 +3,61 @@
 # (ex.: Texto.dividir(s, ",")). O núcleo é nativo (nebrt); este módulo é a
 # camada pública em Nebula (STYLE.md §7/§10).
 
+# Operações sobre textos (statico). Use Texto.maiusculo(s) ou o método da string s.maiusculo.
 classe Texto
   # Separa `s` por `sep` (sep vazio quebra em caracteres). Erro se tipos errados.
-  função dividir usando (s: texto, sep: texto) -> lista => dividir(s, sep)
+  estático função dividir usando (s: texto, sep: texto) -> lista => dividir(s, sep)
 
   # Junta os itens (convertidos para texto) com `sep` entre eles.
-  função juntar usando (partes: lista, sep: texto = "") -> texto => juntar(partes, sep)
+  # Junta itens convertidos para texto separando por `sep`.
+  estático função juntar usando (partes: lista, sep: texto = "") -> texto => juntar(partes, sep)
 
   # Remove espaços das pontas.
-  função limpar usando (s: texto) -> texto => limpar(s)
+  # Remove espaços das pontas do texto.
+  estático função limpar usando (s: texto) -> texto => limpar(s)
 
-  funcao substituir usando (s: texto, antes: texto, por: texto) -> texto => substituir(s, antes, por)
+  # Substitui todas as ocorrências de `antes` por `por`.
+  estático função substituir usando (s: texto, antes: texto, por: texto) -> texto => substituir(s, antes, por)
 
-  função comeca_com usando (s: texto, prefixo: texto) -> booleano => começa_com(s, prefixo)
+  # Verdadeiro se o texto começa com o prefixo.
+  estático função comeca_com usando (s: texto, prefixo: texto) -> booleano => começa_com(s, prefixo)
 
-  função termina_com usando (s: texto, sufixo: texto) -> booleano => termina_com(s, sufixo)
+  # Verdadeiro se o texto termina com o sufixo.
+  estático função termina_com usando (s: texto, sufixo: texto) -> booleano => termina_com(s, sufixo)
 
   # Índice (em caracteres) da 1ª ocorrência de `sub`, ou -1 se não achar.
-  função encontrar usando (s: texto, sub: texto) -> inteiro => encontrar(s, sub)
+  # Índice (em caracteres) da primeira ocorrência, ou -1 se não achar.
+  estático função encontrar usando (s: texto, sub: texto) -> inteiro => encontrar(s, sub)
 
   # Trecho [ini, final) em caracteres (índices negativos contam do fim).
-  função subtexto usando (s: texto, ini: inteiro, final: inteiro ou nulo = nulo) -> texto
+  # Trecho [ini, final) em caracteres; índices negativos contam do fim.
+  estático função subtexto usando (s: texto, ini: inteiro, final: inteiro ou nulo = nulo) -> texto
     se final == nulo então
       retornar subtexto(s, ini)
     fim
     retornar subtexto(s, ini, final)
   fim
 
-  função maiusculo usando (s: texto) -> texto => maiusculo(s)
-  função minusculo usando (s: texto) -> texto => minusculo(s)
+  # Texto em maiúsculas.
+  estático função maiusculo usando (s: texto) -> texto => maiusculo(s)
+  # Texto em minúsculas.
+  estático função minusculo usando (s: texto) -> texto => minusculo(s)
 
   # Código (inteiro) do primeiro caractere de `s`.
-  função codigo_char usando (s: texto) -> inteiro => codigo_char(s)
+  # Código Unicode do primeiro caractere do texto.
+  estático função codigo_char usando (s: texto) -> inteiro => codigo_char(s)
 
   # Caractere de 1 letra a partir do código inteiro.
-  função caractere usando (cod: inteiro) -> texto => caractere(cod)
+  # Caractere de 1 letra a partir do código inteiro (ex.: caractere(65) = "A").
+  estático função caractere usando (cod: inteiro) -> texto => caractere(cod)
 
   # `s` repetido `n` vezes (n <= 0 produz "").
-  função repetir usando (s: texto, n: inteiro) -> texto => s.repetir(n)
+  # O texto repetido n vezes (n <= 0 produz "").
+  estático função repetir usando (s: texto, n: inteiro) -> texto => s.repetir(n)
 
   # `s` completado à direita com `caractere` até `largura` caracteres.
-  função preencher usando (s: texto, largura: inteiro, caractere: texto = " ") -> texto
+  # Completa à direita com `caractere` até atingir `largura` caracteres.
+  estático função preencher usando (s: texto, largura: inteiro, caractere: texto = " ") -> texto
     declarar ch = subtexto(caractere, 0, 1)
     declarar r = s
     enquanto tamanho(r) < largura faca
@@ -53,7 +67,8 @@ classe Texto
   fim
 
   # `s` completado à esquerda com `caractere` até `largura` caracteres.
-  função preencher_esquerda usando (s: texto, largura: inteiro, caractere: texto = " ") -> texto
+  # Completa à esquerda com `caractere` até atingir `largura`.
+  estático função preencher_esquerda usando (s: texto, largura: inteiro, caractere: texto = " ") -> texto
     declarar ch = subtexto(caractere, 0, 1)
     declarar r = s
     enquanto tamanho(r) < largura faca
@@ -63,7 +78,8 @@ classe Texto
   fim
 
   # Quantas vezes `sub` ocorre em `s` (sub vazio conta 0).
-  função contar usando (s: texto, sub: texto) -> inteiro
+  # Quantas vezes `sub` ocorre no texto (sub vazio conta 0).
+  estático função contar usando (s: texto, sub: texto) -> inteiro
     se sub == "" então
       retornar 0
     fim
@@ -72,27 +88,33 @@ classe Texto
 fim
 
 # Construtor de texto (builder): acumula pedaços e junta no fim.
+# Builder de texto: acumule pedaços com adicionar/adicionar_linha e feche com construir().
 classe ConstrutorDeTexto
   construtor(esse)
     esse.partes = []
   fim
 
+  # Acumula texto(s) no builder. Devolve o próprio builder.
   funcao adicionar usando (esse, s: texto) -> ConstrutorDeTexto
     esse.partes.colocar(texto(s))
     retornar esse
   fim
 
+  # Como adicionar, mas acrescenta quebra de linha no fim.
   funcao adicionar_linha usando (esse, s: texto) -> ConstrutorDeTexto
     esse.partes.colocar(texto(s) + "\n")
     retornar esse
   fim
 
+  # Junta tudo que foi acumulado, em ordem.
   funcao construir usando (esse) -> texto => juntar(esse.partes, "")
 
+  # Esvazia o builder.
   funcao limpar usando (esse) -> ConstrutorDeTexto
     esse.partes = []
     retornar esse
   fim
 
+  # Caracteres do texto já construído.
   funcao tamanho usando (esse) -> inteiro => tamanho(esse.construir())
 fim

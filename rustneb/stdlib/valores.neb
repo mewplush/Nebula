@@ -2,21 +2,26 @@
 # Adaptado do esboço docs/valores.neb: classes Nebula, nomes ASCII.
 # Observação: "alvo" é palavra reservada, por isso os parâmetros se chamam "alvo".
 
+# Verdadeiro se x é instância de alguma classe *Opcional.
 funcao eh_opcional usando (x: qualquer) -> booleano
   retornar tipo(x) em ["ValorOpcional", "NumeroOpcional", "TextoOpcional", "BooleanoOpcional", "ListaOpcional"]
 fim
 
 # Valor de um tipo ou nulo, com operacoes que propagam a ausencia.
+# Valor de um tipo ou nulo. Operações com nulo: nulo+x = x, x*nulo = x, qualquer/0 com ausência = 0 (ver __operar).
 classe ValorOpcional
   construtor(esse, tipo_nome: texto, x: qualquer = nulo)
     conferir tipo(x) == tipo_nome ou tipo(x) == "nulo" usando "Erro de Valor" detalhes "Esperava-se ${tipo_nome} ou nulo, veio ${tipo(x)}"
     esse.__val = x
   fim
 
+  # Verdadeiro se há valor presente.
   funcao existe usando (esse) -> booleano => esse.__val != nulo
 
+  # O valor interno (ou nulo).
   funcao valor usando (esse) -> qualquer => esse.__val
 
+  # O valor se existir, senão o padrão.
   funcao valor_ou usando (esse, padrao: qualquer) -> qualquer
     se esse.existe() então
       retornar esse.__val
@@ -24,6 +29,7 @@ classe ValorOpcional
     retornar padrao
   fim
 
+  # Define um novo valor (checa tipo se já houver um). Devolve o próprio opcional.
   funcao definir usando (esse, x: qualquer) -> ValorOpcional
     se x != nulo e esse.__val != nulo e tipo(x) != tipo(esse.__val) então
       levantar "Erro de Valor", "Tipo incompatível: ${tipo(x)}"
@@ -32,6 +38,7 @@ classe ValorOpcional
     retornar esse
   fim
 
+  # Volta a ficar ausente (nulo).
   funcao limpar_valor usando (esse) -> ValorOpcional
     esse.__val = nulo
     retornar esse
@@ -81,6 +88,7 @@ classe ValorOpcional
   fim
 fim
 
+# Opcional numérico: existe() é verdadeiro para inteiro e real.
 classe NumeroOpcional extende ValorOpcional
   construtor(esse, x: numero = nulo)
     super.construtor("número", x)
@@ -93,6 +101,7 @@ classe NumeroOpcional extende ValorOpcional
   funcao texto usando (esse) => texto(esse.__val)
 fim
 
+# Opcional de texto com tamanho/maiusculo/minusculo seguros para ausência.
 classe TextoOpcional extende ValorOpcional
   construtor(esse, x: texto = nulo)
     super.construtor("string", x)
@@ -130,6 +139,7 @@ classe TextoOpcional extende ValorOpcional
   funcao texto usando (esse) => esse.valor_ou("")
 fim
 
+# Opcional booleano com negar() e verdadeiro_ou().
 classe BooleanoOpcional extende ValorOpcional
   construtor(esse, x: booleano = nulo)
     super.construtor("booleano", x)
@@ -161,6 +171,7 @@ classe BooleanoOpcional extende ValorOpcional
   funcao texto usando (esse) => texto(esse.__val)
 fim
 
+# Opcional de lista; adicionar_item cria a lista se ausente.
 classe ListaOpcional extende ValorOpcional
   construtor(esse, x: lista = nulo)
     super.construtor("lista", x)
@@ -193,6 +204,7 @@ classe ListaOpcional extende ValorOpcional
 fim
 
 # Texto restrito a um conjunto de opcoes (como um enum dinamico).
+# Texto restrito a um conjunto de opções (enum dinâmico validado).
 classe StringLiteral
   construtor(esse, opcoes: lista)
     conferir tipo(opcoes) == "lista" usando "Erro de Valor" detalhes "StringLiteral: opcoes precisa ser uma lista"
@@ -200,6 +212,7 @@ classe StringLiteral
     esse.lit = nulo
   fim
 
+  # Fixa o literal se estiver nas opções, senão Erro de Valor.
   funcao definir usando (esse, string_lit: texto) -> StringLiteral
     conferir esse.opcoes.procurar(string_lit) >= 0 usando "Erro de Valor" detalhes "StringLiteral: '${string_lit}' não está nas opções"
     esse.lit = string_lit
@@ -212,6 +225,7 @@ classe StringLiteral
 fim
 
 # Numero restrito a um intervalo [minimo, maximo].
+# Número restrito a [minimo, maximo], com definir (checa) e ajustar (clampa).
 classe IntervaloNumerico
   construtor(esse, minimo: numero, maximo: numero)
     conferir minimo <= maximo usando "Erro de Valor" detalhes "IntervaloNumerico: mínimo não pode ser maior que o máximo"
@@ -226,6 +240,7 @@ classe IntervaloNumerico
     retornar esse
   fim
 
+  # Clampa x ao intervalo e fixa.
   funcao ajustar usando (esse, x: numero) -> IntervaloNumerico
     se x < esse.minimo então
       esse.atual = esse.minimo

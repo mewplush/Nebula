@@ -254,7 +254,23 @@ impl Server {
 // Recursos (Stage 9.5): outline, hover, definição, completar, ações.
 // ------------------------------------------------------------------
 
+fn param_default_suffix(sym: &crate::model::Symbol, i: usize) -> String {
+    match sym.param_defaults.get(i).and_then(|d| d.as_ref()) {
+        Some(txt) => format!(" = {}", txt),
+        None if sym.has_defaults.get(i).copied().unwrap_or(false) => " = …".to_string(),
+        None => String::new(),
+    }
+}
+
 fn describe_symbol(sym: &crate::model::Symbol) -> String {
+    let base = describe_symbol_base(sym);
+    match &sym.doc {
+        Some(d) if !d.trim().is_empty() => format!("{}\n\n{}", base, d.trim()),
+        _ => base,
+    }
+}
+
+fn describe_symbol_base(sym: &crate::model::Symbol) -> String {
     use crate::model::SymbolKind;
     match sym.kind {
         SymbolKind::Function | SymbolKind::Method => {
@@ -262,7 +278,7 @@ fn describe_symbol(sym: &crate::model::Symbol) -> String {
             let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
                 let mut t = p.clone();
                 if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
-                if sym.has_defaults.get(i).copied().unwrap_or(false) { t += " = …"; }
+                t += &param_default_suffix(sym, i);
                 t
             }).collect();
             if sym.kind == SymbolKind::Method && !params.is_empty() && params[0] == "esse" {
@@ -338,7 +354,7 @@ fn signature_of(sym: &crate::model::Symbol) -> String {
     let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
         let mut t = p.clone();
         if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
-        if sym.has_defaults.get(i).copied().unwrap_or(false) { t += " = …"; }
+        t += &param_default_suffix(sym, i);
         t
     }).collect();
     if sym.kind == crate::model::SymbolKind::Method && !params.is_empty() && params[0] == "esse" {
@@ -1383,7 +1399,7 @@ impl Server {
         for pi in 0..sym.params.len() {
             let mut label = sym.params[pi].clone();
             if let Some(Some(ty)) = sym.param_types.get(pi) { label += &format!(": {}", ty); }
-            if sym.has_defaults.get(pi).copied().unwrap_or(false) { label += " = …"; }
+            label += &param_default_suffix(&sym, pi);
             params_json.push(json!({"label": label}));
         }
         let active_clamped = if params_json.is_empty() { 0 } else { active.min(params_json.len() - 1) };
@@ -1658,7 +1674,7 @@ fn class_member_items(
                 if skip_ctor && (mname == "principal" || mname == "construtor") { continue; }
                 seen.insert(mname.clone());
                 let detail = format!("{}{}", signature_of(msym), if origin.is_empty() { String::new() } else { format!("  ({})", origin) });
-                items.push(make_item(mname, 2, &detail, None, sort, None, false, None));
+                items.push(make_item(mname, 2, &detail, Some(describe_symbol(msym)), sort, None, false, None));
             }
             for attr in &ci.attributes {
                 if seen.insert(attr.clone()) {
@@ -1883,6 +1899,26 @@ mod tests {
         let body = out.iter().filter_map(|m| Some(m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str()))).find(|b| b.contains("\"id\":2")).unwrap();
         assert!(body.contains("ler_arquivo(caminho)"), "hover sem assinatura: {}", body);
         assert!(body.contains("Erro de Arquivo"), "hover sem doc: {}", body);
+    }
+
+    #[test]
+    fn hover_shows_docstring_and_default_value() {
+        // Docstring por comentário acima da definição + valor padrão real
+        // na assinatura (não só "= …").
+        let src = "# Soma dois números com um deslocamento opcional.\nfuncao somar(using_a, deslocamento = 10)\n  retornar using_a + deslocamento\nfim\nsomar(1)\n";
+        let src = src.replace("using_a", "a");
+        let uri = "file:///C:/teste_doc.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // hover na chamada (linha 4, "somar")
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":4,"character":2}}}), &mut out);
+        let body = out.iter().filter_map(|m| Some(m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str()))).find(|b| b.contains("\"id\":2")).unwrap_or("");
+        assert!(body.contains("deslocamento = 10"), "hover sem default real: {}", body);
+        assert!(body.contains("deslocamento opcional"), "hover sem docstring: {}", body);
     }
 
     #[test]

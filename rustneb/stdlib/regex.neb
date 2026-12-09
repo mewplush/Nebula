@@ -1,6 +1,7 @@
 # neblib 0.1.0 — regex: expressoes regulares sobre o nucleo nativo (Tier 4, desde 0.1.0)
 # Padrao invalido levanta "Erro de Valor" na construcao.
 
+# Um casamento de regex: inicio, fim, texto e grupos (grupo 0 = casamento todo).
 classe Casamento
   construtor(esse, dados: dicionário)
     esse.inicio = dados["inicio"]
@@ -9,19 +10,24 @@ classe Casamento
     esse.__grupos = dados["grupos"]
   fim
 
+  # Texto do grupo n, ou nulo se o grupo não participou.
   funcao grupo usando (esse, n: inteiro = 0) -> texto? => esse.__grupos[n]
 
+  # Todos os grupos (0..n), com nulo nos que não participaram.
   funcao todos_grupos usando (esse) -> lista => fatiar(esse.__grupos, 0)
 fim
 
+# Expressão regular compilada (validada na construção).
 classe Regex
   construtor(esse, padrao: texto)
     regex_compilar(padrao)
     esse.padrao = padrao
   fim
 
+  # O padrão casa em algum lugar do texto?
   funcao testar usando (esse, texto: texto) -> booleano => regex_testar(esse.padrao, texto)
 
+  # Primeiro casamento, ou nulo.
   funcao buscar usando (esse, texto: texto) -> Casamento?
     declarar d = regex_buscar(esse.padrao, texto)
     se d == nulo então
@@ -30,6 +36,7 @@ classe Regex
     retornar Casamento(d)
   fim
 
+  # Todos os casamentos não sobrepostos (lista de Casamento).
   funcao buscar_todas usando (esse, texto: texto) -> lista
     declarar r = []
     para cada d em regex_buscar_todas(esse.padrao, texto) faca
@@ -38,6 +45,7 @@ classe Regex
     retornar r
   fim
 
+  # Substitui todos os casamentos (use $1, $2… na reposição).
   funcao substituir usando (esse, texto: texto, reposicao: texto) -> texto
     retornar regex_substituir(esse.padrao, texto, reposicao)
   fim

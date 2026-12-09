@@ -1107,6 +1107,14 @@ impl Linter {
             self.mark_used(name);
             return;
         }
+        // Runtime (os três motores): atribuição a nome existente em escopo
+        // externo ATUALIZA essa variável — não cria local sombreada.
+        if let Some((escopo_ex, _)) = &existing {
+            if *escopo_ex != scope {
+                self.mark_used(name);
+                return;
+            }
+        }
         if change_value {
             if let Some((_, ex)) = &existing {
                 if self.scopes[scope].kind == "function"

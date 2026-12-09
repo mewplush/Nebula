@@ -37,6 +37,7 @@ funcao _md_ordenar_lista usando (lista: lista) -> lista
   retornar r
 fim
 
+# Matriz densa 2D (lista de listas de números). Broadcasting mínimo; reduções com eixo; Gauss-Jordan para inversa/solver.
 classe MatrizDensa
   construtor(esse, linhas: lista)
     conferir tipo(linhas) == "lista" usando "Erro de Valor" detalhes "MatrizDensa: linhas precisa ser uma lista"
@@ -60,6 +61,7 @@ classe MatrizDensa
 
   estatico funcao de_lista usando (listas: lista) -> MatrizDensa => MatrizDensa(listas)
 
+  # Matriz preenchida com 0.
   estatico funcao zeros usando (nlinhas: inteiro, ncolunas: inteiro) -> MatrizDensa
     declarar linhas = []
     declarar i = 0
@@ -76,6 +78,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Matriz preenchida com 1.
   estatico funcao uns usando (nlinhas: inteiro, ncolunas: inteiro) -> MatrizDensa
     declarar linhas = []
     declarar i = 0
@@ -92,6 +95,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Matriz identidade n x n.
   estatico funcao identidade usando (n: inteiro) -> MatrizDensa
     declarar m = MatrizDensa.zeros(n, n)
     declarar i = 0
@@ -103,6 +107,7 @@ classe MatrizDensa
   fim
 
   # 1 x n: inicio, inicio+passo, ... < fim (como o arange, mas 2D).
+  # Linha 1 x n: inicio, +passo, ... < final.
   estatico funcao arange usando (inicio: numero, final: numero, passo: numero = 1) -> MatrizDensa
     conferir passo != 0 usando "Erro de Valor" detalhes "MatrizDensa.arange: passo não pode ser zero"
     declarar linha = []
@@ -122,6 +127,7 @@ classe MatrizDensa
   fim
 
   # 1 x n: n valores igualmente espaçados de inicio a fim (reais).
+  # Linha 1 x n igualmente espaçada de inicio a final (reais).
   estatico funcao linspace usando (inicio: numero, final: numero, n: inteiro) -> MatrizDensa
     conferir n >= 1 usando "Erro de Valor" detalhes "MatrizDensa.linspace: n precisa ser >= 1"
     declarar linha = []
@@ -138,6 +144,7 @@ classe MatrizDensa
     retornar MatrizDensa([linha])
   fim
 
+  # Reais em [0, 1) do Gerador dado (ou um novo).
   estatico funcao aleatoria usando (nlinhas: inteiro, ncolunas: inteiro, gerador: Gerador? = nulo) -> MatrizDensa
     declarar g = gerador
     se g == nulo então
@@ -160,23 +167,27 @@ classe MatrizDensa
 
   funcao nlinhas usando (esse) -> inteiro => tamanho(esse.__linhas)
   funcao ncolunas usando (esse) -> inteiro => esse.__cols
+  # [linhas, colunas].
   funcao forma usando (esse) -> lista => [esse.nlinhas(), esse.ncolunas()]
 
   funcao _checar_indice usando (esse, i, j)
     conferir i >= 0 e i < esse.nlinhas() e j >= 0 e j < esse.ncolunas() usando "Erro de Índice" detalhes "MatrizDensa: índice (${i}, ${j}) fora de ${esse.forma()}"
   fim
 
+  # Elemento (i, j). Erro de Índice fora da matriz.
   funcao obter usando (esse, i: inteiro, j: inteiro) -> qualquer
     esse._checar_indice(i, j)
     retornar esse.__linhas[i][j]
   fim
 
+  # Define o elemento (i, j). Devolve a matriz.
   funcao definir usando (esse, i: inteiro, j: inteiro, v: qualquer) -> MatrizDensa
     esse._checar_indice(i, j)
     esse.__linhas[i][j] = v
     retornar esse
   fim
 
+  # Cópia como lista de listas.
   funcao para_lista usando (esse) -> lista
     declarar r = []
     para cada linha em esse.__linhas faca
@@ -210,6 +221,7 @@ classe MatrizDensa
   fim
 
   # Fatiamento [ini_l, fim_l) x [ini_c, fim_c), indices negativos do fim.
+  # Submatriz [ini_l, fim_l) x [ini_c, fim_c); negativos contam do fim.
   funcao fatia usando (esse, ini_l: inteiro, fim_l: inteiro, ini_c: inteiro, fim_c: inteiro) -> MatrizDensa
     declarar nl = esse.nlinhas()
     declarar nc = esse.ncolunas()
@@ -232,6 +244,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Remonta com outra forma (mesmo total de elementos).
   funcao reshape usando (esse, nlinhas2: inteiro, ncolunas2: inteiro) -> MatrizDensa
     conferir nlinhas2 * ncolunas2 == esse.nlinhas() * esse.ncolunas() usando "Erro de Valor" detalhes "MatrizDensa.reshape: total de elementos difere (${esse.forma()} -> [${nlinhas2}, ${ncolunas2}])"
     declarar plano = []
@@ -255,6 +268,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Troca linhas por colunas.
   funcao transpor usando (esse) -> MatrizDensa
     declarar linhas = []
     declarar j = 0
@@ -271,6 +285,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Junta com alvo no eixo 0 (linhas) ou 1 (colunas).
   funcao concatenar usando (esse, alvo: MatrizDensa, eixo: inteiro = 0) -> MatrizDensa
     conferir tipo(alvo) == "MatrizDensa" usando "Erro de Valor" detalhes "MatrizDensa.concatenar: esperado MatrizDensa"
     se eixo == 0 então
@@ -288,6 +303,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Empilha várias matrizes concatenando em sequência.
   estatico funcao empilhar usando (matrizes: lista, eixo: inteiro = 0) -> MatrizDensa
     conferir tamanho(matrizes) > 0 usando "Erro de Valor" detalhes "MatrizDensa.empilhar: lista vazia"
     declarar r = matrizes[0]
@@ -409,6 +425,7 @@ classe MatrizDensa
     retornar esse._op_escalar_cpara(alvo, codigo)
   fim
 
+  # Soma elemento a elemento (matriz com broadcasting mínimo ou escalar).
   funcao somar usando (esse, alvo: qualquer) -> MatrizDensa => esse._binaria(alvo, 0)
   funcao subtrair usando (esse, alvo: qualquer) -> MatrizDensa => esse._binaria(alvo, 1)
   funcao multiplicar usando (esse, alvo: qualquer) -> MatrizDensa => esse._binaria(alvo, 2)
@@ -420,6 +437,7 @@ classe MatrizDensa
   funcao igual_a usando (esse, alvo: qualquer) -> MatrizDensa => esse._binaria(alvo, 8)
   funcao diferente_de usando (esse, alvo: qualquer) -> MatrizDensa => esse._binaria(alvo, 9)
 
+  # Produto matricial clássico (colunas desta = linhas da outra).
   funcao multiplicar_matriz usando (esse, alvo: MatrizDensa) -> MatrizDensa
     conferir esse.ncolunas() == alvo.nlinhas() usando "Erro de Valor" detalhes "MatrizDensa.multiplicar_matriz: formas incompatíveis ${esse.forma()} e ${alvo.forma()}"
     declarar linhas = []
@@ -443,6 +461,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Elementos onde a máscara booleana (mesma forma) é verdadeira, em ordem.
   funcao selecionar_mascara usando (esse, mascara: MatrizDensa) -> lista
     conferir tipo(mascara) == "MatrizDensa" e mascara.nlinhas() == esse.nlinhas() e mascara.ncolunas() == esse.ncolunas() usando "Erro de Valor" detalhes "MatrizDensa.selecionar_mascara: máscara com forma diferente"
     declarar r = []
@@ -561,11 +580,17 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Soma total (nulo) ou por eixo: 0 vira linha, 1 vira coluna.
   funcao soma usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 0)
+  # Média (real), total ou por eixo.
   funcao media usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 1)
+  # Menor elemento, total ou por eixo.
   funcao minimo usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 2)
+  # Maior elemento, total ou por eixo.
   funcao maximo usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 3)
+  # Variância populacional (como numpy: /n).
   funcao variancia usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 4)
+  # Desvio padrão populacional.
   funcao desvio usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._reduzir(eixo, 5)
 
   funcao _arg_extremo usando (esse, eixo, modo)
@@ -613,9 +638,12 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Índice do menor: número plano (nulo) ou MatrizDensa por eixo.
   funcao argmin usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._arg_extremo(eixo, 0)
+  # Índice do maior: número plano (nulo) ou MatrizDensa por eixo.
   funcao argmax usando (esse, eixo: inteiro? = nulo) -> qualquer => esse._arg_extremo(eixo, 1)
 
+  # Linhas (eixo 1) ou colunas (eixo 0) ordenadas crescente.
   funcao ordenar usando (esse, eixo: inteiro = 1) -> MatrizDensa
     conferir eixo == 0 ou eixo == 1 usando "Erro de Valor" detalhes "MatrizDensa.ordenar: eixo precisa ser 0 ou 1"
     se eixo == 1 então
@@ -657,6 +685,7 @@ classe MatrizDensa
     retornar linhas
   fim
 
+  # Determinante por eliminação com pivoteamento parcial. Quadrada apenas.
   funcao determinante usando (esse) -> real
     conferir esse.nlinhas() == esse.ncolunas() usando "Erro de Valor" detalhes "MatrizDensa.determinante: matriz precisa ser quadrada"
     declarar n = esse.nlinhas()
@@ -700,6 +729,7 @@ classe MatrizDensa
     retornar det
   fim
 
+  # Inversa por Gauss-Jordan. Erro de Valor se singular.
   funcao inversa usando (esse) -> MatrizDensa
     conferir esse.nlinhas() == esse.ncolunas() usando "Erro de Valor" detalhes "MatrizDensa.inversa: matriz precisa ser quadrada"
     declarar n = esse.nlinhas()
@@ -768,6 +798,7 @@ classe MatrizDensa
     retornar MatrizDensa(saida)
   fim
 
+  # Resolve A x = b (via inversa). Devolve lista de reais.
   funcao resolver usando (esse, b: lista) -> lista
     conferir esse.nlinhas() == esse.ncolunas() usando "Erro de Valor" detalhes "MatrizDensa.resolver: matriz precisa ser quadrada"
     conferir tamanho(b) == esse.nlinhas() usando "Erro de Valor" detalhes "MatrizDensa.resolver: b com tamanho incompatível"
@@ -787,6 +818,7 @@ classe MatrizDensa
     retornar x
   fim
 
+  # Norma de Frobenius (sqrt da soma dos quadrados).
   funcao norma usando (esse) -> real
     declarar s = 0.0
     para cada linha em esse.__linhas faca
@@ -798,6 +830,7 @@ classe MatrizDensa
     retornar raiz_quadrada(s)
   fim
 
+  # Formato: [linhas u32be][colunas u32be][doubles BE...].
   funcao para_bytes usando (esse) -> Bytes
     declarar lista = []
     declarar nl = esse.nlinhas()
@@ -820,6 +853,7 @@ classe MatrizDensa
     retornar Bytes(lista)
   fim
 
+  # Reconstrói de para_bytes (valida o tamanho).
   estatico funcao de_bytes usando (entrada: Bytes ou lista) -> MatrizDensa
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
@@ -846,6 +880,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Lê CSV (células viram inteiro/real/texto).
   estatico funcao ler_csv usando (caminho: texto) -> MatrizDensa
     declarar leitor = LeitorCsv(ler_arquivo(caminho))
     declarar linhas = []
@@ -869,6 +904,7 @@ classe MatrizDensa
     retornar MatrizDensa(linhas)
   fim
 
+  # Escreve a matriz como CSV. Devolve a matriz.
   funcao escrever_csv usando (esse, caminho: texto) -> MatrizDensa
     declarar escritor = EscritorCsv()
     para cada linha em esse.__linhas faca
@@ -878,6 +914,7 @@ classe MatrizDensa
     retornar esse
   fim
 
+  # Mesma forma e mesmos elementos.
   funcao estruturalmente_igual usando (esse, alvo: MatrizDensa) -> booleano
     se tipo(alvo) != "MatrizDensa" então
       retornar falso

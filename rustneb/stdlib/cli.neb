@@ -1,6 +1,7 @@
 # neblib 0.1.0 — cli: analise de argumentos de linha de comando (Tier 3, desde 0.1.0)
 # Formas aceitas: --nome valor, --nome=valor, --flag (sem valor).
 
+# Uma opção de linha de comando: nome, flag (sem valor) ou valor com padrão.
 classe Opcao
   construtor(esse, nome: texto, eh_flag: booleano = falso, padrao: qualquer = nulo)
     esse.nome = nome
@@ -9,6 +10,7 @@ classe Opcao
   fim
 fim
 
+# Analisa argumentos longos --nome valor / --nome=valor / --flag.
 classe ParserDeArgumentos
   construtor(esse, opcoes: lista)
     esse.__opcoes = opcoes
@@ -25,6 +27,7 @@ classe ParserDeArgumentos
     retornar nulo
   fim
 
+  # Processa args (lista de textos), aplicando padrões. Erro de Valor em opção desconhecida ou valor faltando.
   funcao analisar usando (esse, args: lista) -> ParserDeArgumentos
     esse.__valores = {}
     esse.posicionais = []
@@ -65,7 +68,9 @@ classe ParserDeArgumentos
     retornar esse
   fim
 
+  # Valor final da opção (ou o padrão).
   funcao valor usando (esse, nome: texto) -> qualquer => esse.__valores[nome]
 
+  # A opção foi fornecida ou tem padrão definido.
   funcao tem usando (esse, nome: texto) -> booleano => esse.__valores.tem(nome)
 fim

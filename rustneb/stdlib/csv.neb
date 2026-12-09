@@ -49,6 +49,7 @@ funcao _analisar_csv usando (texto: texto, separador: texto) -> lista
   retornar linhas
 fim
 
+# Lê CSV (aspas escapam com aspas duplicadas; \n ou \r\n).
 classe LeitorCsv
   construtor(esse, texto: texto, separador: texto = ",")
     esse.__linhas = _analisar_csv(texto, separador)
@@ -56,6 +57,7 @@ classe LeitorCsv
     esse.__cabecalho = nulo
   fim
 
+  # Próxima linha como lista, ou nulo no fim.
   funcao ler_linha usando (esse) -> lista?
     se esse.__pos >= tamanho(esse.__linhas) então
       retornar nulo
@@ -65,12 +67,14 @@ classe LeitorCsv
     retornar l
   fim
 
+  # Todas as linhas restantes.
   funcao ler_todas usando (esse) -> lista
     declarar r = fatiar(esse.__linhas, esse.__pos)
     esse.__pos = tamanho(esse.__linhas)
     retornar r
   fim
 
+  # Primeira linha como cabeçalho (consome a linha).
   funcao cabecalho usando (esse) -> lista?
     se esse.__cabecalho == nulo então
       esse.__cabecalho = esse.ler_linha()
@@ -78,6 +82,7 @@ classe LeitorCsv
     retornar esse.__cabecalho
   fim
 
+  # Linhas restantes como dicts usando o cabeçalho como chaves.
   funcao linhas_como_dicts usando (esse) -> lista
     declarar cab = esse.cabecalho()
     conferir cab != nulo usando "Erro de Valor" detalhes "LeitorCsv: sem cabeçalho"
@@ -115,12 +120,14 @@ funcao _escapar_campo usando (valor: qualquer, separador: texto) -> texto
   retornar s
 fim
 
+# Escreve CSV com escape automático de aspas/separador/quebras.
 classe EscritorCsv
   construtor(esse, separador: texto = ",")
     esse.__separador = separador
     esse.__linhas = []
   fim
 
+  # Acrescenta uma linha formatando cada campo.
   funcao adicionar_linha usando (esse, campos: lista) -> EscritorCsv
     declarar partes = []
     para cada campo em campos faca
@@ -130,6 +137,7 @@ classe EscritorCsv
     retornar esse
   fim
 
+  # Acrescenta linha com os valores das colunas na ordem dada (ausente = vazio).
   funcao adicionar_dict usando (esse, dict: dicionário, colunas: lista) -> EscritorCsv
     declarar campos = []
     para cada coluna em colunas faca
@@ -146,6 +154,7 @@ classe EscritorCsv
     retornar esse.adicionar_linha(campos)
   fim
 
+  # CSV completo, linhas separadas por \n com quebra final ("" se vazio).
   funcao texto usando (esse) -> texto
     se tamanho(esse.__linhas) == 0 então
       retornar ""

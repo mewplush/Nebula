@@ -253,7 +253,10 @@ classe _ParserJson
   fim
 fim
 
+# JSON completo em Nebula puro: analisar (parser) e texto_de (gerador compacto).
 classe Json
+  # Lê JSON para dict/lista/texto/número/booleano/nulo. Erro de Valor com posição.
   estatico funcao analisar usando (s: texto) -> qualquer => _ParserJson(s).analisar()
+  # Serializa compacto ({} / []). Erro de Valor em tipo não suportado.
   estatico funcao texto_de usando (v: qualquer) -> texto => _escrever_json(v)
 fim

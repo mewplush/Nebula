@@ -1,7 +1,9 @@
 # neblib 0.1.0 — diff: diferenca de linhas via LCS (Tier 3, desde 0.1.0)
 # Listas de linhas (textos); para arquivos grandes o O(n*m) pesa — v1 simples.
 
+# Diff de linhas via LCS. Custa O(n*m) — indicado para arquivos pequenos.
 classe Diferenca
+  # Hunks {tipo: igual|removido|adicionado, linha_antes, linha_depois, texto}.
   estatico funcao comparar_linhas usando (antes: lista, depois: lista) -> lista
     declarar n = tamanho(antes)
     declarar m = tamanho(depois)
@@ -60,6 +62,7 @@ classe Diferenca
     retornar hunks
   fim
 
+  # Texto unificado simples: '  ' igual, '- ' removido, '+ ' adicionado.
   estatico funcao formatar usando (hunks: lista) -> texto
     declarar linhas = []
     para cada h em hunks faca

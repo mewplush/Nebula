@@ -549,6 +549,18 @@ mod tests {
     }
 
     #[test]
+    fn assign_to_outer_var_updates_it() {
+        // Atribuir a variável de fora dentro de função atualiza a externa
+        // (semântica real dos três motores) — sem NEB209/NEB202 falsos.
+        let a = analyze("declarar x = 1\nfuncao muda usando ()\n  x = 2\nfim\nmuda()\nfalar(x)\n");
+        let bad: Vec<String> = a.diagnostics.iter()
+            .filter(|d| d.code == "NEB209" || d.code == "NEB202")
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .collect();
+        assert!(bad.is_empty(), "atribuição a global acusada: {:?}", bad);
+    }
+
+    #[test]
     fn loop_vars_declared_implicitly() {
         // `caminhando i até 10` e `para cada item em lista` declaram a
         // variável do laço: nada de NEB101 falso, e há símbolo p/ hover.

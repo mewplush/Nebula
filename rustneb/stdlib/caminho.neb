@@ -13,17 +13,20 @@ funcao _ultimo_sep usando (s: texto) -> inteiro
   retornar -1
 fim
 
+# Caminho como texto: nome, extensão, diretório, absoluto. Aceita / e \ como separadores.
 classe Caminho
   construtor(esse, texto_caminho: texto)
     esse.__texto = texto_caminho
   fim
 
+  # Junta dois caminhos com um separador (ignora bordas repetidas).
   estatico funcao juntar usando (a: texto ou Caminho, b: texto ou Caminho) -> Caminho
     retornar Caminho(a).com(b)
   fim
 
   funcao texto usando (esse) -> texto => esse.__texto
 
+  # Começa com / ou com letra seguida de : (Windows).
   funcao eh_absoluto usando (esse) -> booleano
     se subtexto(esse.__texto, 0, 1) == "/" então
       retornar verdadeiro
@@ -34,6 +37,7 @@ classe Caminho
     retornar falso
   fim
 
+  # Se relativo, resolve contra o diretório atual.
   funcao absoluto usando (esse) -> texto
     se esse.eh_absoluto() então
       retornar esse.__texto
@@ -44,6 +48,7 @@ classe Caminho
     retornar diretorio_atual() + "/" + esse.__texto
   fim
 
+  # Novo Caminho: este juntado com alvo.
   funcao com usando (esse, alvo: texto ou Caminho) -> Caminho
     declarar b = alvo
     se tipo(alvo) == "Caminho" então
@@ -65,6 +70,7 @@ classe Caminho
     retornar Caminho(a + "/" + b)
   fim
 
+  # Parte do diretório ("" se não houver separador).
   funcao diretorio usando (esse) -> texto
     declarar i = _ultimo_sep(esse.__texto)
     se i < 0 então
@@ -76,11 +82,13 @@ classe Caminho
     retornar subtexto(esse.__texto, 0, i)
   fim
 
+  # Último componente do caminho.
   funcao nome usando (esse) -> texto
     declarar i = _ultimo_sep(esse.__texto)
     retornar subtexto(esse.__texto, i + 1)
   fim
 
+  # Extensão sem o ponto ("" se não houver).
   funcao extensao usando (esse) -> texto
     declarar base = esse.nome()
     declarar i = tamanho(base) - 1
@@ -93,6 +101,7 @@ classe Caminho
     retornar ""
   fim
 
+  # Nome sem a extensão.
   funcao nome_sem_extensao usando (esse) -> texto
     declarar base = esse.nome()
     declarar ext = esse.extensao()

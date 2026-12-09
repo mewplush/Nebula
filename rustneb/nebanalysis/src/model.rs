@@ -62,6 +62,10 @@ pub struct Symbol {
     /// Parâmetros (funções/métodos) e se têm padrão.
     pub params: Vec<String>,
     pub has_defaults: Vec<bool>,
+    /// Texto-fonte do padrão de cada parâmetro (p/ hover/assinatura).
+    pub param_defaults: Vec<Option<String>>,
+    /// Docstring por comentário: bloco `#` imediatamente acima da definição.
+    pub doc: Option<String>,
     pub param_types: Vec<Option<String>>,
     pub return_type: Option<String>,
     /// Classe/método associado (para métodos e campos).

@@ -1,6 +1,7 @@
 # neblib 0.1.0 — arquivo: acesso a caminhos do sistema (Tier 2, desde 0.1.0)
 # Arquivo guarda so o caminho (sem handle aberto); o I/O usa os nativos.
 
+# Metadados de um caminho: existe, eh_arquivo, eh_diretorio, tamanho (bytes) e modificado (época Unix).
 classe InfoArquivo
   construtor(esse, caminho: texto)
     esse.caminho = caminho
@@ -24,6 +25,7 @@ classe InfoArquivo
   fim
 fim
 
+# Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 classe Arquivo
   construtor(esse, caminho: texto)
     esse.caminho = caminho
@@ -31,28 +33,37 @@ classe Arquivo
 
   estatico funcao info_de usando (caminho: texto) -> InfoArquivo => InfoArquivo(caminho)
 
+  # Lê o conteúdo como texto. Erro de Arquivo se falhar.
   funcao ler usando (esse) -> texto => ler_arquivo(esse.caminho)
+  # Lê como lista de bytes 0..255.
   funcao ler_bytes usando (esse) -> lista => ler_bytes(esse.caminho)
 
+  # Sobrescreve o arquivo com o conteúdo. Devolve o Arquivo.
   funcao escrever usando (esse, conteudo: texto) -> Arquivo
     escrever_arquivo(esse.caminho, conteudo)
     retornar esse
   fim
 
+  # Acrescenta ao final (cria se não existir).
   funcao anexar usando (esse, conteudo: texto) -> Arquivo
     anexar_arquivo(esse.caminho, conteudo)
     retornar esse
   fim
 
+  # Verdadeiro se o caminho existe.
   funcao existe usando (esse) -> booleano => arquivo_existe(esse.caminho)
+  # Tamanho em bytes. Erro de Arquivo se não existir.
   funcao tamanho usando (esse) -> inteiro => tamanho_arquivo(esse.caminho)
+  # Metadados atuais do caminho.
   funcao info usando (esse) -> InfoArquivo => InfoArquivo(esse.caminho)
 
+  # Remove o arquivo/diretório vazio.
   funcao apagar usando (esse) -> Arquivo
     remover_arquivo(esse.caminho)
     retornar esse
   fim
 
+  # Renomeia e atualiza o caminho do objeto.
   funcao renomear usando (esse, novo_caminho: texto) -> Arquivo
     renomear_arquivo(esse.caminho, novo_caminho)
     esse.caminho = novo_caminho

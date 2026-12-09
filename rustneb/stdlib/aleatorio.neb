@@ -2,6 +2,7 @@
 # Gerador: LCG modulo 2^31 (multiplicacao cabe em i64, sem estouro).
 # Qualidade estatistica modesta — para jogos/sorteios, nao para seguranca.
 
+# PRNG LCG mod 2^31 com semente (determinístico; não é cripto).
 classe Gerador
   construtor(esse, semente: inteiro = 0)
     declarar s = inteiro(semente)
@@ -20,25 +21,31 @@ classe Gerador
     retornar esse.__estado
   fim
 
+  # Inteiro em [0, limite). Erro de Valor se limite <= 0.
   funcao inteiro_ate usando (esse, limite: inteiro) -> inteiro
     conferir limite > 0 usando "Erro de Valor" detalhes "Gerador.inteiro_ate: limite precisa ser positivo"
     retornar esse._proximo() % limite
   fim
 
+  # Inteiro em [a, b] inclusivo.
   funcao inteiro_entre usando (esse, a: inteiro, b: inteiro) -> inteiro
     conferir b >= a usando "Erro de Valor" detalhes "Gerador.inteiro_entre: máximo menor que o mínimo"
     retornar a + esse.inteiro_ate(b - a + 1)
   fim
 
+  # Real em [0, 1).
   funcao real usando (esse) -> real => esse._proximo() / 2147483648
 
+  # Real em [a, b).
   funcao numero usando (esse, a: numero, b: numero) -> real => a + esse.real() * (b - a)
 
+  # Elemento aleatório da lista. Erro de Valor se vazia.
   funcao escolher usando (esse, lista: lista) -> qualquer
     conferir tamanho(lista) > 0 usando "Erro de Valor" detalhes "Gerador.escolher: lista vazia"
     retornar lista[esse.inteiro_ate(tamanho(lista))]
   fim
 
+  # Cópia embaralhada (Fisher-Yates); a original não muda.
   funcao embaralhar usando (esse, lista: lista) -> lista
     declarar r = fatiar(lista, 0)
     declarar i = tamanho(r) - 1
@@ -53,12 +60,14 @@ classe Gerador
   fim
 fim
 
+# UUID textual (36 caracteres com hífens).
 classe Uuid
   construtor(esse, texto_uuid: texto)
     conferir tamanho(texto_uuid) == 36 e subtexto(texto_uuid, 8, 9) == "-" e subtexto(texto_uuid, 13, 14) == "-" e subtexto(texto_uuid, 18, 19) == "-" e subtexto(texto_uuid, 23, 24) == "-" usando "Erro de Valor" detalhes "Uuid: formato inválido"
     esse.__texto = texto_uuid
   fim
 
+  # Gera um UUID: do sistema (bytes_aleatorios) ou do Gerador dado (determinístico).
   estatico funcao novo usando (gerador: Gerador? = nulo) -> Uuid
     declarar bs = []
     se gerador == nulo então
@@ -83,6 +92,7 @@ classe Uuid
 
   funcao texto usando (esse) -> texto => esse.__texto
 
+  # Mesmo texto de UUID.
   funcao igual_a usando (esse, alvo: Uuid) -> booleano
     retornar tipo(alvo) == "Uuid" e esse.__texto == alvo.__texto
   fim

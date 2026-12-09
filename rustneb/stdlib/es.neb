@@ -1,10 +1,12 @@
 # neblib 0.1.0 — es: entrada e saida (Tier 2, desde 0.1.0)
 
+# Entrada/saída simples: escrever (sem quebra), escrever_linha, perguntar com prompt.
 classe Es
   estatico funcao escrever usando (s: texto) -> nulo => escrever(s)
   estatico funcao escrever_linha usando (s: texto) -> nulo => falar(s)
   estatico funcao escrever_erro usando (s: texto) -> nulo => escrever_erro(s)
   estatico funcao entrada usando () -> texto => entrada()
+  # Mostra o prompt sem quebra e lê uma linha.
   estatico funcao perguntar usando (prompt: texto = "") -> texto
     escrever(prompt)
     retornar entrada()
@@ -12,12 +14,14 @@ classe Es
 fim
 
 # Leitor de linhas sobre lista/texto/arquivo (EOF devolve nulo).
+# Itera linhas de um texto ou arquivo; ler_linha devolve nulo no fim.
 classe LeitorDeLinhas
   construtor(esse, linhas: lista)
     esse.__linhas = fatiar(linhas, 0)
     esse.__pos = 0
   fim
 
+  # Divide o texto por \n (descarta a última quebra final).
   estatico funcao de_texto usando (s: texto) -> LeitorDeLinhas
     declarar partes = dividir(s, "\n")
     se tamanho(partes) > 0 e partes[tamanho(partes) - 1] == "" então
@@ -26,10 +30,12 @@ classe LeitorDeLinhas
     retornar LeitorDeLinhas(partes)
   fim
 
+  # Lê o arquivo inteiro e o divide em linhas. Erro de Arquivo se falhar.
   estatico funcao de_arquivo usando (caminho: texto) -> LeitorDeLinhas
     retornar LeitorDeLinhas.de_texto(ler_arquivo(caminho))
   fim
 
+  # Próxima linha, ou nulo no fim.
   funcao ler_linha usando (esse) -> texto?
     se esse.__pos >= tamanho(esse.__linhas) então
       retornar nulo
@@ -42,6 +48,7 @@ classe LeitorDeLinhas
   funcao restantes usando (esse) -> inteiro => tamanho(esse.__linhas) - esse.__pos
   funcao no_fim usando (esse) -> booleano => esse.restantes() == 0
 
+  # Todas as linhas restantes (a partir da posição atual).
   funcao ler_todas usando (esse) -> lista
     declarar r = fatiar(esse.__linhas, esse.__pos)
     esse.__pos = tamanho(esse.__linhas)

@@ -219,13 +219,16 @@ classe _LeitorSerializacao
   fim
 fim
 
+# Serialização binária de valores (null/bool/inteiro zigzag/real/texto/lista/dict).
 classe Serializacao
+  # Codifica o valor; instâncias não são suportadas (Erro de Valor).
   estatico funcao serializar usando (valor: qualquer) -> Bytes
     declarar lista = []
     _ser_valor(lista, valor)
     retornar Bytes(lista)
   fim
 
+  # Decodifica; Erro de Valor em dados truncados/tag desconhecida/bytes extras.
   estatico funcao desserializar usando (entrada: Bytes ou lista) -> qualquer
     declarar lista = entrada
     se tipo(entrada) == "Bytes" então
