@@ -66,10 +66,16 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
    `--teste` determinístico), `pong.neb`, `wordle.neb` (com `--teste`
    via stdin). Demos `snake`/platformer do 11.3 não foram escritos —
    substituídos pelos projetos finais escolhidos pelo autor.
-2. Restam adiados: objetos opacos para `Bytes`/`Processo` (infra pronta,
+2. **11.4 `gui` entregue** (Rotulo, Botao, EntradaTexto, CaixaSelecao,
+   Painel/Linha/Coluna sobre `janela`; golden `test_stdlib_gui.*`).
+   Projetos finais compilados em `projetos/builds/` (gitignored):
+   `fisica2d.exe`, `pong.exe`, `wordle.exe` (~10,7 MB cada, stub+payload),
+   verificados por smoke-test (`--teste` determinístico nos dois
+   testáveis; pong vivo sem erros).
+3. Restam adiados: objetos opacos para `Bytes`/`Processo` (infra pronta,
    APIs estáveis em Nebula/dict), listas de nomes do LSP geradas do
    registro (resolver/lint ainda à mão, servidor consome `native_specs`),
-   som em `jogo`, `gui` 11.4 (não aprovado), Linux/macOS da `janela`.
+   som em `jogo`, Linux/macOS da `janela`.
 
 ## Questões abertas (bloqueiam o item indicado)
 

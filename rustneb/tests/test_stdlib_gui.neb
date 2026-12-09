@@ -1,0 +1,36 @@
+importar Janela, Evento de janela
+importar Superficie de jogo
+importar Rotulo, Botao, EntradaTexto, CaixaSelecao, Linha, Coluna de gui
+declarar marca = [0]
+funcao ao_clicar()
+  marca[0] = marca[0] + 1
+fim
+declarar janela = Janela(480, 320, "gui")
+declarar sup = Superficie(janela)
+declarar linha = Linha(20, 20, 10)
+linha.adicionar(Rotulo("NOME", 0, 0))
+declarar entrada = EntradaTexto(0, 0, 120, "digite")
+linha.adicionar(entrada)
+declarar botao = Botao("OK", 0, 0, 60, 24, ao_clicar)
+linha.adicionar(botao)
+declarar caixa = CaixaSelecao(20, 60, "ativo")
+declarar coluna = Coluna(20, 60, 6)
+coluna.adicionar(caixa)
+falar(botao.x > entrada.x)
+falar(caixa.y == 60)
+linha.processar_evento(Evento("mouse_botao", nulo, entrada.x + 2, entrada.y + 2, "esquerda", verdadeiro))
+linha.processar_evento(Evento("tecla", "a", 0, 0, nulo, verdadeiro))
+linha.processar_evento(Evento("tecla", "b", 0, 0, nulo, verdadeiro))
+linha.processar_evento(Evento("tecla", "voltar", 0, 0, nulo, verdadeiro))
+falar(entrada.texto)
+linha.processar_evento(Evento("mouse_botao", nulo, botao.x + 5, botao.y + 5, "esquerda", verdadeiro))
+falar(marca[0])
+coluna.processar_evento(Evento("mouse_botao", nulo, caixa.x + 2, caixa.y + 2, "esquerda", verdadeiro))
+falar(caixa.marcado)
+janela.limpar(0)
+linha.desenhar(sup)
+coluna.desenhar(sup)
+falar(janela.obter_pixel(botao.x + 1, botao.y + 1))
+janela.mostrar()
+janela.fechar()
+falar(janela.esta_aberta())
