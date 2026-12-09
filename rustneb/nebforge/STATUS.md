@@ -67,7 +67,9 @@
   (`--build-linux`, syscalls) e Mach-O (`--build-mac`, LC_MAIN)
   gerados; ELF **executado em Linux real** via GitHub Actions
   (`.github/workflows/stage12-elf.yml`, run verde 2m21s: ola/lista/
-  global conferidos); Mach-O segue estrutural (sem macOS disponível).
+  global conferidos); Mach-O **executado no CI macOS** (job `macho`
+  verde: assinatura ad-hoc própria + DYLINKER/DYLIB + LINKEDIT
+  alinhado à página).
   Bootstrap verde
   (hash `11A6E9C9…`); S2 gera PE (fib=55).
 - **Stage 12.5 (amplo)**: floats XMM + impressão 6 casas; dicts chave

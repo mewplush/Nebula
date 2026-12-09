@@ -12,9 +12,9 @@ closures por cópia, classes/métodos **com herança** + `mapear`/
 dicts por parâmetro, objetos nativos) · 12.6 ✓-parcial (bench ampliado
 publicado; alocador adiado com dados — ver §12.6) · 12.7 ✓ (ELF
 executado em Linux real via GitHub Actions; job PE/Windows verde no
-CI) · 12.8 ✓-estrutural+assinado (Mach-O com assinatura ad-hoc
-`LC_CODE_SIGNATURE` no emissor — SHA-256 em Nebula, verificado;
-execução depende do job macOS no CI).
+CI) · 12.8 ✓ (Mach-O executado em macOS real via CI: assinatura ad-hoc
+própria + `LC_LOAD_DYLINKER`/`LC_LOAD_DYLIB` + segmentos
+PAGEZERO/TEXT/DATA/LINKEDIT; os 3 programas conferem saída).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
@@ -151,12 +151,14 @@ runtime Rust; não generalizar.
 Escritor ELF64, ABI SysV, link dinâmico glibc. **Aceite:** binário
 roda em Linux (CI ou máquina) com o mesmo corpus.
 
-### 12.8 — macOS Mach-O ✓-estrutural+assinado
-Escritor Mach-O (`LC_SEGMENT_64` __TEXT/__DATA + `LC_MAIN`) com
-**assinatura ad-hoc** (`LC_CODE_SIGNATURE` + CodeDirectory SHA-256
-implementado em Nebula — sem ela o kernel Apple Silicon mata o
-processo com SIGKILL). Hashes conferidos externamente (hashlib).
-Execução real depende do job `macho` no CI (runner macOS/Rosetta).
+### 12.8 — macOS Mach-O ✓
+Escritor Mach-O (`__PAGEZERO`/`__TEXT`/`__DATA`/`__LINKEDIT` +
+`LC_MAIN` + `LC_LOAD_DYLINKER`/`LC_LOAD_DYLIB` + `LC_BUILD_VERSION`)
+com **assinatura ad-hoc própria** (CodeDirectory SHA-256 em Nebula).
+Verificado executando no runner macOS do CI (Apple Silicon +
+Rosetta): ola/lista/global com saída conferida, job `macho` verde.
+Lições do caminho: sem `LC_LOAD_DYLINKER` o dyld3 mata o processo;
+`fileoff` do `__LINKEDIT` precisa ser congruente à página.
 
 ## 5. Riscos e mitigações
 
