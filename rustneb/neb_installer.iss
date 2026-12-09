@@ -1,10 +1,11 @@
 ; Nebula (rustneb) installer (Inno Setup 6)
 ; Compile com:  "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" neb_installer.iss
 ; Pré-requisito: target\release\neb.exe construído (cargo build --release)
-; e, opcionalmente, vscode-nebula\nebula-language-1.0.1.vsix empacotado.
+; e, opcionalmente, vscode-nebula\nebula-language-1.0.2.vsix empacotado
+; e os executaveis dos projetos em projetos\builds\*.exe.
 
 #define MyAppName "Nebula"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "mewplush"
 #define MyAppURL "https://github.com/mewplush/Nebula"
 
@@ -47,10 +48,19 @@ Name: "installext"; Description: "{cm:InstallExt}"; GroupDescription: "{cm:Integ
 [Files]
 Source: "target\release\neb.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "stdlib\*.neb"; DestDir: "{app}\stdlib"; Flags: ignoreversion
-Source: "vscode-nebula\nebula-language-1.0.1.vsix"; DestDir: "{app}"; Flags: ignoreversion; onlyifdoesntexistNow
+Source: "vscode-nebula\nebula-language-1.0.2.vsix"; DestDir: "{app}"; Flags: ignoreversion
+Source: "projetos\builds\fisica2d.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
+Source: "projetos\builds\pong.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
+Source: "projetos\builds\wordle.exe"; DestDir: "{app}\projetos"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{app}\neb-old*.exe"
 
 [Icons]
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
+Name: "{group}\Fisica 2D"; Filename: "{app}\projetos\fisica2d.exe"
+Name: "{group}\Pong"; Filename: "{app}\projetos\pong.exe"
+Name: "{group}\Wordle"; Filename: "{app}\projetos\wordle.exe"
 
 [Code]
 const
@@ -122,7 +132,7 @@ begin
     AddToPath(ExpandConstant('{app}'));
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('installext') then
   begin
-    if Exec(ExpandConstant('{cmd}'), '/C code --install-extension "' + ExpandConstant('{app}\nebula-language-1.0.1.vsix') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    if Exec(ExpandConstant('{cmd}'), '/C code --install-extension "' + ExpandConstant('{app}\nebula-language-1.0.2.vsix') + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) then
       ;
   end;
 end;
