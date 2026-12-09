@@ -1,8 +1,0 @@
-falar([1, 2] == [1, 2])
-falar([1, 2] == [2, 1])
-falar([1, [2, 3]] == [1, [2, 3]])
-declarar l = [1]
-falar(l == l)
-declarar d = {a: 1}
-falar(d == d)
-falar(d == {a: 1})

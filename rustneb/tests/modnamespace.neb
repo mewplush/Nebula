@@ -1,7 +1,0 @@
-declarar constante VERSAO = "1.0"
-funcao publica()
-  retornar "sou publica"
-fim
-funcao _segredo()
-  retornar "ninguem ve"
-fim

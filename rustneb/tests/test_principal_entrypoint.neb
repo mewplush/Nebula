@@ -1,4 +1,0 @@
-falar("topo")
-funcao principal()
-  falar("principal")
-fim

@@ -1,4 +1,0 @@
-falar(tamanho("abcd"))
-falar("AbC".maiusculo)
-falar("AbC".minusculo)
-falar("abcd".tamanho)

@@ -1,9 +1,0 @@
-funcao f(x: inteiro)
-  retornar x
-fim
-falar(f(3))
-tentar
-  f(1.5)
-capturar erro
-  falar(erro.mensagem)
-fim

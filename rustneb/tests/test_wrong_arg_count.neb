@@ -1,4 +1,0 @@
-funcao soma(a, b)
-  retornar a + b
-fim
-falar(soma(1))

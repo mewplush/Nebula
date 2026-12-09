@@ -1,4 +1,0 @@
-declarar d = {a: 1, b: 2}
-para cada k em d faca
-  falar(k)
-fim

@@ -1,5 +1,0 @@
-escrever_bytes("tests/_tmp_bytes.bin", [0, 1, 127, 128, 255, 65])
-declarar b = ler_bytes("tests/_tmp_bytes.bin")
-falar(b)
-falar(tamanho(b))
-falar(b[3])

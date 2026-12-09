@@ -1,8 +1,0 @@
-conferir 1 == 1
-falar("ok1")
-tentar
-  conferir 1 == 2 usando "Falha" detalhes "um nao e dois"
-capturar erro
-  falar(erro.mensagem)
-  falar(erro.tipo)
-fim

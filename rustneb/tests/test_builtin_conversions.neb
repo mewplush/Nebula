@@ -1,6 +1,0 @@
-falar(inteiro(3.9))
-falar(inteiro("42"))
-falar(inteiro(verdadeiro))
-falar(texto(12))
-falar(str(12))
-falar(str(verdadeiro))

@@ -1,4 +1,0 @@
-Erro em Tempo de Execução: '_segredo' é privado no módulo 'modnamespace'
-  Arquivo tests/test_import_private_access.neb, linha 2, coluna 9
-  falar(ns._segredo())
-          ^

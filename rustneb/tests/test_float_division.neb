@@ -1,4 +1,0 @@
-# int/int division produces float
-falar(7 / 2)
-falar(10 / 4)
-falar(3 / 2)

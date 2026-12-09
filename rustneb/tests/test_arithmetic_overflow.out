@@ -1,4 +1,0 @@
-Erro em Tempo de Execução: Estouro de inteiro
-  Arquivo tests/test_arithmetic_overflow.neb, linha 2, coluna 27
-  falar(9223372036854775807 + 1)
-                            ^

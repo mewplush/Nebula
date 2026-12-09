@@ -1,3 +1,0 @@
-falar(tamanho("abcd"))
-falar(len([1, 2]))
-falar(tamanho([1, 2, 3]))

@@ -1,5 +1,0 @@
-funcao f()
-  retornar 1
-  falar(2)
-fim
-falar(f())

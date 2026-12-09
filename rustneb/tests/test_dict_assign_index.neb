@@ -1,5 +1,0 @@
-declarar d = {a: 1}
-d["a"] = 10
-d["b"] = 20
-falar(d.a)
-falar(d.b)

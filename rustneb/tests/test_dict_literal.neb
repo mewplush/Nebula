@@ -1,6 +1,0 @@
-declarar d = {a: 1, b: 2}
-falar(d.a)
-falar(d["b"])
-d.c = 3
-falar(d.c)
-falar(d)

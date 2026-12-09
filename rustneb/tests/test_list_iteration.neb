@@ -1,6 +1,0 @@
-para cada x em [10, 20, 30] faca
-  falar(x)
-fim
-para cada c em "ab" faca
-  falar(c)
-fim

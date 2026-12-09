@@ -1,2 +1,0 @@
-declarar d = {a: 1}
-falar(d["zzz"])

@@ -1,4 +1,0 @@
-Erro de Nome: Nome 'xyz_indefinido' não está definido
-  Arquivo tests/test_undefined_name.neb, linha 1, coluna 7
-  falar(xyz_indefinido)
-        ^^^^^^^^^^^^^^

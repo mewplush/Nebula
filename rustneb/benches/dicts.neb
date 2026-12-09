@@ -1,9 +1,0 @@
-declarar d = {}
-caminhando i de 1 ate 5000 faca
-  d[i] = i * 2
-fim
-declarar s = 0
-para cada k em d faca
-  s += d[k]
-fim
-falar(s)

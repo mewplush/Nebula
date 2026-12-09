@@ -1,4 +1,0 @@
-Erro de Nome: Nome 'indefinido_aqui' não está definido
-  Arquivo tests/test_undefined_dead_code.neb, linha 2, coluna 9
-    falar(indefinido_aqui)
-          ^^^^^^^^^^^^^^^

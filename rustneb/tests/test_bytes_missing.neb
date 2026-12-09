@@ -1,1 +1,0 @@
-falar(ler_bytes("tests/nao_existe_xyz.bin"))

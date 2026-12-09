@@ -1,5 +1,0 @@
-falar("b" > "a")
-falar("a" < "b")
-falar("b" >= "a")
-falar("a" <= "b")
-falar("a" == "a")

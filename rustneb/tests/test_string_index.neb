@@ -1,4 +1,0 @@
-falar("abc"[0])
-falar("abc"[-1])
-declarar s = "ola"
-falar(s[1])

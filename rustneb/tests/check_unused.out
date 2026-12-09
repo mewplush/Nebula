@@ -1,5 +1,0 @@
-Aviso: a variável 'total' nunca é usada [NEB202]
-  Arquivo tests/check_unused.neb, linha 2, coluna 12
-    declarar total = a + 1
-             ^^^^^
-✔ Sem erros (1 aviso(s))

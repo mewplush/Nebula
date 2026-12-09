@@ -1,8 +1,0 @@
-declarar b = ler_bytes("benches/_big.neb")
-declarar n = 0
-para cada x em b faca
-  se x == 32 ou x == 10 entao
-    n += 1
-  fim
-fim
-falar(n)

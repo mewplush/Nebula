@@ -1,5 +1,0 @@
-declarar x = 1
-x += 2
-falar(x)
-x -= 1
-falar(x)

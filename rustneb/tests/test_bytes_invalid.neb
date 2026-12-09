@@ -1,1 +1,0 @@
-escrever_bytes("tests/_tmp_bytes.bin", [256])

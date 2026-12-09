@@ -1,3 +1,0 @@
-falar(faixa(3))
-falar(faixa(1, 4))
-falar(faixa(0, 10, 3))

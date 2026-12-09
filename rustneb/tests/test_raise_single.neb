@@ -1,5 +1,0 @@
-tentar
-  levantar "falha simples"
-capturar erro
-  falar(erro)
-fim

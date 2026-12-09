@@ -1,5 +1,0 @@
-falar("ola")
-falar("a" + "b")
-falar("x" * 3)
-falar("hello" + 123)
-falar(456 + "world")

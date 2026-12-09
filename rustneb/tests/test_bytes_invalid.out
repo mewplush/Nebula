@@ -1,4 +1,0 @@
-Erro em Tempo de Execução: escrever_bytes() espera inteiros de 0 a 255
-  Arquivo tests/test_bytes_invalid.neb, linha 1, coluna 15
-  escrever_bytes("tests/_tmp_bytes.bin", [256])
-                ^

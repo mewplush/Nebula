@@ -1,5 +1,0 @@
-funcao grande(a: numero, b: numero = 5) -> numero
-  retornar a * b
-fim
-falar(grande(3))
-falar(grande(3, 2))

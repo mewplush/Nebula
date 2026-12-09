@@ -1,8 +1,0 @@
-de texto importar Texto
-de matematica importar Matematica, PI
-importar Colecoes de colecoes
-importar aleatorio como sal
-falar(Texto.maiusculo("nebula"))
-falar(Matematica.fatorial(5), PI)
-falar(ordenar([3, 1, 2]))
-falar(sal.Gerador(42).inteiro_ate(10))

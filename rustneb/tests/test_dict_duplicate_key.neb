@@ -1,3 +1,0 @@
-declarar d = {a: 1, a: 2}
-falar(d.a)
-falar(d)

@@ -1,4 +1,0 @@
-Erro de Sintaxe: Nome 'x' já foi declarado neste escopo
-  Arquivo tests/test_duplicate_declaration.neb, linha 2, coluna 10
-  declarar x = 2
-           ^

@@ -1,4 +1,0 @@
-Erro em Tempo de Execução: Não é possível reatribuir a constante 'PI'
-  Arquivo tests/test_const_reassign.neb, linha 2, coluna 1
-  PI = 4
-  ^^

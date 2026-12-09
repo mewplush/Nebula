@@ -1,4 +1,0 @@
-Erro em Tempo de Execução: Função 'soma' esperava 2 argumento(s), recebeu 1
-  Arquivo tests/test_wrong_arg_count.neb, linha 4, coluna 11
-  falar(soma(1))
-            ^

@@ -1,2 +1,0 @@
-declarar nome = "mundo"
-falar("Olá, ${nome}!")

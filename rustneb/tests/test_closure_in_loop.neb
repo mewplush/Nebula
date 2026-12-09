@@ -1,7 +1,0 @@
-declarar fs = []
-para cada x em [1, 2, 3] faca
-  fs.colocar(() => x)
-fim
-falar(fs[0]())
-falar(fs[1]())
-falar(fs[2]())

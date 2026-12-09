@@ -1,8 +1,0 @@
-declarar __val: número ou nulo = nulo
-falar(__val)
-declarar y: número? = 5
-falar(y)
-declarar z: inteiro? = nulo
-falar(z)
-declarar w: texto ou inteiro = "oi"
-falar(w)

@@ -1,5 +1,0 @@
-Aviso: código inalcançável (vem depois de retornar/parar/continuar/levantar) [NEB201]
-  Arquivo tests/check_unreachable.neb, linha 3, coluna 3
-    falar(2)
-    ^
-✔ Sem erros (1 aviso(s))

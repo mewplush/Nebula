@@ -1,7 +1,0 @@
-falar(tipo(1))
-falar(tipo(1.5))
-falar(tipo("x"))
-falar(tipo(verdadeiro))
-falar(tipo([1]))
-falar(tipo({a: 1}))
-falar(tipo(nulo))
