@@ -84,6 +84,13 @@ jobs:
             ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-mac -o /tmp/$t-macho
             chmod +x /tmp/$t-macho
           done
+      - name: Instalar Rosetta (se runner ARM)
+        run: |
+          uname -m
+          if [ "$(uname -m)" = "arm64" ]; then
+            softwareupdate --install-rosetta --agree-to-license || true
+          fi
+          file /tmp/ola-macho || true
       - name: Executar e conferir saida
         run: |
           set -e
