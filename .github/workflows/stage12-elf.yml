@@ -25,7 +25,7 @@ jobs:
         working-directory: rustneb
         run: |
           set -e
-          for t in ola lista global; do
+          for t in ola lista global heranca recursao dictcompleto; do
             ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-linux -o /tmp/$t-elf
             chmod +x /tmp/$t-elf
           done
@@ -37,7 +37,21 @@ jobs:
           4
           4" ]
           out=$(/tmp/global-elf); echo "global: $out"; [ "$out" = "42" ]
-          echo "ELF OK nos 3 programas"
+          out=$(/tmp/heranca-elf);  echo "heranca: $out"; [ "$out" = "3
+          5
+          8
+          6
+          10
+          40
+          2
+          4" ]
+          out=$(/tmp/recursao-elf); echo "recursao: $out"; [ "$out" = "limite ok" ]
+          out=$(/tmp/dictcompleto-elf); echo "dictcompleto: $out"; [ "$out" = "3
+          10
+          Erro em Tempo de Execução
+          MeuErro
+          fim" ]
+          echo "ELF OK nos 6 programas"
 
   pe:
     runs-on: windows-latest
@@ -52,7 +66,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-          foreach ($t in @("ola","lista","global")) {
+          foreach ($t in @("ola","lista","global","heranca","recursao","dictcompleto")) {
             ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-native-nebforge -o tests-stage12/$t.exe
             $out = (& ./tests-stage12/$t.exe | Out-String).Trim()
             Write-Host "$t : $out"
@@ -63,7 +77,13 @@ jobs:
           if ($lista -ne "130`n4`n4") { throw "lista divergiu: $lista" }
           $global = (& ./tests-stage12/global.exe | Out-String).Trim()
           if ($global -ne "42") { throw "global divergiu: $global" }
-          Write-Host "PE OK nos 3 programas"
+          $heranca = ((& ./tests-stage12/heranca.exe) -join "`n")
+          if ($heranca -ne "3`n5`n8`n6`n10`n40`n2`n4") { throw "heranca divergiu: $heranca" }
+          $recursao = (& ./tests-stage12/recursao.exe | Out-String).Trim()
+          if ($recursao -ne "limite ok") { throw "recursao divergiu: $recursao" }
+          $dictc = ((& ./tests-stage12/dictcompleto.exe) -join "`n")
+          if ($dictc -ne "3`n10`nErro em Tempo de Execução`nMeuErro`nfim") { throw "dictcompleto divergiu: $dictc" }
+          Write-Host "PE OK nos 6 programas"
 
   macho:
     # Tentativa: Mach-O x86-64 num runner macOS. Se o runner for ARM sem
@@ -80,7 +100,7 @@ jobs:
         working-directory: rustneb
         run: |
           set -e
-          for t in ola lista global; do
+          for t in ola lista global heranca recursao dictcompleto; do
             ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-mac -o /tmp/$t-macho
             chmod +x /tmp/$t-macho
           done
@@ -114,4 +134,18 @@ jobs:
           4
           4" ]
           out=$(/tmp/global-macho); echo "global: $out"; [ "$out" = "42" ]
-          echo "Mach-O OK nos 3 programas"
+          out=$(/tmp/heranca-macho);  echo "heranca: $out"; [ "$out" = "3
+          5
+          8
+          6
+          10
+          40
+          2
+          4" ]
+          out=$(/tmp/recursao-macho); echo "recursao: $out"; [ "$out" = "limite ok" ]
+          out=$(/tmp/dictcompleto-macho); echo "dictcompleto: $out"; [ "$out" = "3
+          10
+          Erro em Tempo de Execução
+          MeuErro
+          fim" ]
+          echo "Mach-O OK nos 6 programas"

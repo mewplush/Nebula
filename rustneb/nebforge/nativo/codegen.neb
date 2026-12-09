@@ -83,7 +83,7 @@ funcao _bits_float(v) -> inteiro
 fim
 
 funcao _eh_builtin(nome)
-  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho" ou nome == "_rt_escrever_pedaco" ou nome == "inteiro" ou nome == "_rt_ler_byte" ou nome == "_rt_levantar" ou nome == "_rt_anexar_no_lugar" ou nome == "apagar"
+  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho" ou nome == "_rt_escrever_pedaco" ou nome == "inteiro" ou nome == "_rt_ler_byte" ou nome == "_rt_levantar" ou nome == "_rt_anexar_no_lugar" ou nome == "apagar" ou nome == "estourar"
 fim
 
 classe GeradorNativo
@@ -1183,6 +1183,27 @@ classe GeradorNativo
       esse.enc.add_ri8(RAX, 1)
       esse.enc.guardar_indireto_disp(R10, -16, RAX)
       esse.enc.mov_rr(RAX, RCX)
+      esse.guardar_reg(ins.dst, RAX)
+      retornar
+    fim
+    se nome == "estourar" entao
+      se tamanho(ins.args) != 1 entao
+        esse.erro("estourar() com != 1 argumento")
+      fim
+      esse.carregar_reg(ins.args[0], R10)
+      esse.enc.carregar_indireto(RAX, R10)
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_est_vazia = esse.enc.jcc_rel32(CC_E)
+      esse.enc.sub_ri8(RAX, 1)
+      esse.enc.guardar_indireto(R10, RAX)
+      esse.enc.add_ri8(R10, 16)
+      esse.enc.carregar_indice(RAX, R10, RAX)
+      declarar p_est_fim = esse.enc.jmp_rel32()
+      declarar lbl_est_vazia = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_est_vazia, lbl_est_vazia)
+      esse.enc.xor_rr(RAX, RAX)
+      declarar lbl_est_fim = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_est_fim, lbl_est_fim)
       esse.guardar_reg(ins.dst, RAX)
       retornar
     fim

@@ -1,0 +1,69 @@
+# Labirinto gerado (backtracker iterativo com pilha) — deterministico
+# via LCG proprio; roda igual nos dois backends.
+
+funcao principal()
+  declarar L = 15
+  declarar C = 31
+  declarar grade = []
+  declarar i = 0
+  enquanto i < L * C faca
+    grade.colocar(1)
+    i = i + 1
+  fim
+  declarar visitados = {}
+  declarar pilha = []
+  declarar semente = 424242
+  grade[1 * C + 1] = 0
+  visitados[1 * C + 1] = 1
+  pilha.colocar(1 * C + 1)
+  enquanto tamanho(pilha) > 0 faca
+    declarar atual = pilha[tamanho(pilha) - 1]
+    declarar ay = inteiro(atual / C)
+    declarar ax = atual % C
+    declarar candidatos = []
+    se ay - 2 >= 1 e nao contem_chave(visitados, (ay - 2) * C + ax) entao
+      candidatos.colocar((ay - 2) * C + ax)
+    fim
+    se ay + 2 < L - 1 e nao contem_chave(visitados, (ay + 2) * C + ax) entao
+      candidatos.colocar((ay + 2) * C + ax)
+    fim
+    se ax - 2 >= 1 e nao contem_chave(visitados, ay * C + (ax - 2)) entao
+      candidatos.colocar(ay * C + (ax - 2))
+    fim
+    se ax + 2 < C - 1 e nao contem_chave(visitados, ay * C + (ax + 2)) entao
+      candidatos.colocar(ay * C + (ax + 2))
+    fim
+    se tamanho(candidatos) == 0 entao
+      estourar(pilha)
+    senao
+      semente = (semente * 1103515245 + 12345) % 2147483648
+      declarar prox = candidatos[semente % tamanho(candidatos)]
+      declarar py = inteiro(prox / C)
+      declarar px = prox % C
+      grade[inteiro((ay + py) / 2) * C + inteiro((ax + px) / 2)] = 0
+      grade[prox] = 0
+      visitados[prox] = 1
+      pilha.colocar(prox)
+    fim
+  fim
+  grade[1 * C + 1] = 0
+  grade[(L - 2) * C + (C - 2)] = 0
+  declarar linha = 0
+  enquanto linha < L faca
+    declarar col = 0
+    enquanto col < C faca
+      se grade[linha * C + col] == 1 entao
+        escrever("#")
+      senao
+        escrever(" ")
+      fim
+      col = col + 1
+    fim
+    escrever("\n")
+    linha = linha + 1
+  fim
+fim
+
+funcao contem_chave(d, chave)
+  retornar d.tem(chave)
+fim

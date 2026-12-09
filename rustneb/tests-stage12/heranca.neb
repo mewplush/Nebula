@@ -1,0 +1,40 @@
+classe Animal
+  construtor(nome)
+    esse.nome = nome
+  fim
+  funcao som()
+    retornar "generico"
+  fim
+  funcao quem()
+    retornar esse.nome
+  fim
+fim
+
+classe Cao extende Animal
+  construtor(nome, raca, a, b, c, d)
+    super.construtor(nome)
+    esse.raca = raca
+    esse.extra = a + b + c + d
+  fim
+  funcao som()
+    retornar "au au"
+  fim
+  funcao som_pai()
+    retornar super.som()
+  fim
+fim
+
+funcao principal()
+  declarar c = Cao("Rex", "poodle", 1, 2, 3, 4)
+  falar(tamanho(c.quem()))
+  falar(tamanho(c.som()))
+  falar(tamanho(c.som_pai()))
+  falar(tamanho(c.raca))
+  falar(c.extra)
+  declarar l = [1, 2, 3]
+  l.mapear((x) => x * 10)
+  falar(l[0] + l[2])
+  declarar m = [1, 2, 3, 4].filtrar((x) => x % 2 == 0)
+  falar(tamanho(m))
+  falar(m[1])
+fim
