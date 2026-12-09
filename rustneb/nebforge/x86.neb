@@ -139,6 +139,42 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # ADD/SUB/CMP r64, imm8 (83 /0, /5, /7) — forma curta p/ constantes pequenas.
+  funcao add_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 0, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  funcao sub_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 5, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  funcao cmp_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 7, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  # CALL qword ptr [rip + disp32]: emite FF 15 + 4 zeros; devolve a posição
+  # do campo disp32 (relativo ao início do buffer) para patch posterior
+  # quando o layout final (RVA do IAT) for conhecido — ver MontadorPE.
+  funcao call_mem usando (esse) -> inteiro
+    esse.byte(255)
+    esse.byte(21)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
   funcao ret usando (esse) -> CodificadorX86 => esse.byte(195)
   funcao nop usando (esse) -> CodificadorX86 => esse.byte(144)
 

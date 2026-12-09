@@ -2,6 +2,9 @@
 
 **Estado:** aprovado (2026-12-09) — runtime faseado (ABI `RuntimeTable`
 primeiro, runtime portado à Nebula depois) + Windows primeiro.
+**Progresso:** 12.0 ✓ (este doc) · 12.1 ✓ (codificador, byte-idêntico
+ao `ml64`) · 12.2 ✓ (PE escrito em Nebula executando `ExitProcess(42)`,
+verificado via `dumpbin` + exit code).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
