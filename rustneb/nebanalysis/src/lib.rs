@@ -648,4 +648,20 @@ mod tests {
         assert_eq!(i.ty.as_deref(), Some("inteiro"));
         assert!(a.definitions.iter().any(|s| s.name == "item"), "símbolo item");
     }
+
+    #[test]
+    fn method_without_esse_arity() {
+        // Regressão (screenshot do parser.neb do nebforge): método definido
+        // SEM `esse` explícito é chamado via esse.metodo(args) — o lint
+        // descartava o 1º parâmetro real achando que era `esse` e acusava
+        // NEB303 "'err1' espera 0 argumento(s), mas recebeu 1".
+        let src = "classe B\n  funcao err1(msg)\n    retornar texto(msg)\n  fim\n  funcao falhar(msg)\n    retornar esse.err1(msg)\n  fim\n  funcao com_esse(esse, x)\n    retornar esse.err1(x)\n  fim\n  funcao ruim()\n    retornar esse.err1()\n  fim\nfim\n";
+        let a = analyze(src);
+        let neb303: Vec<String> = a.diagnostics.iter()
+            .filter(|d| d.code == "NEB303")
+            .map(|d| d.message.clone())
+            .collect();
+        assert_eq!(neb303.len(), 1, "esperava só o NEB303 do caso ruim: {:?}", neb303);
+        assert!(neb303[0].contains("err1"), "NEB303 inesperado: {:?}", neb303);
+    }
 }

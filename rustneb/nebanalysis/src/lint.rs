@@ -1562,7 +1562,7 @@ impl Linter {
                             .or_else(|| self.classes.get(&pn)
                                 .and_then(|ci| ci.find_method(&self.classes, "construtor").cloned()));
                         let params: Vec<(String, bool, Option<String>)> = ctor.as_ref()
-                            .map(|c| c.params.iter().skip(1).cloned().collect()).unwrap_or_default();
+                            .map(|c| sem_esse_inicial(&c.params)).unwrap_or_default();
                         self.check_args("principal", &params, args, pos, scope, ctor.is_some());
                     }
                 }
@@ -1620,8 +1620,14 @@ impl Linter {
             _ => sym.name.clone(),
         };
         if sym.kind == SymKind::Function {
-            let params: Vec<(String, bool, Option<String>)> = if bound && sym.is_method && !sym.params.is_empty() {
-                sym.params[1..].to_vec()
+            // Método chamado via alvo (instância/classe/esse): o receptor
+            // só sai da lista se o 1º parâmetro for o `esse` EXPLÍCITO.
+            // Método sem `esse` na declaração já registra só os parâmetros
+            // reais (esse é injetado pelo bind, não vem do chamador) —
+            // descartar o 1º nesses casos gerava NEB303 falso (ex.: todo
+            // o parser.neb do nebforge, que usa esse.estilo sem declarar).
+            let params: Vec<(String, bool, Option<String>)> = if bound && sym.is_method {
+                sem_esse_inicial(&sym.params)
             } else {
                 sym.params.clone()
             };
@@ -1634,7 +1640,7 @@ impl Linter {
                         .or_else(|| cn.find_method(&self.classes, "principal"));
                     match ctor {
                         Some(c) => {
-                            let params: Vec<(String, bool, Option<String>)> = c.params.iter().skip(1).cloned().collect();
+                            let params: Vec<(String, bool, Option<String>)> = sem_esse_inicial(&c.params);
                             let cpos2 = expr_pos_of(callee);
                             self.check_args(&cname, &params, args, &cpos2, scope, true);
                         }
@@ -1682,6 +1688,19 @@ trait ClonedIndex { fn cloned_index(&self) -> Option<ModuleIndex>; }
 impl ClonedIndex for Option<&ModuleIndex> {
     fn cloned_index(&self) -> Option<ModuleIndex> {
         self.map(|m| ModuleIndex { path: m.path.clone(), symbols: m.symbols.clone() })
+    }
+}
+
+/// Parâmetros de método/construtor para checagem de chamada: remove o
+/// `esse` apenas quando declarado explicitamente como 1º parâmetro.
+/// Método sem `esse` na fonte registra só os parâmetros reais (o runtime
+/// injeta `esse` via bind) — descartar o 1º ali gerava NEB303 falso em
+/// chamadas `esse.metodo(args)` (ex.: todo o nebforge/parser.neb).
+fn sem_esse_inicial(params: &[(String, bool, Option<String>)]) -> Vec<(String, bool, Option<String>)> {
+    if params.first().map(|p| p.0 == "esse").unwrap_or(false) {
+        params[1..].to_vec()
+    } else {
+        params.to_vec()
     }
 }
 
