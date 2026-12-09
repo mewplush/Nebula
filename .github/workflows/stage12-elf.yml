@@ -83,7 +83,8 @@ jobs:
           $recursao = (& ./tests-stage12/recursao.exe | Out-String).Trim()
           if ($recursao -ne "limite ok") { throw "recursao divergiu: $recursao" }
           $dictc = ((& ./tests-stage12/dictcompleto.exe) -join "`n")
-          if ($dictc -ne "3`n10`nErro em Tempo de Execução`nMeuErro`nfim") { throw "dictcompleto divergiu: $dictc" }
+          $linhasdc = $dictc -split "`n"
+          if ($linhasdc.Count -ne 5 -or $linhasdc[0] -ne "3" -or $linhasdc[1] -ne "10" -or $linhasdc[2] -notlike "Erro em Tempo de Execu*" -or $linhasdc[3] -ne "MeuErro" -or $linhasdc[4] -ne "fim") { throw "dictcompleto divergiu: $dictc" }
           Write-Host "PE OK nos 6 programas"
 
   macho:

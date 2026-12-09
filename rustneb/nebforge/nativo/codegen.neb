@@ -127,6 +127,7 @@ classe GeradorNativo
   declarar retornam_texto = {}
   declarar retornam_bool = {}
   declarar retornam_lista = {}
+  declarar retornam_nulo = {}
   declarar defaults_por_func = {}
   declarar globais_nulos = {}
   declarar globais_conststr = {}
@@ -364,6 +365,9 @@ classe GeradorNativo
             fim
             se fid_vc >= 0 e contem(chaves(esse.retornam_lista), texto(fid_vc)) entao
               lr[texto(ins.dst)] = verdadeiro
+            fim
+            se fid_vc >= 0 e contem(chaves(esse.retornam_nulo), texto(fid_vc)) entao
+              nl[texto(ins.dst)] = verdadeiro
             fim
           senao se ins.t == "MemberGet" entao
             se contem(chaves(dc), texto(ins.target)) entao
@@ -681,6 +685,26 @@ classe GeradorNativo
       fi5 = fi5 + 1
     fim
     esse.retornam_lista = novos_lista
+    declarar novos_nulo = {}
+    declarar fi6 = 0
+    enquanto fi6 < tamanho(esse.funcs) faca
+      declarar an6 = esse.analises[fi6]
+      declarar todos_nulo = verdadeiro
+      declarar tem_ret_n = falso
+      para cada bl6 em esse.funcs[fi6].blocks faca
+        se bl6.term.t == "Return" entao
+          tem_ret_n = verdadeiro
+          se nao contem(chaves(an6.nullregs), texto(bl6.term.r)) entao
+            todos_nulo = falso
+          fim
+        fim
+      fim
+      se tem_ret_n e todos_nulo entao
+        novos_nulo[texto(fi6)] = verdadeiro
+      fim
+      fi6 = fi6 + 1
+    fim
+    esse.retornam_nulo = novos_nulo
   fim
 
   funcao preparar usando (esse, modulo: dicionário) -> nulo
@@ -848,6 +872,7 @@ classe GeradorNativo
     esse.retornam_texto = {}
     esse.retornam_bool = {}
     esse.retornam_lista = {}
+    esse.retornam_nulo = {}
     esse.globais_nulos = {}
     esse.globais_conststr = {}
     esse.globais_dict = {}
@@ -1544,13 +1569,13 @@ classe GeradorNativo
         declarar ptab = esse.enc.lea_rip(RAX)
         esse.patches_dados.colocar([ptab, "rdata", esse.table_off])
         se esse.alvo == "macho" entao
-          esse.enc.carregar_indireto_disp(RDX, RAX, tamanho(esse.funcs) * 8)
-          esse.enc.carregar_indice(RAX, RAX, R11)
-          esse.enc.add_rr(RAX, RDX)
+          esse.enc.carregar_indice(R11, RAX, R11)
+          esse.enc.add_rr(R11, RAX)
+          esse.enc.call_reg(R11)
         senao
           esse.enc.carregar_indice(RAX, RAX, R11)
+          esse.enc.call_reg(RAX)
         fim
-        esse.enc.call_reg(RAX)
         declarar p_fimc = esse.enc.jmp_rel32()
         declarar lbl_classe = esse.enc.tamanho_bytes()
         esse.enc.patch_rel32(p_classe, lbl_classe)
@@ -2480,11 +2505,15 @@ classe GeradorNativo
     senao se alvo_in == "macho" entao
       base_va = 4294967296 + 4096
     fim
+    declarar cod_a_pre = esse.enc.tamanho_bytes()
+    se cod_a_pre % 4096 != 0 entao
+      cod_a_pre = cod_a_pre + (4096 - cod_a_pre % 4096)
+    fim
     declarar ftb = 0
     enquanto ftb < nf2 faca
       declarar va_tb = base_va + esse.offsets[ftb]
       se alvo_in == "macho" entao
-        va_tb = esse.offsets[ftb]
+        va_tb = esse.offsets[ftb] - cod_a_pre - esse.table_off
       fim
       declarar posb = esse.table_off + ftb * 8
       declarar pb_tb = 0
