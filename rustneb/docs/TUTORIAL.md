@@ -77,6 +77,16 @@ declarar quem = "mundo"
 falar("Olá, ${quem}! 1+1=${1 + 1}")
 ```
 
+- Atribuição composta e incremento, **como comando**:
+  `x += 1`, `x -= 1`, `x *= 2`, `x /= 2`, `x %= 2`, `x++`, `x--`,
+  `++x`, `--x` — valem para variável, `obj.campo` e `v[i]`. São açúcar
+  de `x = x + 1` etc. (o `neb fmt` imprime a forma longa). Como a
+  atribuição na Nebula é statement, `y = x++` não parseia.
+- Tupla `(a, b)` é açúcar de lista `[a, b]` (a representação é lista;
+  a anotação `tupla[T, U]` também é sobre lista). Desempacotamento:
+  `a, b = expr` distribui os elementos de uma lista — a expressão é
+  avaliada uma única vez: `prc, i = buscar(id)`.
+
 ## 4. Decisões e laços
 
 ```nebula

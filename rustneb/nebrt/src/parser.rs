@@ -11,14 +11,16 @@ pub struct Parser {
     /// Declaradores extras de um `declarar a, b` (desdobrados em vários
     /// `Stmt::Decl`), drenados pelos loops que coletam statements.
     pending: Vec<Stmt>,
+    /// Sequência p/ nomes temporários de desempacotamento (`_tupla_desempacotar_N`).
+    unpack_seq: usize,
 }
 
 impl Parser {
     pub fn new(toks: Vec<Token>) -> Self {
         let file = "<input>".to_string();
-        Self { toks, i: 0, file, recovering: false, recovery_errors: Vec::new(), pending: Vec::new() }
+        Self { toks, i: 0, file, recovering: false, recovery_errors: Vec::new(), pending: Vec::new(), unpack_seq: 0 }
     }
-    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string(), recovering: false, recovery_errors: Vec::new(), pending: Vec::new() } }
+    pub fn new_with_file(toks: Vec<Token>, file: &str) -> Self { Self { toks, i: 0, file: file.to_string(), recovering: false, recovery_errors: Vec::new(), pending: Vec::new(), unpack_seq: 0 } }
 
     fn drain_pending(&mut self, out: &mut Vec<Stmt>) {
         out.extend(std::mem::take(&mut self.pending));
@@ -146,7 +148,24 @@ impl Parser {
                 }
             }
             _ => {
+                // prefixado `++alvo` / `--alvo` como comando (açúcar de += 1)
+                if matches!(self.peek(), TokKind::PlusPlus | TokKind::MinusMinus) {
+                    let op = if matches!(self.peek(), TokKind::PlusPlus) { BinOp::Add } else { BinOp::Sub };
+                    let p = self.peek_pos(); self.advance();
+                    let target = self.expr()?;
+                    return self.inc_dec_stmt(target, op, p);
+                }
                 let expr = self.expr()?;
+                // desempacotamento `a, b = expr` (rhs avaliado uma vez, via temporário)
+                if matches!(self.peek(), TokKind::Comma) {
+                    let p = self.peek_pos();
+                    let mut alvos = vec![expr];
+                    while matches!(self.peek(), TokKind::Comma) { self.advance(); alvos.push(self.expr()?); }
+                    if !matches!(self.peek(), TokKind::Eq) { return Err(self.err("Esperava-se '=' no desempacotamento")); }
+                    self.advance();
+                    let rhs = self.expr()?;
+                    return self.unpack_stmt(alvos, rhs, p);
+                }
                 // assignment
                 if matches!(self.peek(), TokKind::Eq) {
                     let _p = self.peek_pos();
@@ -159,9 +178,9 @@ impl Parser {
                         _ => Err(self.err("Alvo de atribuição inválido")),
                     };
                 }
-                // compound += / -=
-                if matches!(self.peek(), TokKind::PlusEq | TokKind::MinusEq) {
-                    let op = match self.peek() { TokKind::PlusEq => BinOp::Add, _ => BinOp::Sub };
+                // compound += -= *= /= %=
+                if matches!(self.peek(), TokKind::PlusEq | TokKind::MinusEq | TokKind::StarEq | TokKind::SlashEq | TokKind::PercentEq) {
+                    let op = match self.peek() { TokKind::PlusEq => BinOp::Add, TokKind::MinusEq => BinOp::Sub, TokKind::StarEq => BinOp::Mul, TokKind::SlashEq => BinOp::Div, _ => BinOp::Mod };
                     let p = self.peek_pos();
                     self.advance();
                     let rhs = self.expr()?;
@@ -171,12 +190,62 @@ impl Parser {
                             let left = Expr::Member { target: target.clone(), name: name.clone(), pos };
                             Ok(Stmt::MemberAssign { target: *target, name, value: Expr::Binary { op, left: Box::new(left), right: Box::new(rhs), pos: p }, pos })
                         }
+                        Expr::Index { target, index, pos } => {
+                            let left = Expr::Index { target: target.clone(), index: index.clone(), pos };
+                            Ok(Stmt::IndexAssign { target: *target, index: *index, value: Expr::Binary { op, left: Box::new(left), right: Box::new(rhs), pos: p }, pos })
+                        }
                         _ => Err(self.err("Alvo de atribuição inválido")),
                     };
+                }
+                // pós-fixado `alvo++` / `alvo--` como comando
+                if matches!(self.peek(), TokKind::PlusPlus | TokKind::MinusMinus) {
+                    let op = if matches!(self.peek(), TokKind::PlusPlus) { BinOp::Add } else { BinOp::Sub };
+                    let p = self.peek_pos(); self.advance();
+                    return self.inc_dec_stmt(expr, op, p);
                 }
                 Ok(Stmt::Expr(expr))
             }
         }
+    }
+
+    /// Açúcar de `alvo++`/`alvo--`/`++alvo`/`--alvo` como comando:
+    /// `alvo = alvo +/- 1` (atribuição é statement-level na Nebula;
+    /// como sub-expressão não há forma — mesmo limite de `x = (i = 1)`).
+    fn inc_dec_stmt(&mut self, target: Expr, op: BinOp, p: Pos) -> Result<Stmt, NebError> {
+        let mk = |left: Expr| Expr::Binary { op, left: Box::new(left), right: Box::new(Expr::Int(1, p)), pos: p };
+        match target {
+            Expr::Var(name, pos) => Ok(Stmt::Assign { name: name.clone(), value: mk(Expr::Var(name, pos)), pos }),
+            Expr::Member { target, name, pos } => {
+                let left = Expr::Member { target: target.clone(), name: name.clone(), pos };
+                Ok(Stmt::MemberAssign { target: *target, name, value: mk(left), pos })
+            }
+            Expr::Index { target, index, pos } => {
+                let left = Expr::Index { target: target.clone(), index: index.clone(), pos };
+                Ok(Stmt::IndexAssign { target: *target, index: *index, value: mk(left), pos })
+            }
+            _ => Err(self.err("Alvo de incremento inválido")),
+        }
+    }
+
+    /// Açúcar do desempacotamento `a, b = expr`: declara um temporário com
+    /// o valor (avaliado UMA vez) e atribui cada alvo de `temp[i]`.
+    /// Os extras vão para `pending`; o `neb fmt` reconhece o padrão e
+    /// volta a emitir a forma `a, b = expr`.
+    fn unpack_stmt(&mut self, targets: Vec<Expr>, rhs: Expr, p: Pos) -> Result<Stmt, NebError> {
+        self.unpack_seq += 1;
+        let tmp = format!("_tupla_desempacotar_{}", self.unpack_seq);
+        let first = Stmt::Decl { name: tmp.clone(), ty: None, value: rhs, pos: p, constant: false };
+        for (idx, t) in targets.into_iter().enumerate() {
+            let v = Expr::Index { target: Box::new(Expr::Var(tmp.clone(), p)), index: Box::new(Expr::Int(idx as i64, p)), pos: p };
+            let st = match t {
+                Expr::Var(name, pos) => Stmt::Assign { name, value: v, pos },
+                Expr::Member { target, name, pos } => Stmt::MemberAssign { target: *target, name, value: v, pos },
+                Expr::Index { target, index, pos } => Stmt::IndexAssign { target: *target, index: *index, value: v, pos },
+                _ => return Err(self.err("Alvo de atribuição inválido")),
+            };
+            self.pending.push(st);
+        }
+        Ok(first)
     }
 
     fn is_stmt_end(&self) -> bool { matches!(self.peek(), TokKind::Newline | TokKind::Eof | TokKind::Kw(_)) && !matches!(self.peek(), TokKind::Kw(k) if k=="verdadeiro"||k=="falso"||k=="nulo"||k=="super"||k=="e"||k=="ou"||k=="não"||k=="nao") }
@@ -805,12 +874,23 @@ impl Parser {
     fn paren_or_lambda(&mut self) -> Result<Expr, NebError> {
         // try lambda: (params) => body
         if let Some(lam) = self.try_parse_lambda()? { return Ok(lam); }
-        // grouping / tuple-like (just grouping for now)
-        let _p=self.peek_pos(); self.advance(); // (
-        let e = self.expr()?;
+        // grouping / tupla: `(a, b, ...)` vira lista (representação única)
+        let p=self.peek_pos(); self.advance(); // (
+        let first = self.expr()?;
+        if matches!(self.peek(), TokKind::Comma) {
+            let mut itens = vec![first];
+            while matches!(self.peek(), TokKind::Comma) {
+                self.advance();
+                if matches!(self.peek(), TokKind::RParen) { break; }
+                itens.push(self.expr()?);
+            }
+            if !matches!(self.peek(), TokKind::RParen) { return Err(self.err("Esperava-se ')'")); }
+            self.advance();
+            return Ok(Expr::List(itens, p));
+        }
         if !matches!(self.peek(), TokKind::RParen) { return Err(self.err("Esperava-se ')'")); }
         self.advance();
-        Ok(e)
+        Ok(first)
     }
 
     fn try_parse_lambda(&mut self) -> Result<Option<Expr>, NebError> {

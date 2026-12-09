@@ -77,7 +77,7 @@ const BUILTINS: &[&str] = &[
 ];
 
 const PRIMITIVES: &[&str] = &[
-    "número", "numero", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário",
+    "número", "numero", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário", "tupla",
 ];
 const SPECIAL: &[&str] = &["qualquer", "função", "classe"];
 
@@ -98,6 +98,8 @@ fn normalize_type_name(name: &str) -> &str {
     match name {
         "inteiro" | "real" | "número" | "numero" => "número",
         "texto" => "string",
+        // tupla[...] é anotação sobre lista (a representação é lista)
+        "tupla" => "lista",
         other => other,
     }
 }
@@ -573,8 +575,9 @@ impl Linter {
             }
         }
         if has_bracket {
-            let ok_arity = matches!(normalize_type_name(base), "lista") && (args_count == 1)
-                || normalize_type_name(base) == "dicionário" && (args_count == 1 || args_count == 2);
+            let ok_arity = (normalize_type_name(base) == "lista" && args_count == 1)
+                || (base == "tupla" && args_count >= 1)
+                || (normalize_type_name(base) == "dicionário" && (args_count == 1 || args_count == 2));
             if !ok_arity {
                 let (_, ec) = self.word_range(&pos, ann);
                 if matches!(normalize_type_name(base), "lista" | "dicionário") {

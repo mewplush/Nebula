@@ -14,7 +14,7 @@ pub enum TokKind {
     RArrow,
     LParen, RParen, LBrace, RBrace, LBracket, RBracket,
     Comma, Colon, Dot, Question, Newline, Eof,
-    PlusEq, MinusEq,
+    PlusEq, MinusEq, StarEq, SlashEq, PercentEq, PlusPlus, MinusMinus,
 }
 
 #[derive(Debug, Clone)]
@@ -81,15 +81,16 @@ impl<'a> Lexer<'a> {
                 ' ' | '\t' | '\r' => { self.advance(); }
                 '\n' | ';' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Newline, p, self.pos())); }
                 '#' => { while let Some(ch) = self.peek() { if ch == '\n' { break; } self.advance(); } }
-                '+' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::PlusEq, p, self.pos())); } else { out.push(Token::new(TokKind::Plus, p, self.pos())); } }
-                '-' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::MinusEq, p, self.pos())); } else if self.peek() == Some('>') { self.advance(); out.push(Token::new(TokKind::RArrow, p, self.pos())); } else { out.push(Token::new(TokKind::Minus, p, self.pos())); } }
-                '*' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Star, p, self.pos())); }
+                '+' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::PlusEq, p, self.pos())); } else if self.peek() == Some('+') { self.advance(); out.push(Token::new(TokKind::PlusPlus, p, self.pos())); } else { out.push(Token::new(TokKind::Plus, p, self.pos())); } }
+                '-' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::MinusEq, p, self.pos())); } else if self.peek() == Some('>') { self.advance(); out.push(Token::new(TokKind::RArrow, p, self.pos())); } else if self.peek() == Some('-') { self.advance(); out.push(Token::new(TokKind::MinusMinus, p, self.pos())); } else { out.push(Token::new(TokKind::Minus, p, self.pos())); } }
+                '*' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::StarEq, p, self.pos())); } else { out.push(Token::new(TokKind::Star, p, self.pos())); } }
                 '/' => {
                     let p = self.pos(); self.advance();
                     if self.peek() == Some('/') { while let Some(ch) = self.peek() { if ch == '\n' { break; } self.advance(); } }
+                    else if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::SlashEq, p, self.pos())); }
                     else { out.push(Token::new(TokKind::Slash, p, self.pos())); }
                 }
-                '%' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Percent, p, self.pos())); }
+                '%' => { let p = self.pos(); self.advance(); if self.peek() == Some('=') { self.advance(); out.push(Token::new(TokKind::PercentEq, p, self.pos())); } else { out.push(Token::new(TokKind::Percent, p, self.pos())); } }
                 '^' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::Caret, p, self.pos())); }
                 '(' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::LParen, p, self.pos())); }
                 ')' => { let p = self.pos(); self.advance(); out.push(Token::new(TokKind::RParen, p, self.pos())); }

@@ -37,6 +37,11 @@ enum TipoToken
   EOF
   PLUSEQ
   MINUSEQ
+  STAREQ
+  SLASHEQ
+  PERCENTEQ
+  PLUSPLUS
+  MINUSMINUS
 fim
 
 declarar PALAVRAS = ["declarar", "constante", "assim", "também", "como", "ou", "e", "função", "funcao", "construtor", "retornar", "classe", "extende", "usando", "verdadeiro", "falso", "nulo", "não", "nao", "continuar", "parar", "quebrar", "importar", "de", "tentar", "capturar", "caso", "super", "comparar", "outro", "privada", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca", "para", "cada", "em", "mudando", "até", "ate", "igual", "mas", "conferir", "levantar", "detalhes", "caminhando", "enum", "estático", "estatico"]
@@ -239,6 +244,9 @@ classe Lexer
         se esse.atual() == 61 entao
           esse.avancar()
           esse.empurrar(TipoToken.PLUSEQ, nulo, l0, c0)
+        senão se esse.atual() == 43 entao
+          esse.avancar()
+          esse.empurrar(TipoToken.PLUSPLUS, nulo, l0, c0)
         senão
           esse.empurrar(TipoToken.PLUS, nulo, l0, c0)
         fim
@@ -250,24 +258,40 @@ classe Lexer
         senão se esse.atual() == 62 entao
           esse.avancar()
           esse.empurrar(TipoToken.RARROW, nulo, l0, c0)
+        senão se esse.atual() == 45 entao
+          esse.avancar()
+          esse.empurrar(TipoToken.MINUSMINUS, nulo, l0, c0)
         senão
           esse.empurrar(TipoToken.MINUS, nulo, l0, c0)
         fim
       senão se ch == 42 entao
         esse.avancar()
-        esse.empurrar(TipoToken.STAR, nulo, l0, c0)
+        se esse.atual() == 61 entao
+          esse.avancar()
+          esse.empurrar(TipoToken.STAREQ, nulo, l0, c0)
+        senão
+          esse.empurrar(TipoToken.STAR, nulo, l0, c0)
+        fim
       senão se ch == 47 entao
         esse.avancar()
         se esse.atual() == 47 entao
           enquanto esse.atual() != -1 e esse.atual() != 10 faca
             esse.avancar()
           fim
+        senão se esse.atual() == 61 entao
+          esse.avancar()
+          esse.empurrar(TipoToken.SLASHEQ, nulo, l0, c0)
         senão
           esse.empurrar(TipoToken.SLASH, nulo, l0, c0)
         fim
       senão se ch == 37 entao
         esse.avancar()
-        esse.empurrar(TipoToken.PERCENT, nulo, l0, c0)
+        se esse.atual() == 61 entao
+          esse.avancar()
+          esse.empurrar(TipoToken.PERCENTEQ, nulo, l0, c0)
+        senão
+          esse.empurrar(TipoToken.PERCENT, nulo, l0, c0)
+        fim
       senão se ch == 94 entao
         esse.avancar()
         esse.empurrar(TipoToken.CARET, nulo, l0, c0)

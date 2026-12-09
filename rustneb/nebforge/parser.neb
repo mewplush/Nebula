@@ -234,8 +234,33 @@ classe Parser
       fim
     fim
 
+    se esse.peek().kind == TipoToken.PLUSPLUS ou esse.peek().kind == TipoToken.MINUSMINUS entao
+      declarar op_tok0 = esse.peek()
+      esse.avancar()
+      declarar alvo0 = esse.expr()
+      declarar no_pre = esse.montar_incremento(op_tok0, alvo0)
+      esse.eat_newlines()
+      retornar no_pre
+    fim
+
     declarar p0 = esse.peek()
     declarar expr0 = esse.expr()
+
+    se esse.peek().kind == TipoToken.COMMA entao
+      declarar alvos_u = [expr0]
+      enquanto esse.peek().kind == TipoToken.COMMA faca
+        esse.avancar()
+        alvos_u.colocar(esse.expr())
+      fim
+      se esse.peek().kind != TipoToken.EQ entao
+        esse.falhar("Esperava-se '=' no desempacotamento")
+      fim
+      esse.avancar()
+      declarar rhs_u = esse.expr()
+      declarar no_u = esse.desempacotar(alvos_u, rhs_u, p0)
+      esse.eat_newlines()
+      retornar no_u
+    fim
 
     se esse.peek().kind == TipoToken.EQ entao
       esse.avancar()
@@ -264,11 +289,17 @@ classe Parser
       esse.falhar("Alvo de atribuição inválido")
     fim
 
-    se esse.peek().kind == TipoToken.PLUSEQ ou esse.peek().kind == TipoToken.MINUSEQ entao
+    se esse.peek().kind == TipoToken.PLUSEQ ou esse.peek().kind == TipoToken.MINUSEQ ou esse.peek().kind == TipoToken.STAREQ ou esse.peek().kind == TipoToken.SLASHEQ ou esse.peek().kind == TipoToken.PERCENTEQ entao
       declarar op_tok = esse.peek()
       declarar op = "+"
       se op_tok.kind == TipoToken.MINUSEQ entao
         op = "-"
+      senão se op_tok.kind == TipoToken.STAREQ entao
+        op = "*"
+      senão se op_tok.kind == TipoToken.SLASHEQ entao
+        op = "/"
+      senão se op_tok.kind == TipoToken.PERCENTEQ entao
+        op = "%"
       fim
       esse.avancar()
       declarar rhs = esse.expr()
@@ -298,8 +329,30 @@ classe Parser
         no.valor = bn2
         esse.eat_newlines()
         retornar no
+      senão se expr0.t == "index" entao
+        declarar esq3 = esse.novo_no("index", expr0.l, expr0.c)
+        esq3.alvo = expr0.alvo
+        esq3.indice = expr0.indice
+        declarar bn3 = esse.novo_no("bin", op_tok.linha, op_tok.coluna)
+        bn3.op = op
+        bn3.esq = esq3
+        bn3.dir = rhs
+        declarar no3 = esse.novo_no("indexassign", expr0.l, expr0.c)
+        no3.alvo = expr0.alvo
+        no3.indice = expr0.indice
+        no3.valor = bn3
+        esse.eat_newlines()
+        retornar no3
       fim
       esse.falhar("Alvo de atribuição inválido")
+    fim
+
+    se esse.peek().kind == TipoToken.PLUSPLUS ou esse.peek().kind == TipoToken.MINUSMINUS entao
+      declarar op_tok2 = esse.peek()
+      esse.avancar()
+      declarar no_inc = esse.montar_incremento(op_tok2, expr0)
+      esse.eat_newlines()
+      retornar no_inc
     fim
 
     declarar no2 = esse.novo_no("expr", p0.linha, p0.coluna)
@@ -307,6 +360,83 @@ classe Parser
     esse.eat_newlines()
     
     retornar no2
+  fim
+
+  # Açúcar de `alvo++`/`alvo--`/`++alvo`/`--alvo` como comando:
+  # `alvo = alvo +/- 1` (atribuição é statement-level na Nebula).
+  função montar_incremento(op_tok, alvo)
+    declarar op = "+"
+    se op_tok.kind == TipoToken.MINUSMINUS entao
+      op = "-"
+    fim
+    declarar um = esse.novo_no("int", op_tok.linha, op_tok.coluna)
+    um.v = 1
+    declarar bn = esse.novo_no("bin", op_tok.linha, op_tok.coluna)
+    bn.op = op
+    bn.esq = alvo
+    bn.dir = um
+    se alvo.t == "var" entao
+      declarar no = esse.novo_no("assign", alvo.l, alvo.c)
+      no.nome = alvo.nome
+      no.valor = bn
+      retornar no
+    senão se alvo.t == "member" entao
+      declarar no2 = esse.novo_no("memberassign", alvo.l, alvo.c)
+      no2.alvo = alvo.alvo
+      no2.nome = alvo.nome
+      no2.valor = bn
+      retornar no2
+    senão se alvo.t == "index" entao
+      declarar no3 = esse.novo_no("indexassign", alvo.l, alvo.c)
+      no3.alvo = alvo.alvo
+      no3.indice = alvo.indice
+      no3.valor = bn
+      retornar no3
+    fim
+    esse.falhar("Alvo de incremento inválido")
+  fim
+
+  # Açúcar do desempacotamento `a, b = expr`: temporário com o valor
+  # (avaliado UMA vez) + atribuições por índice drenadas como extras.
+  função desempacotar(alvos, rhs, p)
+    declarar tmp_nome = "_tupla_desempacotar_" + texto(esse.nextid)
+    declarar decl_tmp = esse.novo_no("decl", p.linha, p.coluna)
+    decl_tmp.nome = tmp_nome
+    decl_tmp.tipo = nulo
+    decl_tmp.valor = rhs
+    decl_tmp.eh_const = falso
+    declarar idx = 0
+    para cada alvo em alvos faca
+      declarar vn = esse.novo_no("var", p.linha, p.coluna)
+      vn.nome = tmp_nome
+      declarar iv = esse.novo_no("int", p.linha, p.coluna)
+      iv.v = idx
+      declarar ix = esse.novo_no("index", p.linha, p.coluna)
+      ix.alvo = vn
+      ix.indice = iv
+      se alvo.t == "var" entao
+        declarar no = esse.novo_no("assign", alvo.l, alvo.c)
+        no.nome = alvo.nome
+        no.valor = ix
+        esse.decls_extras.colocar(no)
+      senão se alvo.t == "member" entao
+        declarar no2 = esse.novo_no("memberassign", alvo.l, alvo.c)
+        no2.alvo = alvo.alvo
+        no2.nome = alvo.nome
+        no2.valor = ix
+        esse.decls_extras.colocar(no2)
+      senão se alvo.t == "index" entao
+        declarar no3 = esse.novo_no("indexassign", alvo.l, alvo.c)
+        no3.alvo = alvo.alvo
+        no3.indice = alvo.indice
+        no3.valor = ix
+        esse.decls_extras.colocar(no3)
+      senão
+        esse.falhar("Alvo de atribuição inválido")
+      fim
+      idx = idx + 1
+    fim
+    retornar decl_tmp
   fim
 
   função decl()
@@ -1188,6 +1318,21 @@ classe Parser
     se k == TipoToken.MINUSEQ entao
       retornar "MinusEq"
     fim
+    se k == TipoToken.STAREQ entao
+      retornar "StarEq"
+    fim
+    se k == TipoToken.SLASHEQ entao
+      retornar "SlashEq"
+    fim
+    se k == TipoToken.PERCENTEQ entao
+      retornar "PercentEq"
+    fim
+    se k == TipoToken.PLUSPLUS entao
+      retornar "PlusPlus"
+    fim
+    se k == TipoToken.MINUSMINUS entao
+      retornar "MinusMinus"
+    fim
     retornar "Eof"
   fim
 
@@ -1541,6 +1686,24 @@ classe Parser
       esse.nextid = salvo_id
       esse.avancar()
       declarar e2 = esse.expr()
+      # tupla: `(a, b, ...)` vira lista (representação única)
+      se esse.peek().kind == TipoToken.COMMA entao
+        declarar itens_t = [e2]
+        enquanto esse.peek().kind == TipoToken.COMMA faca
+          esse.avancar()
+          se esse.peek().kind == TipoToken.RPAREN entao
+            quebrar
+          fim
+          itens_t.colocar(esse.expr())
+        fim
+        se esse.peek().kind != TipoToken.RPAREN entao
+          esse.falhar("Esperava-se ')'")
+        fim
+        esse.avancar()
+        declarar no_t = esse.novo_no("list", p.linha, p.coluna)
+        no_t.itens = itens_t
+        retornar no_t
+      fim
       se esse.peek().kind != TipoToken.RPAREN entao
         esse.falhar("Esperava-se ')'")
       fim

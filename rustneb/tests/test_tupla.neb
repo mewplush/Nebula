@@ -1,0 +1,12 @@
+funcao par() -> tupla[inteiro, texto]?
+  retornar (1, "a")
+fim
+
+falar(par())
+falar(tipo(par()))
+declarar t = (1, 2)
+falar(t)
+declarar x = 0
+declarar y = ""
+x, y = par()
+falar(x, y)

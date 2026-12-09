@@ -15,8 +15,52 @@ pub fn format_program(stmts: &[Stmt]) -> String {
 fn pad(n: usize) -> String { "  ".repeat(n) }
 
 fn fmt_stmts(stmts: &[Stmt], indent: usize) -> String {
-    let parts: Vec<String> = stmts.iter().map(|s| fmt_stmt(s, indent)).collect();
+    let mut parts: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < stmts.len() {
+        if let Some((text, consumed)) = fmt_unpack_fold(stmts, i, indent) {
+            parts.push(text);
+            i += consumed;
+            continue;
+        }
+        parts.push(fmt_stmt(&stmts[i], indent));
+        i += 1;
+    }
     parts.join("\n")
+}
+
+/// Reconhece o padrão do desempacotamento (`declarar _tupla_desempacotar_N
+/// = rhs` seguido de `alvo = _tupla_desempacotar_N[i]` em sequência) e
+/// emite a forma curta `a, b = rhs` — o temporário é só do açúcar do parser.
+fn fmt_unpack_fold(stmts: &[Stmt], i: usize, indent: usize) -> Option<(String, usize)> {
+    let (tmp, rhs) = match &stmts[i] {
+        Stmt::Decl { name, ty, value, constant, .. }
+            if ty.is_none() && !constant && name.starts_with("_tupla_desempacotar_") => (name.clone(), value),
+        _ => return None,
+    };
+    let mut alvos: Vec<String> = Vec::new();
+    let mut k: i64 = 0;
+    let mut j = i + 1;
+    while j < stmts.len() {
+        let (alvo, val): (String, &Expr) = match &stmts[j] {
+            Stmt::Assign { name, value, .. } => (name.clone(), value),
+            Stmt::MemberAssign { target, name, value, .. } => (format!("{}.{}", fmt_prec(target, 9, indent), name), value),
+            Stmt::IndexAssign { target, index, value, .. } => (format!("{}[{}]", fmt_prec(target, 9, indent), fmt_expr(index, indent)), value),
+            _ => break,
+        };
+        let ok = matches!(val, Expr::Index { target: t, index: ix, .. }
+            if matches!(&**t, Expr::Var(n, _) if *n == tmp)
+            && matches!(&**ix, Expr::Int(v, _) if *v == k));
+        if !ok { break; }
+        alvos.push(alvo);
+        k += 1;
+        j += 1;
+    }
+    if alvos.len() >= 2 {
+        Some((format!("{}{} = {}", pad(indent), alvos.join(", "), fmt_expr(rhs, indent)), j - i))
+    } else {
+        None
+    }
 }
 
 fn fmt_params(params: &[String], types: &[Option<String>], defaults: &[Option<Expr>]) -> String {
