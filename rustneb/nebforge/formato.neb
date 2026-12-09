@@ -294,13 +294,13 @@ classe MontadorNeutro
     declarar cd_len = 88 + 7 + numpag * 32
     declarar sig_len = 20 + cd_len
     declarar link_va = data_va + _f_alinhar(tam_dados, 4096)
-    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16 + 72 + 72
+    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16 + 72 + 72 + 24
     declarar buf = []
     _f_u32(buf, 4277009103)
     _f_u32(buf, 16777223)
     _f_u32(buf, 3)
     _f_u32(buf, 2)
-    declarar ncmds = 6
+    declarar ncmds = 7
     _f_u32(buf, ncmds)
     _f_u32(buf, tam_cmds)
     _f_u32(buf, 16777218)
@@ -391,6 +391,13 @@ classe MontadorNeutro
     _f_u32(buf, 7)
     _f_u32(buf, 1)
     _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    # LC_BUILD_VERSION (macOS 11.0, SDK 14.0)
+    _f_u32(buf, 50)
+    _f_u32(buf, 24)
+    _f_u32(buf, 1)
+    _f_u32(buf, 720896)
+    _f_u32(buf, 917504)
     _f_u32(buf, 0)
     # LC_CODE_SIGNATURE (assinatura ad-hoc anexada ao fim do arquivo)
     _f_u32(buf, 29)

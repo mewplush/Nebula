@@ -91,6 +91,10 @@ jobs:
             softwareupdate --install-rosetta --agree-to-license || true
           fi
           file /tmp/ola-macho || true
+      - name: Diagnosticar assinatura
+        run: |
+          codesign -dvvv /tmp/ola-macho || true
+          codesign --verify -vv /tmp/ola-macho || true
       - name: Executar e conferir saida
         run: |
           set -e
