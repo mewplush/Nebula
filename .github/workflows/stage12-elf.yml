@@ -65,6 +65,7 @@ jobs:
         working-directory: rustneb
         shell: powershell
         run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $ErrorActionPreference = "Stop"
           foreach ($t in @("ola","lista","global","heranca","recursao","dictcompleto")) {
             ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-native-nebforge -o tests-stage12/$t.exe

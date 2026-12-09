@@ -832,7 +832,7 @@ classe GeradorNativo
     fim
     esse.table_off = tamanho(esse.blob)
     declarar tbz = 0
-    enquanto tbz < nf * 8 faca
+    enquanto tbz < nf * 8 + 8 faca
       esse.blob.colocar(0)
       tbz = tbz + 1
     fim
@@ -1543,7 +1543,13 @@ classe GeradorNativo
         esse.enc.patch_rel32(p_disp2, lbl_disp)
         declarar ptab = esse.enc.lea_rip(RAX)
         esse.patches_dados.colocar([ptab, "rdata", esse.table_off])
-        esse.enc.carregar_indice(RAX, RAX, R11)
+        se esse.alvo == "macho" entao
+          esse.enc.carregar_indireto_disp(RDX, RAX, tamanho(esse.funcs) * 8)
+          esse.enc.carregar_indice(RAX, RAX, R11)
+          esse.enc.add_rr(RAX, RDX)
+        senao
+          esse.enc.carregar_indice(RAX, RAX, R11)
+        fim
         esse.enc.call_reg(RAX)
         declarar p_fimc = esse.enc.jmp_rel32()
         declarar lbl_classe = esse.enc.tamanho_bytes()
@@ -2477,6 +2483,9 @@ classe GeradorNativo
     declarar ftb = 0
     enquanto ftb < nf2 faca
       declarar va_tb = base_va + esse.offsets[ftb]
+      se alvo_in == "macho" entao
+        va_tb = esse.offsets[ftb]
+      fim
       declarar posb = esse.table_off + ftb * 8
       declarar pb_tb = 0
       enquanto pb_tb < 8 faca
@@ -2485,6 +2494,21 @@ classe GeradorNativo
         pb_tb = pb_tb + 1
       fim
       ftb = ftb + 1
+    fim
+    se alvo_in == "macho" entao
+      declarar cod_len_tb = esse.enc.tamanho_bytes()
+      declarar cod_a_tb = cod_len_tb
+      se cod_len_tb % 4096 != 0 entao
+        cod_a_tb = cod_len_tb + (4096 - cod_len_tb % 4096)
+      fim
+      declarar delta_tb = cod_a_tb + esse.table_off
+      declarar posd_tb = esse.table_off + nf2 * 8
+      declarar pbd_tb = 0
+      enquanto pbd_tb < 8 faca
+        esse.blob[posd_tb + pbd_tb] = bit_e(delta_tb, 255)
+        delta_tb = deslocar_direita(delta_tb, 8)
+        pbd_tb = pbd_tb + 1
+      fim
     fim
     se alvo_in == "pe" entao
       declarar mnt = MontadorPE()
