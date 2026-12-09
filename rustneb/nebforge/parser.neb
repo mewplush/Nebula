@@ -466,8 +466,7 @@ classe Parser
     declarar p = esse.peek()
     esse.avancar()
     declarar eh_const = esse.eat_kw("constante")
-    declarar primeiro = nulo
-    declarar extras = []
+    declarar entradas = []
     enquanto verdadeiro faca
       declarar tk_nome = esse.avancar()
       se tk_nome.kind != TipoToken.IDENT e tk_nome.kind != TipoToken.KW entao
@@ -479,27 +478,74 @@ classe Parser
         tipo = esse.parse_type_annotation()
       fim
       declarar valor = nulo
+      declarar tem_init = falso
       se esse.peek().kind == TipoToken.EQ ou esse.peek().kind == TipoToken.ARROW ou esse.at_kw("como") entao
         esse.avancar()
         valor = esse.expr()
+        tem_init = verdadeiro
       senão
         declarar pp = esse.posicao_atual()
         valor = esse.novo_no("nulo", pp[0], pp[1])
       fim
-      declarar no = esse.novo_no("decl", p.linha, p.coluna)
-      no.nome = nome
-      no.tipo = tipo
-      no.valor = valor
-      no.eh_const = eh_const
-      se primeiro == nulo entao
-        primeiro = no
-      senão
-        extras.colocar(no)
-      fim
+      entradas.colocar([nome, tipo, valor, tem_init, tk_nome.linha, tk_nome.coluna])
       se esse.peek().kind == TipoToken.COMMA entao
         esse.avancar()
       senão
         quebrar
+      fim
+    fim
+    # Desempacotamento no declarar: >1 nomes, inicializador ÚNICO no último
+    # (`declarar a, b = f()`) — temporário avaliado uma vez + temp[i] por nome.
+    declarar desempacota = falso
+    se tamanho(entradas) > 1 e entradas[tamanho(entradas) - 1][3] entao
+      desempacota = verdadeiro
+      declarar iq = 0
+      enquanto iq < tamanho(entradas) - 1 faca
+        se entradas[iq][3] entao
+          desempacota = falso
+        fim
+        iq = iq + 1
+      fim
+    fim
+    declarar primeiro = nulo
+    declarar extras = []
+    se desempacota entao
+      declarar tmp_nome = "_tupla_desempacotar_" + texto(esse.nextid)
+      declarar decl_tmp = esse.novo_no("decl", p.linha, p.coluna)
+      decl_tmp.nome = tmp_nome
+      decl_tmp.tipo = nulo
+      decl_tmp.valor = entradas[tamanho(entradas) - 1][2]
+      decl_tmp.eh_const = falso
+      primeiro = decl_tmp
+      declarar idx_u = 0
+      para cada ent em entradas faca
+        declarar vn = esse.novo_no("var", ent[4], ent[5])
+        vn.nome = tmp_nome
+        declarar iv = esse.novo_no("int", ent[4], ent[5])
+        iv.v = idx_u
+        declarar ix = esse.novo_no("index", ent[4], ent[5])
+        ix.alvo = vn
+        ix.indice = iv
+        declarar no_u = esse.novo_no("decl", ent[4], ent[5])
+        no_u.nome = ent[0]
+        no_u.tipo = ent[1]
+        no_u.valor = ix
+        no_u.eh_const = eh_const
+        extras.colocar(no_u)
+        idx_u = idx_u + 1
+      fim
+    senão
+      para cada ent2 em entradas faca
+        declarar no2 = esse.novo_no("decl", ent2[4], ent2[5])
+        no2.nome = ent2[0]
+        no2.tipo = ent2[1]
+        no2.valor = ent2[2]
+        no2.eh_const = eh_const
+        se primeiro == nulo entao
+          primeiro = no2
+        senão
+          extras.colocar(no2)
+        fim
       fim
     fim
     para cada _e_extras em extras faca
@@ -861,18 +907,18 @@ classe Parser
         se esse.peek().kind == TipoToken.COLON entao
           tp = esse.parse_type_annotation()
         fim
+        se nao variadic e tp != nulo e comeca_com(tp, "...") entao
+          variadic = verdadeiro
+        fim
         se variadic entao
           se tp == nulo entao
             tp = "...qualquer"
-          senão
+          senão se nao comeca_com(tp, "...") entao
             tp = "..." + tp
           fim
         fim
         declarar pad = nulo
         se esse.peek().kind == TipoToken.EQ entao
-          se variadic entao
-            esse.falhar("parâmetro variadic não aceita valor padrão")
-          fim
           esse.avancar()
           pad = esse.expr()
         fim
@@ -1737,10 +1783,13 @@ classe Parser
         se esse.peek().kind == TipoToken.COLON entao
           tp = esse.parse_type_annotation()
         fim
+        se nao variadic e tp != nulo e comeca_com(tp, "...") entao
+          variadic = verdadeiro
+        fim
         se variadic entao
           se tp == nulo entao
             tp = "...qualquer"
-          senão
+          senão se nao comeca_com(tp, "...") entao
             tp = "..." + tp
           fim
         fim

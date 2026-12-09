@@ -277,21 +277,47 @@ impl Parser {
         // inicializador opcionais: `declarar x, y: inteiro = 2, z`. Sem
         // inicializador, o valor é nulo. Desdobra em vários Stmt::Decl
         // (extras vão para `pending`, drenados pelo loop chamador).
-        let mut first: Option<Stmt> = None;
+        // Coleta declaradores primeiro: com >1 nomes e inicializador ÚNICO
+        // no último (`declarar a, b = f()`), é desempacotamento (temp[i]);
+        // nos demais casos vale a semântica atual (sem inicializador = nulo).
+        let mut entradas: Vec<(String, Option<String>, Expr, Pos, bool)> = Vec::new();
         loop {
+            // Posição do NOME (não do `declarar`): cada declarador tem Pos
+            // única — compartilhar a do `declarar` fazia o mapa de decls do
+            // resolver (chaveado por Pos) sobrescrever slots de locais.
+            let npos = self.peek_pos();
             let name = match self.advance().kind { TokKind::Ident(s) => s, TokKind::Kw(s) => s, _ => return Err(self.err("Esperava-se nome da variável após 'declarar'")) };
             // optional type annotation : Type (guardada no AST, ignorada na execução)
             let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
             // aceita '=' / '=>' / 'como'; sem inicializador, vale nulo
-            let value = if matches!(self.peek(), TokKind::Eq | TokKind::Arrow) { self.advance(); self.expr()? }
-                else if self.at_kw("como") { self.advance(); self.expr()? }
-                else { Expr::Nulo(self.peek_pos()) };
-            let st = Stmt::Decl { name, ty, value, pos: p, constant };
-            if first.is_none() { first = Some(st); } else { self.pending.push(st); }
+            let (value, has_init) = if matches!(self.peek(), TokKind::Eq | TokKind::Arrow) { self.advance(); (self.expr()?, true) }
+                else if self.at_kw("como") { self.advance(); (self.expr()?, true) }
+                else { (Expr::Nulo(self.peek_pos()), false) };
+            entradas.push((name, ty, value, npos, has_init));
             if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
             break;
         }
-        Ok(first.unwrap())
+        let ultimo_init = entradas.len() > 1
+            && entradas.last().map_or(false, |e| e.4)
+            && entradas[..entradas.len() - 1].iter().all(|e| !e.4);
+        if ultimo_init {
+            self.unpack_seq += 1;
+            let tmp = format!("_tupla_desempacotar_{}", self.unpack_seq);
+            let rhs = entradas.last().unwrap().2.clone();
+            let first = Stmt::Decl { name: tmp.clone(), ty: None, value: rhs, pos: p, constant: false };
+            for (idx, (name, ty, _, npos, _)) in entradas.into_iter().enumerate() {
+                let v = Expr::Index { target: Box::new(Expr::Var(tmp.clone(), npos)), index: Box::new(Expr::Int(idx as i64, npos)), pos: npos };
+                self.pending.push(Stmt::Decl { name, ty, value: v, pos: npos, constant });
+            }
+            return Ok(first);
+        }
+        let mut it = entradas.into_iter();
+        let (name, ty, value, npos, _) = it.next().unwrap();
+        let first = Stmt::Decl { name, ty, value, pos: npos, constant };
+        for (name, ty, value, npos, _) in it {
+            self.pending.push(Stmt::Decl { name, ty, value, pos: npos, constant });
+        }
+        Ok(first)
     }
 
     /// Lê uma anotação `: Tipo` e devolve o tipo como texto (ex.: "lista[inteiro]").
@@ -559,10 +585,12 @@ impl Parser {
                 let name = match self.advance().kind { TokKind::Ident(s)=>s, TokKind::Kw(s)=>s, _=>return Err(self.err("Esperava-se nome do parâmetro")) };
                 // type annotation (guardada, ignorada na execução)
                 let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
-                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer"))) } else { ty };
+                // forma alternativa: marcador no tipo (`nome: ...Tipo`)
+                let variadic = variadic || ty.as_deref().map_or(false, |t| t.starts_with("..."));
+                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer").trim_start_matches("..."))) } else { ty };
                 let mut def = None;
                 if matches!(self.peek(), TokKind::Eq) {
-                    if variadic { return Err(self.err("parâmetro variadic não aceita valor padrão")); }
+                    // padrão em variadic é aceito e ignorado (a coleta sempre vence)
                     self.advance(); def = Some(self.expr()?);
                 }
                 params.push(name);
@@ -973,7 +1001,8 @@ impl Parser {
                     _ => { ok=false; break; }
                 }
                 let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
-                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer"))) } else { ty };
+                let variadic = variadic || ty.as_deref().map_or(false, |t| t.starts_with("..."));
+                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer").trim_start_matches("..."))) } else { ty };
                 let mut def = None;
                 if matches!(self.peek(), TokKind::Eq) {
                     self.advance();

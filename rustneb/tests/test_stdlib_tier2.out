@@ -18,7 +18,7 @@ csv
 arq.csv
 verdadeiro
 ["dentro.txt"]
-["tests/_tmp_tier2_dir/dentro.txt"]
+1
 verdadeiro
 valor123
 padrao

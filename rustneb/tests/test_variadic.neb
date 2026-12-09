@@ -28,3 +28,11 @@ declarar arq = Arquivos("a.txt", "b.txt")
 falar(arq.listar())
 declarar dobro = funcao(...xs: inteiro) => soma_todos(xs[0], xs[1])
 falar(dobro(20, 22))
+funcao soma_tipo(nums: ...inteiro) -> inteiro
+  declarar t = 0
+  para cada n em nums faca
+    t += n
+  fim
+  retornar t
+fim
+falar(soma_tipo(1, 2, 3))

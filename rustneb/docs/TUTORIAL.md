@@ -86,7 +86,9 @@ falar("Olá, ${quem}! 1+1=${1 + 1}")
 - Tupla `(a, b)` é açúcar de lista `[a, b]` (a representação é lista;
   a anotação `tupla[T, U]` também é sobre lista). Desempacotamento:
   `a, b = expr` distribui os elementos de uma lista — a expressão é
-  avaliada uma única vez: `prc, i = buscar(id)`.
+  avaliada uma única vez: `prc, i = buscar(id)`. A forma com declaração
+  também vale quando só o último nome tem inicializador:
+  `declarar prc, i = buscar(id)`.
 
 ## 4. Decisões e laços
 

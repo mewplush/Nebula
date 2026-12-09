@@ -234,7 +234,8 @@ Registradas para não serem reintroduzidas como "bugfix":
   delimitadores, a quebra encerra o comando/expressão.
 - `tupla[T, ...]` é anotação sobre `lista` (o valor é lista: `tipo()`
   devolve `"lista"`); o literal `(a, b)` desaçucara para `[a, b]` e
-  `a, b = expr` desempacota via temporário avaliado uma vez.
+  `a, b = expr` desempacota via temporário avaliado uma vez (idem
+  `declarar a, b = expr` com inicializador único no último).
   `+=`/`-=`/`*=`/`/=`/`%=` e `++`/`--` (pré/pós) são açúcar
   statement-level desaçucarado no parser — sem nó próprio na AST;
   o `neb fmt` imprime a forma longa (`x = x + 1`), exceto o

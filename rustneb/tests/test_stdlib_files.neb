@@ -1,6 +1,8 @@
-escrever_arquivo("tests/_tmp_saida.txt", "conteudo123")
-falar(ler_arquivo("tests/_tmp_saida.txt"))
-falar(arquivo_existe("tests/_tmp_saida.txt"))
+declarar tmp = "tests/_tmp_saida_" + texto(agora_millis()) + ".txt"
+escrever_arquivo(tmp, "conteudo123")
+falar(ler_arquivo(tmp))
+falar(arquivo_existe(tmp))
 falar(arquivo_existe("tests/nao_existe_xyz.txt"))
 declarar arquivos = listar_diretorio("tests")
 falar(contem(arquivos, "modmatematica.neb"))
+remover_arquivo(tmp)
