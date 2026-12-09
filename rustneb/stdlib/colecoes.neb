@@ -744,4 +744,13 @@ classe Colecoes
     fim
     retornar r
   fim
+
+  # Une duas listas, mantendo-os na ordem original
+  estatico funcao unir usando (a: lista, b: lista) -> lista 
+    para cada item em b faça 
+      a.adicionar(item)
+    fim
+
+    retornar a 
+  fim 
 fim
