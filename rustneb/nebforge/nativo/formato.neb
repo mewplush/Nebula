@@ -307,7 +307,7 @@ classe MontadorNeutro
     declarar ncmds = 7
     _f_u32(buf, ncmds)
     _f_u32(buf, tam_cmds)
-    _f_u32(buf, 16777218)
+    _f_u32(buf, 18874370)
     _f_u32(buf, 0)
     # LC_SEGMENT_64 __PAGEZERO
     _f_u32(buf, 25)
