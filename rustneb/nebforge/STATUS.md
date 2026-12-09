@@ -61,6 +61,13 @@
   `IndexGet/Set`, `IterInit/Advance`. Verificado por stdout/exit
   (ola, lista=130/4/4, −42/0/7, global=42, fib/ops/seis regressão).
   Bootstrap verde (hash `357A6101…`).
+- **Stage 12.6/12.7/12.8**: bench 20M — novo 0,165s vs Cranelift
+  0,376s (mediana; microbench de laço, ref inclui startup). Fix do
+  buffer do `_rt_printint` (sobrepunha slots de controle). ELF
+  (`--build-linux`, syscalls) e Mach-O (`--build-mac`, LC_MAIN)
+  gerados e validados estruturalmente; execução pendente de
+  ambiente (WSL2 sem Hyper-V; sem macOS). Bootstrap verde
+  (hash `11A6E9C9…`); S2 gera PE (fib=55).
 
 ## Próximo
 

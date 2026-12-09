@@ -3,10 +3,13 @@
 **Estado:** aprovado (2026-12-09) — runtime faseado (ABI `RuntimeTable`
 primeiro, runtime portado à Nebula depois) + Windows primeiro.
 **Progresso:** 12.0 ✓ · 12.1 ✓ (byte-idêntico ao `ml64`) · 12.2 ✓
-(PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4/12.5-parcial ✓
-(runtime de saída + texto/listas/globais; PE sem stub não — runtime
-ainda é asm emitido pelo codegen, ver §12.4) · 12.7/12.8 código pronto
-(ELF testado via WSL; Mach-O sem máquina p/ testar).
+(PE `ExitProcess(42)`) · 12.3 ✓ (codegen inteiro) · 12.4/12.5 ✓-parcial
+(PE sem stub: texto/listas/globais/`falar`/`tamanho`; helpers de runtime
+são asm emitido pelo codegen — porte p/ fonte Nebula continua aberto) ·
+12.6 ✓-parcial (bench publicado; alocador de registradores não feito) ·
+12.7 ✓-estrutural (ELF: headers/segmentos validados; execução não
+testada — WSL2 sem Hyper-V nesta máquina, sem Docker/QEMU) · 12.8
+✓-estrutural (Mach-O validado estruturalmente; sem máquina macOS).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
@@ -111,10 +114,16 @@ Fechamentos/capturas, classes e métodos, `mapear`/`filtrar`, imports,
 `try/catch` com unwinding, objetos nativos (janela), erros com
 posição. **Aceite:** corpus de ouro inteiro verde neste backend.
 
-### 12.6 — Otimização
-Alocador de registradores (linear-scan simples primeiro), inlining
-de ops quentes (`inteiro` +/−/comparação, acesso local). Benchmarks
-publicados em `docs/` contra o Cranelift; sem alegação sem número.
+### 12.6 — Otimização ✓-parcial (bench; sem alocador ainda)
+Loop 20M (`soma 0..19999999`, mediana de 3, mesma saída
+`199999990000000`): backend novo (frames ingênuos) **0,165s** vs
+Cranelift **0,376s** nesta máquina — microbench de laço puro (o ref
+inclui startup do runtime Rust); não generalizar. Alocador de
+registradores fica como próximo passo de otimização, guiado por
+este bench. O bench também pegou um bug real: buffer de dígitos do
+`_rt_printint` se sobrepunha aos slots de controle (número longo
+corrompia saída) — corrigido (quadro 96B, buffer no topo) e
+revalidado (stdout dos testes PE + S2).
 
 ### 12.7 — Linux ELF
 Escritor ELF64, ABI SysV, link dinâmico glibc. **Aceite:** binário

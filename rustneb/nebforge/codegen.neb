@@ -641,12 +641,12 @@ classe GeradorNativo
   funcao gerar_helper_printint usando (esse) -> nulo
     esse.off_printint = esse.enc.tamanho_bytes()
     esse.enc.push_reg(RBX)
-    esse.enc.sub_ri8(RSP, 64)
+    esse.enc.sub_ri8(RSP, 96)
     esse.enc.mov_rr(RBX, RCX)
     esse.enc.guardar_rsp(48, RDX)
     esse.enc.xor_rr(RAX, RAX)
     esse.enc.guardar_rsp(32, RAX)
-    esse.enc.lea_rsp8(R10, 56)
+    esse.enc.lea_rsp8(R10, 88)
     esse.enc.guardar_rsp(40, R10)
     esse.enc.test_rr(RBX, RBX)
     declarar p_pos = esse.enc.jcc_rel32(CC_GE)
@@ -690,7 +690,7 @@ classe GeradorNativo
     esse.patches_rotulo.colocar([p_ch2, "escrever"])
     declarar lbl_fim = esse.enc.tamanho_bytes()
     esse.enc.patch_rel32(p_fim, lbl_fim)
-    esse.enc.add_ri8(RSP, 64)
+    esse.enc.add_ri8(RSP, 96)
     esse.enc.pop_reg(RBX)
     esse.enc.ret()
   fim
