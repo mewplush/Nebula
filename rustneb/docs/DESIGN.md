@@ -220,6 +220,9 @@ Registradas para não serem reintroduzidas como "bugfix":
   (ordem de iteração de instância não é a de declaração — para ordem,
   use `MapaOrdenado`).
 - Erro capturado é dict `{mensagem, tipo, arquivo, linha, coluna}`.
+- Quebras de linha são ignoradas **dentro** de `(...)`, `[...]` e
+  `{...}` (chamadas multi-linha com trailing comma valem); fora de
+  delimitadores, a quebra encerra o comando/expressão.
 - `tupla[T, ...]` é anotação sobre `lista` (o valor é lista: `tipo()`
   devolve `"lista"`); o literal `(a, b)` desaçucara para `[a, b]` e
   `a, b = expr` desempacota via temporário avaliado uma vez.

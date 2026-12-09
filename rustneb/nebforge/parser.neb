@@ -1191,12 +1191,18 @@ classe Parser
       se esse.peek().kind == TipoToken.LPAREN entao
         declarar tk = esse.peek()
         esse.avancar()
+        esse.eat_newlines()
         declarar args = []
         se esse.peek().kind != TipoToken.RPAREN entao
           enquanto verdadeiro faca
             args.colocar(esse.expr())
+            esse.eat_newlines()
             se esse.peek().kind == TipoToken.COMMA entao
               esse.avancar()
+              esse.eat_newlines()
+              se esse.peek().kind == TipoToken.RPAREN entao
+                quebrar
+              fim
             senão
               quebrar
             fim
@@ -1224,7 +1230,9 @@ classe Parser
       senão se esse.peek().kind == TipoToken.LBRACKET entao
         declarar tk = esse.peek()
         esse.avancar()
+        esse.eat_newlines()
         declarar idx = esse.expr()
+        esse.eat_newlines()
         se esse.peek().kind != TipoToken.RBRACKET entao
           esse.falhar("Esperava-se ']'")
         fim
@@ -1590,6 +1598,9 @@ classe Parser
       se esse.peek().kind != TipoToken.RBRACKET entao
         enquanto verdadeiro faca
           esse.eat_newlines()
+          se esse.peek().kind == TipoToken.RBRACKET entao
+            quebrar
+          fim
           itens.colocar(esse.expr())
           esse.eat_newlines()
           se esse.peek().kind == TipoToken.COMMA entao
@@ -1616,6 +1627,9 @@ classe Parser
       se esse.peek().kind != TipoToken.RBRACE entao
         enquanto verdadeiro faca
           esse.eat_newlines()
+          se esse.peek().kind == TipoToken.RBRACE entao
+            quebrar
+          fim
           declarar chave = nulo
           declarar tk = esse.peek()
           se tk.kind == TipoToken.IDENT ou tk.kind == TipoToken.STR entao
@@ -1664,10 +1678,12 @@ classe Parser
     declarar tipos = []
     declarar padroes = []
     declarar ok = verdadeiro
+    esse.eat_newlines()
     se esse.peek().kind == TipoToken.RPAREN entao
       esse.avancar()
     senão
       enquanto verdadeiro faca
+        esse.eat_newlines()
         se esse.peek().kind == TipoToken.IDENT entao
           params.colocar(esse.avancar().valor)
         senão
@@ -1689,8 +1705,10 @@ classe Parser
         fim
         tipos.colocar(tp)
         padroes.colocar(pad)
+        esse.eat_newlines()
         se esse.peek().kind == TipoToken.COMMA entao
           esse.avancar()
+          esse.eat_newlines()
         senão se esse.peek().kind == TipoToken.RPAREN entao
           esse.avancar()
           quebrar
@@ -1708,16 +1726,20 @@ classe Parser
       esse.i = salvo_i
       esse.nextid = salvo_id
       esse.avancar()
+      esse.eat_newlines()
       declarar e2 = esse.expr()
+      esse.eat_newlines()
       # tupla: `(a, b, ...)` vira lista (representação única)
       se esse.peek().kind == TipoToken.COMMA entao
         declarar itens_t = [e2]
         enquanto esse.peek().kind == TipoToken.COMMA faca
           esse.avancar()
+          esse.eat_newlines()
           se esse.peek().kind == TipoToken.RPAREN entao
             quebrar
           fim
           itens_t.colocar(esse.expr())
+          esse.eat_newlines()
         fim
         se esse.peek().kind != TipoToken.RPAREN entao
           esse.falhar("Esperava-se ')'")

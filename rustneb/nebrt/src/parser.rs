@@ -733,10 +733,15 @@ impl Parser {
         loop {
             match self.peek() {
                 TokKind::LParen => {
-                    let p=self.peek_pos(); self.advance();
+                    let p=self.peek_pos(); self.advance(); self.eat_newlines();
                     let mut args=Vec::new();
-                    if !matches!(self.peek(), TokKind::RParen) {
-                        loop { args.push(self.expr()?); if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; } break; }
+                    loop {
+                        self.eat_newlines();
+                        if matches!(self.peek(), TokKind::RParen) { break; }
+                        args.push(self.expr()?);
+                        self.eat_newlines();
+                        if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
+                        break;
                     }
                     if !matches!(self.peek(), TokKind::RParen) { return Err(self.err("Esperava-se ')'")); }
                     self.advance();
@@ -748,8 +753,9 @@ impl Parser {
                     expr = Expr::Member { target: Box::new(expr), name, pos: p };
                 }
                 TokKind::LBracket => {
-                    let p=self.peek_pos(); self.advance();
+                    let p=self.peek_pos(); self.advance(); self.eat_newlines();
                     let idx = self.expr()?;
+                    self.eat_newlines();
                     if !matches!(self.peek(), TokKind::RBracket) { return Err(self.err("Esperava-se ']'")); }
                     self.advance();
                     expr = Expr::Index { target: Box::new(expr), index: Box::new(idx), pos: p };
@@ -809,6 +815,7 @@ impl Parser {
         if !matches!(self.peek(), TokKind::RBracket) {
             loop {
                 self.eat_newlines();
+                if matches!(self.peek(), TokKind::RBracket) { break; }
                 items.push(self.expr()?);
                 self.eat_newlines();
                 if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
@@ -828,6 +835,7 @@ impl Parser {
         if !matches!(self.peek(), TokKind::RBrace) {
             loop {
                 self.eat_newlines();
+                if matches!(self.peek(), TokKind::RBrace) { break; }
                 // key: ident becomes string key, or expression
                 let key = match self.peek().clone() {
                     TokKind::Ident(name) => { let kp=self.peek_pos(); self.advance(); Expr::Str(name, kp) }
@@ -894,13 +902,17 @@ impl Parser {
         if let Some(lam) = self.try_parse_lambda()? { return Ok(lam); }
         // grouping / tupla: `(a, b, ...)` vira lista (representação única)
         let p=self.peek_pos(); self.advance(); // (
+        self.eat_newlines();
         let first = self.expr()?;
+        self.eat_newlines();
         if matches!(self.peek(), TokKind::Comma) {
             let mut itens = vec![first];
             while matches!(self.peek(), TokKind::Comma) {
                 self.advance();
+                self.eat_newlines();
                 if matches!(self.peek(), TokKind::RParen) { break; }
                 itens.push(self.expr()?);
+                self.eat_newlines();
             }
             if !matches!(self.peek(), TokKind::RParen) { return Err(self.err("Esperava-se ')'")); }
             self.advance();
@@ -917,6 +929,7 @@ impl Parser {
         if !matches!(self.peek(), TokKind::LParen) { return Ok(None); }
         let p = self.peek_pos();
         self.advance(); // (
+        self.eat_newlines();
         let mut params: Vec<String> = Vec::new();
         let mut param_types: Vec<Option<String>> = Vec::new();
         let mut defaults: Vec<Option<Expr>> = Vec::new();
@@ -925,6 +938,7 @@ impl Parser {
             self.advance();
         } else {
             loop {
+                self.eat_newlines();
                 match self.peek().clone() {
                     TokKind::Ident(s) => { params.push(s); self.advance(); }
                     _ => { ok=false; break; }
@@ -937,7 +951,8 @@ impl Parser {
                 }
                 param_types.push(ty);
                 defaults.push(def);
-                if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
+                self.eat_newlines();
+                if matches!(self.peek(), TokKind::Comma) { self.advance(); self.eat_newlines(); continue; }
                 if matches!(self.peek(), TokKind::RParen) { self.advance(); break; }
                 ok=false; break;
             }
