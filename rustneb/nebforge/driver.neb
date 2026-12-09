@@ -60,6 +60,7 @@ funcao quebrar_mensagem(mensagem)
   declarar cc = inteiro(cs)
   retornar [ll, cc, subtexto(resto, sep2 + 1, tamanho(resto))]
 fim
+de codegen importar gerar_pe_de_modulo
 importar decodificar_programa, coletar_imports, localizar_modulo, filtrar_definicoes, dir_de de loader
 importar executar_programa de vm
 
@@ -134,6 +135,8 @@ funcao principal_driver_fn(args)
       modo = "build-vm"
     senao se a == "--build-native" entao
       modo = "build-native"
+    senao se a == "--build-native-nebforge" entao
+      modo = "build-native-nebforge"
     fim
     i += 1
   fim
@@ -161,6 +164,17 @@ funcao principal_driver_fn(args)
     declarar pares_n = compilar_programa(caminho)
     declarar bc_n = codificar_programa(pares_n)
     escrever_payload_v2(saida, nome_base(caminho), bc_n, stub_de(args))
+    retornar
+  fim
+  se modo == "build-native-nebforge" entao
+    declarar pares_x = compilar_programa(caminho)
+    se tamanho(pares_x) != 1 entao
+      levantar "Erro em Tempo de Execução", "12.3: --build-native-nebforge aceita apenas o modulo principal (sem imports)"
+    fim
+    se saida == nulo entao
+      saida = "prog.exe"
+    fim
+    escrever_bytes(saida, gerar_pe_de_modulo(pares_x[0][1]))
     retornar
   fim
 fim

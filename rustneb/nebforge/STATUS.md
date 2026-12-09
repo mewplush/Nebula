@@ -48,6 +48,12 @@
 - **8.6**: `scripts/bootstrap.{ps1,sh}` — S0→S1→S2→S3 com ponto fixo
   **S2 == S3 byte-idêntico** verificado (SHA256 igual). O programa
   compilado é o próprio driver (`runprog.neb`).
+- **Stage 12.0–12.3** (`docs/STAGE12_DESIGN.md`): emissor x86-64 em
+  Nebula (`x86.neb`, byte-idêntico ao `ml64` na sequência de referência),
+  escritor PE (`pe.neb`, exe roda `ExitProcess(42)`) e codegen v1
+  inteiro (`codegen.neb`; driver `--build-native-nebforge`): fib=55,
+  ops=43, 6 args=231 por exit code, inclusive gerado pelo S2
+  auto-hospedado. Bootstrap segue verde (hash `421EE8AB…`).
 
 ## Próximo
 

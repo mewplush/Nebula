@@ -4,7 +4,8 @@
 primeiro, runtime portado à Nebula depois) + Windows primeiro.
 **Progresso:** 12.0 ✓ (este doc) · 12.1 ✓ (codificador, byte-idêntico
 ao `ml64`) · 12.2 ✓ (PE escrito em Nebula executando `ExitProcess(42)`,
-verificado via `dumpbin` + exit code).
+verificado via `dumpbin` + exit code) · 12.3 ✓ (codegen v1 inteiro,
+`--build-native-nebforge`, verificado por exit codes incl. via S2).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
@@ -81,12 +82,22 @@ Headers, seções, imports mínimos, relocações, entry point.
 **Aceite:** PE que o Windows carrega e que executa `ExitProcess` /
 imprime via chamada de runtime; `dumpbin` valida a estrutura.
 
-### 12.3 — Codegen v1 (subset da IR)
-Frames ingênuos, constantes, locais/globais via runtime, aritmética
-via helpers da ABI, chamadas, desvios, retorno, `try` básico.
-**Aceite:** corpus de ouro roda idêntico ao backend Cranelift
-(hello-world → programas dos estágios 1–3); `neb build --backend
-nativo-nebforge` (nome a definir) produz `.exe` funcional.
+### 12.3 — Codegen v1 (subset da IR) ✓
+Entregue (`nebforge/codegen.neb`, modo `--build-native-nebforge` do
+driver): frames ingênuos `[rbp−…]` (casa por registrador/slot IR),
+constantes inteiras/booleanas/nulo, locais por slot, chamadas diretas
+a funções conhecidas (análise `regfunc/slotfunc/globfunc`; args 1–4 em
+registradores, 5+ na pilha), aritmética/comparação/`e`/`ou`/`nao`/`neg`
+inteira **inline** (sem helpers — decisão: inline p/ inteiros, helpers
+da ABI só quando tipos não-inteiros entrarem), desvios/retorno, entry
+stub → `<main>` (+ `principal`) → `ExitProcess(resultado)`. Fora do
+subconjunto => erro explícito `12.3 nao suportado: …`.
+**Verificação (exit codes):** fib recursivo=55, laço+ops=43, 6 args
+(pilha)=231; erro limpo p/ `ConstStr`; gerado também pelo S2
+auto-hospedado (bootstrap S2==S3 verde, hash `421EE8AB…`).
+**Fica p/ 12.5:** tipos não-inteiros via runtime, globais de valor,
+closures/capturas, métodos, `try`, listas/texto — o aceite original
+("corpus de ouro inteiro") é reavaliado em 12.5, não neste gate.
 
 ### 12.4 — Runtime em Nebula (gate estrutural)
 Primitivas do runtime escritas no subconjunto que o emissor suporta,

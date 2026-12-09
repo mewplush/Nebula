@@ -175,6 +175,106 @@ classe CodificadorX86
     retornar p
   fim
 
+
+  # ADD/SUB r64, imm32 (81 /0, /5 id).
+  funcao add_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(129)
+    esse.modrm(3, 0, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  funcao sub_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(129)
+    esse.modrm(3, 5, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  # IMUL r64, r/m64 (0F AF /r): reg=dst, rm=src.
+  funcao imul_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(175)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # CQO + IDIV r64: quociente em RAX, resto em RDX. `reg` = divisor (RCX tipicamente).
+  funcao idiv_rr usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, 0)
+    esse.byte(153)
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(247)
+    esse.modrm(3, 7, reg)
+    retornar esse
+  fim
+
+  # NEG r64 (F7 /3).
+  funcao neg_rr usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(247)
+    esse.modrm(3, 3, reg)
+    retornar esse
+  fim
+
+  # SETcc r8 (0F 9x /0).
+  funcao setcc usando (esse, cc: inteiro, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(15)
+    esse.byte(144 + cc)
+    esse.modrm(3, 0, reg)
+    retornar esse
+  fim
+
+  # MOVZX r64, r8 (0F B6 /r): reg=dst, rm=src (byte baixo).
+  funcao movzx_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # MOV dst, [rbp + disp32] (8B /r, mod=10, rm=rbp).
+  funcao carregar_rbp usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(139)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV [rbp + disp32], src (89 /r, mod=10, rm=rbp).
+  funcao guardar_rbp usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, 0)
+    esse.byte(137)
+    esse.modrm(2, src, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV [rsp + disp32], src (89 /r, mod=10, rm=rsp + SIB 0x24).
+  funcao guardar_rsp usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, 0)
+    esse.byte(137)
+    esse.modrm(2, src, 4)
+    esse.byte(36)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  funcao leave usando (esse) -> CodificadorX86 => esse.byte(201)
+  funcao ud2 usando (esse) -> CodificadorX86
+    esse.byte(15)
+    esse.byte(11)
+    retornar esse
+  fim
+
   funcao ret usando (esse) -> CodificadorX86 => esse.byte(195)
   funcao nop usando (esse) -> CodificadorX86 => esse.byte(144)
 

@@ -1,0 +1,398 @@
+# Codegen v1 do Nebforge (Stage 12.3): baixa IR (dicts de lowering.neb)
+# para codigo x86-64 + PE (MontadorPE). Subconjunto inteiro, frames
+# ingenuos: todo registrador/slot IR tem casa na pilha ([rbp-...]),
+# aritmetica inteira inline, chamadas diretas a funcoes conhecidas
+# (MakeFunc sem capturas, via regfunc/slotfunc/globfunc analisados),
+# entry stub chama <main> (+ principal se houver) e ExitProcess(resultado).
+# Fora do subconjunto (float, texto, listas, closures, metodos, try,
+# globais de valor) => erro explicito "12.3 nao suportado" (12.5 amplia).
+
+de x86 importar CodificadorX86, RAX, RCX, RDX, RSP, RBP, R8, R9, CC_E, CC_NE, CC_LE, CC_GE, CC_L, CC_G
+de pe importar MontadorPE
+
+funcao _alinhar16(v)
+  se v % 16 == 0 entao
+    retornar v
+  fim
+  retornar v + (16 - v % 16)
+fim
+
+classe GeradorNativo
+  declarar funcs: lista = []
+  declarar enc = nulo
+  declarar offsets: lista = []
+  declarar patches_chamada: lista = []
+  declarar global_funcs = {}
+  declarar analises: lista = []
+  declarar principal_id: inteiro = -1
+  declarar slots_cur: inteiro = 0
+
+  construtor(esse)
+  fim
+
+  funcao erro usando (esse, msg: texto)
+    levantar "Erro em Tempo de Execução", "12.3 nao suportado: " + msg
+  fim
+
+  funcao disp_slot usando (esse, slot: inteiro) -> inteiro
+    retornar -((slot + 1) * 8)
+  fim
+
+  funcao disp_reg usando (esse, reg: inteiro) -> inteiro
+    retornar -((esse.slots_cur + reg + 1) * 8)
+  fim
+
+  # Carrega casa do registrador IR `reg` para registrador de maquina `dst`.
+  funcao carregar_reg usando (esse, reg: inteiro, dst: inteiro) -> nulo
+    esse.enc.carregar_rbp(dst, esse.disp_reg(reg))
+  fim
+
+  # Guarda registrador de maquina `src` na casa do registrador IR `reg`.
+  funcao guardar_reg usando (esse, reg: inteiro, src: inteiro) -> nulo
+    esse.enc.guardar_rbp(esse.disp_reg(reg), src)
+  fim
+
+  # Analise de funcoes conhecidas por registrador (fixpoint simples):
+  # MakeFunc sem capturas, Copy, LoadLocal/StoreLocal, LoadGlobal
+  # (via esse.global_funcs), Decl/StoreGlobal (se coletar_globais).
+  funcao analisar_func usando (esse, fi: inteiro, coletar_globais: booleano) -> dicionário
+    declarar rf = {}
+    declarar sf = {}
+    declarar fn = esse.funcs[fi]
+    declarar volta = 0
+    enquanto volta < 16 faca
+      volta = volta + 1
+      para cada bl em fn.blocks faca
+        para cada ins em bl.instrs faca
+          se ins.t == "MakeFunc" entao
+            se tamanho(ins.capture_srcs) == 0 entao
+              rf[texto(ins.dst)] = ins.func
+            fim
+          senao se ins.t == "Copy" entao
+            se contem(chaves(rf), texto(ins.src)) entao
+              rf[texto(ins.dst)] = rf[texto(ins.src)]
+            fim
+          senao se ins.t == "LoadLocal" entao
+            se contem(chaves(sf), texto(ins.slot)) entao
+              rf[texto(ins.dst)] = sf[texto(ins.slot)]
+            fim
+          senao se ins.t == "LoadGlobal" entao
+            se contem(chaves(esse.global_funcs), ins.name) entao
+              rf[texto(ins.dst)] = esse.global_funcs[ins.name]
+            fim
+          senao se ins.t == "DeclLocal" ou ins.t == "StoreLocal" entao
+            se contem(chaves(rf), texto(ins.src)) entao
+              sf[texto(ins.slot)] = rf[texto(ins.src)]
+            fim
+          senao se ins.t == "DeclGlobal" ou ins.t == "StoreGlobal" entao
+            se coletar_globais e contem(chaves(rf), texto(ins.src)) entao
+              esse.global_funcs[ins.name] = rf[texto(ins.src)]
+            fim
+          fim
+        fim
+      fim
+    fim
+    retornar {regfunc: rf, slotfunc: sf}
+  fim
+
+  funcao preparar usando (esse, modulo: dicionário) -> nulo
+    esse.funcs = modulo.functions
+    declarar nf = tamanho(esse.funcs)
+    esse.offsets = []
+    declarar ii = 0
+    enquanto ii < nf faca
+      esse.offsets.colocar(-1)
+      ii = ii + 1
+    fim
+    esse.principal_id = -1
+    declarar jj = 0
+    enquanto jj < nf faca
+      se esse.funcs[jj].name == "principal" e esse.principal_id < 0 entao
+        esse.principal_id = jj
+      fim
+      jj = jj + 1
+    fim
+    # Coleta globais-funcion a partir do <main> (functions[0]).
+    esse.analisar_func(0, verdadeiro)
+    esse.analises = []
+    declarar kk = 0
+    enquanto kk < nf faca
+      esse.analises.colocar(esse.analisar_func(kk, falso))
+      kk = kk + 1
+    fim
+  fim
+
+  funcao emitir_binario usando (esse, ins: dicionário) -> nulo
+    declarar op = ins.op
+    declarar dst = ins.dst
+    se op == "+" ou op == "-" ou op == "*" ou op == "/" ou op == "%" entao
+      esse.carregar_reg(ins.l, RAX)
+      esse.carregar_reg(ins.r, RCX)
+      se op == "+" entao
+        esse.enc.add_rr(RAX, RCX)
+      senao se op == "-" entao
+        esse.enc.sub_rr(RAX, RCX)
+      senao se op == "*" entao
+        esse.enc.imul_rr(RAX, RCX)
+      senao se op == "/" entao
+        esse.enc.idiv_rr(RCX)
+      senao
+        esse.enc.idiv_rr(RCX)
+        esse.enc.mov_rr(RAX, RDX)
+      fim
+      esse.guardar_reg(dst, RAX)
+    senao se op == "==" ou op == "!=" ou op == "<" ou op == ">" ou op == "<=" ou op == ">=" ou op == "e" ou op == "ou" entao
+      esse.carregar_reg(ins.l, RDX)
+      esse.carregar_reg(ins.r, RCX)
+      esse.enc.xor_rr(RAX, RAX)
+      se op == "e" ou op == "ou" entao
+        esse.enc.test_rr(RDX, RDX)
+        esse.enc.setcc(CC_NE, RAX)
+        esse.enc.movzx_rr(RAX, RAX)
+        esse.enc.test_rr(RCX, RCX)
+        esse.enc.setcc(CC_NE, RCX)
+        esse.enc.movzx_rr(RCX, RCX)
+        se op == "e" entao
+          esse.enc.and_rr(RAX, RCX)
+        senao
+          esse.enc.or_rr(RAX, RCX)
+        fim
+      senao
+        declarar cc = CC_E
+        se op == "!=" entao
+          cc = CC_NE
+        senao se op == "<" entao
+          cc = CC_L
+        senao se op == ">" entao
+          cc = CC_G
+        senao se op == "<=" entao
+          cc = CC_LE
+        senao se op == ">=" entao
+          cc = CC_GE
+        fim
+        esse.enc.cmp_rr(RDX, RCX)
+        esse.enc.setcc(cc, RAX)
+      fim
+      esse.guardar_reg(dst, RAX)
+    senao
+      esse.erro("operador binario '" + op + "'")
+    fim
+  fim
+
+  funcao emitir_instr usando (esse, ins: dicionário, analise: dicionário) -> nulo
+    declarar t = ins.t
+    se t == "ConstInt" entao
+      declarar v = ins.val
+      se v >= -2147483648 e v <= 2147483647 entao
+        esse.enc.mov_ri32(RAX, v)
+      senao
+        esse.enc.mov_ri64(RAX, v)
+      fim
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "ConstBool" entao
+      se ins.val entao
+        esse.enc.mov_ri32(RAX, 1)
+      senao
+        esse.enc.mov_ri32(RAX, 0)
+      fim
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "ConstNull" entao
+      esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "Copy" entao
+      esse.carregar_reg(ins.src, RAX)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "LoadLocal" entao
+      esse.enc.carregar_rbp(RAX, esse.disp_slot(ins.slot))
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "StoreLocal" ou t == "DeclLocal" entao
+      esse.carregar_reg(ins.src, RAX)
+      esse.enc.guardar_rbp(esse.disp_slot(ins.slot), RAX)
+    senao se t == "MakeFunc" entao
+      se tamanho(ins.capture_srcs) != 0 entao
+        esse.erro("MakeFunc com capturas")
+      fim
+      esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "LoadGlobal" entao
+      se nao contem(chaves(esse.global_funcs), ins.name) entao
+        esse.erro("LoadGlobal nao-funcao '" + ins.name + "'")
+      fim
+      esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "DeclGlobal" ou t == "StoreGlobal" entao
+      se nao contem(chaves(esse.global_funcs), ins.name) entao
+        esse.erro("global de valor '" + ins.name + "'")
+      fim
+    senao se t == "Binary" entao
+      esse.emitir_binario(ins)
+    senao se t == "Unary" entao
+      esse.carregar_reg(ins.src, RAX)
+      se ins.op == "neg" entao
+        esse.enc.neg_rr(RAX)
+      senao se ins.op == "nao" entao
+        esse.enc.mov_rr(RCX, RAX)
+        esse.enc.xor_rr(RAX, RAX)
+        esse.enc.test_rr(RCX, RCX)
+        esse.enc.setcc(CC_E, RAX)
+      senao
+        esse.erro("operador unario '" + ins.op + "'")
+      fim
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "Call" entao
+      se nao contem(chaves(analise.regfunc), texto(ins.callee)) entao
+        esse.erro("chamada indireta sem alvo conhecido (reg r" + texto(ins.callee) + ")")
+      fim
+      declarar fid = analise.regfunc[texto(ins.callee)]
+      declarar nai = 0
+      para cada argr em ins.args faca
+        esse.carregar_reg(argr, RAX)
+        se nai == 0 entao
+          esse.enc.mov_rr(RCX, RAX)
+        senao se nai == 1 entao
+          esse.enc.mov_rr(RDX, RAX)
+        senao se nai == 2 entao
+          esse.enc.mov_rr(R8, RAX)
+        senao se nai == 3 entao
+          esse.enc.mov_rr(R9, RAX)
+        senao
+          esse.enc.guardar_rsp(32 + (nai - 4) * 8, RAX)
+        fim
+        nai = nai + 1
+      fim
+      declarar pch = esse.enc.call_rel32()
+      esse.patches_chamada.colocar([pch, fid])
+      esse.guardar_reg(ins.dst, RAX)
+    senao
+      esse.erro("instrucao " + t)
+    fim
+  fim
+
+  funcao gerar_funcao usando (esse, fi: inteiro) -> nulo
+    declarar fn = esse.funcs[fi]
+    se fn.has_esse entao
+      esse.erro("metodo (has_esse) em " + fn.name)
+    fim
+    se tamanho(fn.captures) != 0 entao
+      esse.erro("funcao com capturas em " + fn.name)
+    fim
+    se fn.variadic_at != nulo entao
+      esse.erro("funcao variadica em " + fn.name)
+    fim
+    esse.slots_cur = fn.num_slots
+    esse.offsets[fi] = esse.enc.tamanho_bytes()
+    declarar locais = (fn.num_slots + fn.num_regs) * 8
+    declarar maxpilha = 0
+    para cada bla em fn.blocks faca
+      para cada isa em bla.instrs faca
+        se isa.t == "Call" e tamanho(isa.args) - 4 > maxpilha entao
+          maxpilha = tamanho(isa.args) - 4
+        fim
+      fim
+    fim
+    declarar tamquadro = _alinhar16(locais + 32 + maxpilha * 8)
+    esse.enc.push_reg(RBP)
+    esse.enc.mov_rr(RBP, RSP)
+    se tamquadro > 0 entao
+      se tamquadro < 128 entao
+        esse.enc.sub_ri8(RSP, tamquadro)
+      senao
+        esse.enc.sub_ri32(RSP, tamquadro)
+      fim
+    fim
+    # Parametros -> slots 0..: s0=RCX s1=RDX s2=R8 s3=R9 s>=4 em [rbp+48+..].
+    declarar npar = fn.param_count
+    declarar ps = 0
+    enquanto ps < npar faca
+      se ps == 0 entao
+        esse.enc.guardar_rbp(esse.disp_slot(0), RCX)
+      senao se ps == 1 entao
+        esse.enc.guardar_rbp(esse.disp_slot(1), RDX)
+      senao se ps == 2 entao
+        esse.enc.guardar_rbp(esse.disp_slot(2), R8)
+      senao se ps == 3 entao
+        esse.enc.guardar_rbp(esse.disp_slot(3), R9)
+      senao
+        esse.enc.carregar_rbp(RAX, 40 + (ps - 3) * 8)
+        esse.enc.guardar_rbp(esse.disp_slot(ps), RAX)
+      fim
+      ps = ps + 1
+    fim
+    declarar analise = esse.analises[fi]
+    declarar nb = tamanho(fn.blocks)
+    declarar boffs = []
+    declarar bi0 = 0
+    enquanto bi0 < nb faca
+      boffs.colocar(-1)
+      bi0 = bi0 + 1
+    fim
+    declarar patches_b = []
+    declarar bi = 0
+    para cada bl em fn.blocks faca
+      boffs[bi] = esse.enc.tamanho_bytes()
+      para cada ins em bl.instrs faca
+        esse.emitir_instr(ins, analise)
+      fim
+      declarar term = bl.term
+      se term.t == "Jump" entao
+        declarar pj = esse.enc.jmp_rel32()
+        patches_b.colocar([pj, term.b])
+      senao se term.t == "Branch" entao
+        esse.carregar_reg(term.cond, RAX)
+        esse.enc.test_rr(RAX, RAX)
+        declarar pbt = esse.enc.jcc_rel32(CC_NE)
+        patches_b.colocar([pbt, term.then_b])
+        declarar pbf = esse.enc.jmp_rel32()
+        patches_b.colocar([pbf, term.else_b])
+      senao se term.t == "Return" entao
+        esse.carregar_reg(term.r, RAX)
+        esse.enc.leave()
+        esse.enc.ret()
+      senao
+        esse.enc.ud2()
+      fim
+      bi = bi + 1
+    fim
+    para cada pb em patches_b faca
+      esse.enc.patch_rel32(pb[0], boffs[pb[1]])
+    fim
+  fim
+
+  funcao gerar_pe usando (esse, modulo: dicionário) -> lista
+    esse.preparar(modulo)
+    esse.enc = CodificadorX86()
+    # Entry stub: sub rsp,40; call <main>; call principal (se houver);
+    # mov rcx,rax; call [ExitProcess]; int3.
+    esse.enc.sub_ri8(RSP, 40)
+    declarar pmain = esse.enc.call_rel32()
+    esse.patches_chamada.colocar([pmain, 0])
+    se esse.principal_id >= 0 entao
+      declarar ppr = esse.enc.call_rel32()
+      esse.patches_chamada.colocar([ppr, esse.principal_id])
+      esse.enc.mov_rr(RCX, RAX)
+    senao
+      esse.enc.xor_rr(RCX, RCX)
+    fim
+    declarar piat = esse.enc.call_mem()
+    esse.enc.byte(204)
+    declarar nf2 = tamanho(esse.funcs)
+    declarar fii = 0
+    enquanto fii < nf2 faca
+      esse.gerar_funcao(fii)
+      fii = fii + 1
+    fim
+    para cada pch2 em esse.patches_chamada faca
+      esse.enc.patch_rel32(pch2[0], esse.offsets[pch2[1]])
+    fim
+    declarar mnt = MontadorPE()
+    mnt.adicionar_codigo(esse.enc.bytes())
+    mnt.importar_dll("kernel32.dll", ["ExitProcess"])
+    mnt.relocar_iat(piat, "kernel32.dll", "ExitProcess")
+    retornar mnt.montar(0)
+  fim
+fim
+
+funcao gerar_pe_de_modulo(modulo: dicionário) -> lista
+  declarar g = GeradorNativo()
+  retornar g.gerar_pe(modulo)
+fim
