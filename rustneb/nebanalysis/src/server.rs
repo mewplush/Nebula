@@ -561,9 +561,9 @@ impl Server {
                 let mut s = p - 1;
                 while s > 0 && (is_ident(chars[s - 1]) || chars[s - 1] == '.') { s -= 1; }
                 let chain: String = chars[s..p - 1].iter().collect();
-                let base = chain.split('.').find(|x| !x.is_empty()).unwrap_or("");
-                if !base.is_empty() {
-                    if let Some(md) = member_markdown(&analysis, line0, col_cp, base, &word) {
+                let segs: Vec<String> = chain.split('.').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
+                if !segs.is_empty() {
+                    if let Some(md) = member_markdown(&analysis, line0, col_cp, &segs, &word) {
                         let start = lsp_pos(&raw_lines, line0 + 1, wstart + 1);
                         let end = (start.0, start.1 + len_utf16_of(&word));
                         return json!({
@@ -1240,28 +1240,26 @@ fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::S
     Some(cur)
 }
 
-fn lookup_class_symbol(analysis: &crate::Analysis, name: &str) -> Option<crate::model::Symbol> {
-    analysis.definitions.iter().find(|s| s.name == name && s.kind == crate::model::SymbolKind::Class).cloned()
-        .or_else(|| analysis.modules.values().find_map(|idx| idx.symbols.get(name).cloned().filter(|s| s.kind == crate::model::SymbolKind::Class)))
-}
-
-/// Membros da classe de um campo: resolve o tipo registrado do atributo
-/// (`attr_types`, subindo pela herança) e lista os membros dessa classe.
-fn field_member_items(analysis: &crate::Analysis, class_name: &str, field: &str) -> Option<Vec<Value>> {
-    let mut cur = lookup_class_symbol(analysis, class_name)?;
-    let mut guard = 0;
-    loop {
-        guard += 1;
-        if guard > 64 { return None; }
+/// Tipo registrado de um atributo (subindo pela herança), como nome de classe.
+fn field_type_name(analysis: &crate::Analysis, class_name: &str, field: &str) -> Option<String> {
+    let mut cur = find_class_symbol(analysis, class_name)?;
+    for _ in 0..64 {
         let ci = cur.class_info.clone()?;
         if let Some(ft) = ci.attr_types.get(field) {
-            let ft = type_class_candidate(ft);
-            let fsym = lookup_class_symbol(analysis, ft)?;
-            return Some(class_member_items(&analysis.modules, analysis, &fsym, true, false));
+            return Some(type_class_candidate(ft).to_string());
         }
         let parent = ci.parent.clone()?;
-        cur = lookup_class_symbol(analysis, &parent)?;
+        cur = find_class_symbol(analysis, &parent)?;
     }
+    None
+}
+
+/// Membros da classe de um campo: resolve o tipo do atributo e lista os
+/// membros dessa classe (completion de `esse.campo.` / `obj.campo.`).
+fn field_member_items(analysis: &crate::Analysis, class_name: &str, field: &str) -> Option<Vec<Value>> {
+    let ft = field_type_name(analysis, class_name, field)?;
+    let fsym = find_class_symbol(analysis, &ft)?;
+    Some(class_member_items(&analysis.modules, analysis, &fsym, true, false))
 }
 
 fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<Value> {
@@ -1746,17 +1744,36 @@ fn find_class_symbol(analysis: &crate::Analysis, name: &str) -> Option<crate::mo
     None
 }
 
-/// Markdown do hover de `base.membro` (método ou atributo da classe da
-/// variável, seguindo herança; classes locais ou importadas).
-fn member_markdown(analysis: &crate::Analysis, line0: usize, col_cp: usize, base: &str, member: &str) -> Option<String> {
+/// Markdown do hover de `cadeia.membro`: resolve a cadeia inteira
+/// (`esse.__loads.empurrar`, `obj.campo.metodo`) salto a salto — campo via
+/// `attr_types` — e mostra o membro final (método ou atributo), seguindo
+/// herança; classes locais ou importadas.
+fn member_markdown(analysis: &crate::Analysis, line0: usize, col_cp: usize, chain: &[String], member: &str) -> Option<String> {
     let scope = analysis.scope_at(line0 + 1, col_cp + 1);
-    let class_name: String = if base == "esse" {
+    let first = chain.first()?;
+    let mut class_name: String = if first == "esse" {
         method_class_of(analysis, scope?)?
     } else {
-        let sym = lookup_in_scope(analysis, scope, base)?;
-        let ty = sym.ty.clone().or_else(|| sym.annotation.clone())?;
-        type_class_candidate(&ty).to_string()
+        let sym = lookup_in_scope(analysis, scope, first)?;
+        if sym.kind == crate::model::SymbolKind::Class {
+            first.clone()
+        } else if sym.kind == crate::model::SymbolKind::Import {
+            // nome importado de classe (ex.: `Pilha.metodo`)
+            let mut found = None;
+            for idx in analysis.modules.values() {
+                if let Some(ms) = idx.symbols.get(first) {
+                    if ms.kind == crate::model::SymbolKind::Class { found = Some(first.clone()); break; }
+                }
+            }
+            found?
+        } else {
+            let ty = sym.ty.clone().or_else(|| sym.annotation.clone())?;
+            type_class_candidate(&ty).to_string()
+        }
     };
+    for seg in &chain[1..] {
+        class_name = field_type_name(analysis, &class_name, seg)?;
+    }
     let mut cur = find_class_symbol(analysis, &class_name)?;
     for _ in 0..64 {
         let ci = cur.class_info.clone()?;
@@ -2229,7 +2246,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("stdlib")).unwrap();
         std::fs::write(dir.join("stdlib/pilha.neb"),
             "classe Pilha\n  construtor(esse)\n    esse.__itens = []\n  fim\n  funcao empilhar usando (esse, x) -> nulo\n    esse.__itens.colocar(x)\n  fim\n  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens)\nfim\n").unwrap();
-        let texto = "de pilha importar Pilha\nclasse ProcessManager\n  declarar __loads\n  construtor(esse)\n    esse.__loads = Pilha()\n  fim\n  funcao add(esse) -> nulo => esse.__loads.\nfim\n";
+        let texto = "de pilha importar Pilha\nclasse ProcessManager\n  declarar __loads\n  construtor(esse)\n    esse.__loads = Pilha()\n  fim\n  funcao add(esse) -> nulo => esse.__loads.empilhar(1)\nfim\n";
         std::fs::write(dir.join("main.neb"), texto).unwrap();
         let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let prev = std::env::var_os("NEB_STDLIB");
@@ -2256,6 +2273,19 @@ mod tests {
         let labels = found.expect("resposta completion");
         assert!(labels.iter().any(|s| s == "empilhar") && labels.iter().any(|s| s == "tamanho"), "membros de Pilha ausentes: {:?}", labels);
         assert!(!labels.iter().any(|s| s == "__itens" || s == "construtor"), "vazamentos em esse.__loads.: {:?}", labels);
+        // hover em dois saltos: esse.__loads.empilhar -> método de Pilha
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":main_uri},"position":{"line":6,"character":47}}}), &mut out);
+        let mut found_hover: Option<String> = None;
+        for m in &out {
+            let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+            if let Ok(v) = serde_json::from_str::<Value>(body) {
+                if v.get("id").and_then(|i| i.as_u64()) == Some(3) {
+                    found_hover = v["result"]["contents"]["value"].as_str().map(|s| s.to_string());
+                }
+            }
+        }
+        let h = found_hover.expect("hover empilhar");
+        assert!(h.contains("empilhar"), "hover esse.__loads.empilhar vazio/errado: {}", h);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
     }
