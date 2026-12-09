@@ -33,7 +33,7 @@ fim
 
 # Listagem (simples/recursiva), criação e remoção de diretórios.
 classe Diretorio
-  construtor(esse, caminho: texto ou Caminho)
+  construtor(esse, caminho: qualquer)
     esse.caminho = _texto_de_caminho(caminho)
   fim
 
@@ -41,18 +41,18 @@ classe Diretorio
   funcao texto usando (esse) -> texto => esse.caminho
 
   # Cria o diretório e ancestrais. Devolve Diretorio(caminho).
-  estatico funcao criar usando (caminho: texto ou Caminho) -> Diretorio
+  estatico funcao criar usando (caminho: qualquer) -> Diretorio
     declarar c = _texto_de_caminho(caminho)
     criar_diretorio(c)
     retornar Diretorio(c)
   fim
 
   # Remove a árvore inteira do caminho (cuidado!).
-  estatico funcao remover usando (caminho: texto ou Caminho) -> nulo
+  estatico funcao remover usando (caminho: qualquer) -> nulo
     remover_diretorio(_texto_de_caminho(caminho))
   fim
 
-  estatico funcao existe usando (caminho: texto ou Caminho) -> booleano => eh_diretorio(_texto_de_caminho(caminho))
+  estatico funcao existe usando (caminho: qualquer) -> booleano => eh_diretorio(_texto_de_caminho(caminho))
 
   # Nomes das entradas diretas, ordenados.
   funcao listar usando (esse) -> lista => listar_diretorio(esse.caminho)

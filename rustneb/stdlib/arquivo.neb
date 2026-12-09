@@ -2,6 +2,9 @@
 # Arquivo guarda so o caminho (sem handle aberto); o I/O usa os nativos.
 
 # Aceita texto ou Caminho (de caminho.neb): devolve o texto do caminho.
+
+de caminho importar Caminho
+
 funcao _texto_de_caminho(v: qualquer) -> texto
   se tipo(v) == "Caminho" então
     retornar v.texto()
@@ -11,7 +14,7 @@ fim
 
 # Metadados de um caminho: existe, eh_arquivo, eh_diretorio, tamanho (bytes) e modificado (época Unix).
 classe InfoArquivo
-  construtor(esse, caminho: texto ou Caminho)
+  construtor(esse, caminho: qualquer)
     declarar c = _texto_de_caminho(caminho)
     esse.caminho = c
     esse.existe = arquivo_existe(c)
@@ -36,14 +39,14 @@ fim
 
 # Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 classe Arquivo
-  construtor(esse, caminho: texto ou Caminho)
+  construtor(esse, caminho: qualquer)
     esse.caminho = _texto_de_caminho(caminho)
   fim
 
   # O caminho como texto.
   funcao texto usando (esse) -> texto => esse.caminho
 
-  estatico funcao info_de usando (caminho: texto ou Caminho) -> InfoArquivo => InfoArquivo(caminho)
+  estatico funcao info_de usando (caminho: qualquer) -> InfoArquivo => InfoArquivo(caminho)
 
   # Lê o conteúdo como texto. Erro de Arquivo se falhar.
   funcao ler usando (esse) -> texto => ler_arquivo(esse.caminho)
@@ -76,7 +79,7 @@ classe Arquivo
   fim
 
   # Renomeia e atualiza o caminho do objeto.
-  funcao renomear usando (esse, novo_caminho: texto ou Caminho) -> Arquivo
+  funcao renomear usando (esse, novo_caminho: qualquer) -> Arquivo
     declarar nc = _texto_de_caminho(novo_caminho)
     renomear_arquivo(esse.caminho, nc)
     esse.caminho = nc

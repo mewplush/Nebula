@@ -455,16 +455,16 @@ neblib 0.1.0 — arquivo: acesso a caminhos do sistema (Tier 2, desde 0.1.0) Arq
 
 Metadados de um caminho: existe, eh_arquivo, eh_diretorio, tamanho (bytes) e modificado (época Unix).
 
-- `construtor(caminho: texto ou Caminho)`
+- `construtor(caminho: qualquer)`
 - `texto() -> texto`
 
 #### classe `Arquivo`
 
 Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 
-- `construtor(caminho: texto ou Caminho)`
+- `construtor(caminho: qualquer)`
 - `texto() -> texto` — O caminho como texto.
-- `estático info_de(caminho: texto ou Caminho) -> InfoArquivo`
+- `estático info_de(caminho: qualquer) -> InfoArquivo`
 - `ler() -> texto` — Lê o conteúdo como texto. Erro de Arquivo se falhar.
 - `ler_bytes() -> lista` — Lê como lista de bytes 0..255.
 - `escrever(conteudo: texto) -> Arquivo` — Sobrescreve o arquivo com o conteúdo. Devolve o Arquivo.
@@ -473,7 +473,7 @@ Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 - `tamanho() -> inteiro` — Tamanho em bytes. Erro de Arquivo se não existir.
 - `info() -> InfoArquivo` — Metadados atuais do caminho.
 - `apagar() -> Arquivo` — Remove o arquivo/diretório vazio.
-- `renomear(novo_caminho: texto ou Caminho) -> Arquivo` — Renomeia e atualiza o caminho do objeto.
+- `renomear(novo_caminho: qualquer) -> Arquivo` — Renomeia e atualiza o caminho do objeto.
 
 ### `caminho` (`stdlib/caminho.neb`)
 
@@ -502,11 +502,11 @@ neblib 0.1.0 — diretorio: listagem e criacao (Tier 2, desde 0.1.0)
 
 Listagem (simples/recursiva), criação e remoção de diretórios.
 
-- `construtor(caminho: texto ou Caminho)`
+- `construtor(caminho: qualquer)`
 - `texto() -> texto` — O caminho como texto.
-- `estático criar(caminho: texto ou Caminho) -> Diretorio` — Cria o diretório e ancestrais. Devolve Diretorio(caminho).
-- `estático remover(caminho: texto ou Caminho) -> nulo` — Remove a árvore inteira do caminho (cuidado!).
-- `estático existe(caminho: texto ou Caminho) -> booleano`
+- `estático criar(caminho: qualquer) -> Diretorio` — Cria o diretório e ancestrais. Devolve Diretorio(caminho).
+- `estático remover(caminho: qualquer) -> nulo` — Remove a árvore inteira do caminho (cuidado!).
+- `estático existe(caminho: qualquer) -> booleano`
 - `listar() -> lista` — Nomes das entradas diretas, ordenados.
 - `listar_recursivo() -> lista` — Caminhos completos de tudo abaixo, em profundidade.
 - `infos() -> lista` — InfoArquivo de cada entrada direta.
