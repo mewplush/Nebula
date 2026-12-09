@@ -259,16 +259,21 @@ falar(c.nome, c == Cor.AZUL)
 ## 11. Módulos e a biblioteca padrão
 
 ```nebula
-importar Texto de texto
-importar Matematica, PI de matematica
+de texto importar Texto
+de matematica importar Matematica, PI
 importar colecoes como col
 
 falar(Texto.maiusculo("nebula"))
 falar(Matematica.fatorial(5), PI)
 ```
 
-- `importar A, B de modulo` traz nomes; `importar modulo como m`
-  traz o namespace (`m.nome`); `importar modulo` traz os públicos.
+- A forma canônica é **módulo primeiro**: `de <modulo> importar <nomes>`
+  — você escolhe de onde vem e só então o quê (no LSP, o completion
+  sugere os módulos após `de` e os exports daquele módulo após
+  `importar`). A forma antiga `importar <nomes> de <modulo>` continua
+  valendo; `neb fmt` a reescreve para a canônica.
+- `importar modulo como m` traz o namespace (`m.nome`);
+  `importar modulo` traz os públicos.
 - Nomes começando com `_` são privados.
 - Importar **não executa** código solto do módulo (só definições e
   `declarar` puros) — por isso módulos inicializam tabelas, não I/O.
@@ -304,8 +309,8 @@ fim
 ## 13. Janela e jogos (visão rápida)
 
 ```nebula
-importar Janela de janela
-importar LacoDeJogo de jogo
+de janela importar Janela
+de jogo importar LacoDeJogo
 
 declarar janela = Janela(800, 600, "Minha janela")
 declarar x = 100

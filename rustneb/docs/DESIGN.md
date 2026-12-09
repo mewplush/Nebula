@@ -181,6 +181,11 @@ conferir denominador != 0 usando "Erro de Valor" detalhes "Fracao: denominador n
 
 ## 8. Módulos e dependências
 
+- Forma canônica de import com nomes: `de <modulo> importar <nomes>`
+  (módulo primeiro — facilita o completion do LSP). A forma antiga
+  `importar <nomes> de <modulo>` continua aceita pelo parser; o
+  `neb fmt` sempre emite a canônica. Namespace segue
+  `importar <modulo> [como apelido]`.
 - Importar **não executa** código solto: módulo só tem definições e
   `declarar` puros (literais, listas/dicts de literais, lambdas).
   Nada de I/O ou computação na carga.

@@ -137,7 +137,7 @@ fn fmt_stmt(stmt: &Stmt, indent: usize) -> String {
             } else if names.is_empty() {
                 format!("{}importar {}", p, module)
             } else {
-                format!("{}importar {} de {}", p, names.join(", "), module)
+                format!("{}de {} importar {}", p, module, names.join(", "))
             }
         }
         Stmt::Conferir { cond, msg, name, .. } => {

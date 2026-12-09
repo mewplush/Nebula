@@ -122,6 +122,7 @@ impl Parser {
             TokKind::Kw(k) if k == "quebrar" || k == "parar" => { let p=self.peek_pos(); self.advance(); Ok(Stmt::Break(p)) }
             TokKind::Kw(k) if k == "continuar" => { let p=self.peek_pos(); self.advance(); Ok(Stmt::Continue(p)) }
             TokKind::Kw(k) if k == "importar" => self.import_stmt(),
+            TokKind::Kw(k) if k == "de" => self.import_stmt_invertido(),
             TokKind::Kw(k) if k == "conferir" => {
                 let p=self.peek_pos(); self.advance();
                 let cond = self.expr()?;
@@ -479,11 +480,29 @@ impl Parser {
         Ok((params, defaults, types, return_type))
     }
 
+    // Forma invertida (canônica): de <modulo> importar <nomes...>
+    // Equivale a `importar <nomes...> de <modulo>`; existe para o LSP
+    // poder completar o módulo primeiro e filtrar os exports depois.
+    fn import_stmt_invertido(&mut self) -> Result<Stmt, NebError> {
+        let p=self.peek_pos(); self.advance(); // de
+        let module = match self.advance().kind { TokKind::Ident(s)=>s, TokKind::Kw(s)=>s, _=>return Err(self.err("Esperava-se nome do módulo após 'de'")) };
+        if !self.at_kw("importar") { return Err(self.err("Esperava-se 'importar' após o módulo")); }
+        self.advance();
+        let mut names: Vec<String> = Vec::new();
+        match self.peek().clone() { TokKind::Ident(s)=>{ self.advance(); names.push(s); }, TokKind::Kw(s)=>{ self.advance(); names.push(s); }, _=>return Err(self.err("Esperava-se nome para importar")) }
+        while matches!(self.peek(), TokKind::Comma) {
+            self.advance();
+            match self.peek().clone() { TokKind::Ident(s)=>{ self.advance(); names.push(s); }, TokKind::Kw(s)=>{ self.advance(); names.push(s); }, _=>return Err(self.err("Esperava-se nome após ','")) }
+        }
+        Ok(Stmt::Import { names, module, alias: None, pos: p })
+    }
+
     fn import_stmt(&mut self) -> Result<Stmt, NebError> {
         let p=self.peek_pos(); self.advance(); // importar
         // forms: importar modulo
         //        importar a, b de modulo
         //        importar nome de modulo  (single)
+        //        de modulo importar a, b  (invertida: ver import_stmt_invertido)
         let mut names: Vec<String> = Vec::new();
         // collect first ident
         let first = match self.peek().clone() { TokKind::Ident(s)=>{ self.advance(); s }, TokKind::Kw(s)=>{ self.advance(); s }, _=>return Err(self.err("Esperava-se nome do módulo")) };

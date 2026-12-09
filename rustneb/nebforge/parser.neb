@@ -225,6 +225,8 @@ classe Parser
         retornar no
       senão se k == "importar" entao
         retornar esse.import_stmt()
+      senão se k == "de" entao
+        retornar esse.import_stmt_invertido()
       senão se k == "conferir" entao
         retornar esse.conferir_stmt()
       senão se k == "levantar" entao
@@ -635,6 +637,41 @@ classe Parser
       retornar no2
     fim
     esse.falhar("Esperava-se 'de' no importar")
+  fim
+
+  # Forma invertida (canônica): de <modulo> importar <nomes...>
+  função import_stmt_invertido()
+    declarar p = esse.peek()
+    esse.avancar()
+    declarar tk_mod = esse.avancar()
+    se tk_mod.kind != TipoToken.IDENT e tk_mod.kind != TipoToken.KW entao
+      esse.falhar("Esperava-se nome do módulo após 'de'")
+    fim
+    declarar modulo = tk_mod.valor
+    se nao esse.at_kw("importar") entao
+      esse.falhar("Esperava-se 'importar' após o módulo")
+    fim
+    esse.avancar()
+    declarar nomes = []
+    declarar primeiro = esse.ident_ou_kw()
+    se primeiro == nulo entao
+      esse.falhar("Esperava-se nome para importar")
+    fim
+    nomes.colocar(primeiro)
+    enquanto esse.peek().kind == TipoToken.COMMA faca
+      esse.avancar()
+      declarar nx = esse.ident_ou_kw()
+      se nx == nulo entao
+        esse.falhar("Esperava-se nome após ','")
+      fim
+      nomes.colocar(nx)
+    fim
+    declarar no = esse.novo_no("import", p.linha, p.coluna)
+    no.nomes = nomes
+    no.modulo = modulo
+    no.apelido = nulo
+    esse.eat_newlines()
+    retornar no
   fim
 
   função param_list()

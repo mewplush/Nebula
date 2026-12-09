@@ -374,7 +374,7 @@ const SNIPPETS: &[(&str, &str, &str)] = &[
     ("função … => …", "função", "função ${1:nome} usando (${2}) => ${0:valor}"),
     ("classe … fim", "classe", "classe ${1:Nome}\n\tfunção principal usando (esse${2})\n\t\t$0\n\tfim\nfim"),
     ("tentar … capturar … fim", "tentar", "tentar\n\t$1\ncapturar ${2:erro}\n\t$0\nfim"),
-    ("importar … de …", "importar", "importar ${1:nome} de ${2:módulo}"),
+    ("de … importar …", "de", "de ${1:módulo} importar ${2:nome}"),
 ];
 
 const KEYWORDS: &[&str] = &[
@@ -710,11 +710,14 @@ impl Server {
         }
         // Módulos disponíveis (stdlib/disco/overlay) + índice sob demanda
         // do módulo digitado após `de` na linha (para oferecer os nomes).
+        // Vale para as duas formas: `importar N de <mod>` (mod no fim) e
+        // `de <mod> importar N` (mod é o primeiro token após `de`).
         let available = crate::available_modules(&overlay, &path);
         {
             let prefixo: String = line_text.chars().take(col_cp).collect();
             if let Some(de_pos) = find_word(&prefixo, "de") {
-                let mw = prefixo[de_pos + 2..].trim();
+                let resto = prefixo[de_pos + 2..].trim_start();
+                let mw = resto.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
                 if !mw.is_empty() && !analysis.modules.contains_key(mw) {
                     if let Some(idx) = crate::module_index_for(&overlay, &path, mw) {
                         analysis.modules.insert(mw.to_string(), idx);
@@ -827,20 +830,38 @@ fn organize_import_edits(analysis: &crate::Analysis, lines: &[&str]) -> Vec<crat
     for (line_no, names) in by_line {
         if line_no == 0 || line_no > lines.len() { continue; }
         let line = lines[line_no - 1].trim_end_matches('\r');
-        // importar a, b de modulo  /  importar modulo
+        // de modulo importar a, b / importar a, b de modulo / importar modulo
         let rest = line.trim_start();
-        let Some(after) = rest.strip_prefix("importar") else { continue };
         let indent_len = line.len() - rest.len();
+        let indent: String = line.chars().take(indent_len).collect();
+        // Forma invertida: de <modulo> importar <nomes>
+        let inverted = rest.strip_prefix("de ").and_then(|a| {
+            find_word(a, "importar").map(|pos| (a[..pos].trim().to_string(), a[pos + "importar".len()..].to_string()))
+        });
+        if let Some((module_part, names_part)) = inverted {
+            let kept: Vec<&str> = names_part.split(',').map(|s| s.trim()).filter(|s| !s.is_empty() && !names.iter().any(|n| n == s)).collect();
+            // Só edita se algum nome removido estava de fato na lista.
+            let removed_any = names_part.split(',').any(|s| names.iter().any(|n| n == s.trim()));
+            if removed_any {
+                let new_text = if kept.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}de {} importar {}", indent, module_part, kept.join(", "))
+                };
+                edits.push(TextEdit { line: line_no, col: 1, end_line: line_no, end_col: line.chars().count() + 1, new_text });
+            }
+            continue;
+        }
+        let Some(after) = rest.strip_prefix("importar") else { continue };
         let after = after.trim();
         if let Some(de_pos) = find_word(after, "de") {
             let names_part = &after[..de_pos];
             let module_part = after[de_pos + 2..].trim();
             let kept: Vec<&str> = names_part.split(',').map(|s| s.trim()).filter(|s| !s.is_empty() && !names.iter().any(|n| n == s)).collect();
-            let indent: String = line.chars().take(indent_len).collect();
             let new_text = if kept.is_empty() {
                 String::new()
             } else {
-                format!("{}importar {} de {}", indent, kept.join(", "), module_part)
+                format!("{}de {} importar {}", indent, module_part, kept.join(", "))
             };
             edits.push(TextEdit { line: line_no, col: 1, end_line: line_no, end_col: line.chars().count() + 1, new_text });
         } else {
@@ -889,6 +910,34 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
     // não só os já importados no arquivo; e, se o módulo após `de` resolve,
     // também os nomes exportados por ele (o cliente filtra pelo texto).
     let trimmed = prefix.trim_start();
+    // Forma invertida `de <modulo> importar <nomes>`: antes do `importar`,
+    // oferece MÓDULOS; depois dele, só os EXPORTS daquele módulo.
+    if trimmed == "de" || trimmed.starts_with("de ") {
+        let after_de = trimmed[2..].trim_start();
+        if let Some(imp_pos) = find_word(after_de, "importar") {
+            let module_word = after_de[..imp_pos].trim();
+            let mut items = Vec::new();
+            if let Some(idx) = analysis.modules.get(module_word) {
+                for (name, sym) in &idx.symbols {
+                    items.push(make_item(name, completion_kind(&sym.kind), "", Some(describe_symbol(sym)), "1", None, false, None));
+                }
+            }
+            return items;
+        }
+        let mut items = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (name, pth) in available {
+            if seen.insert(name.clone()) {
+                items.push(make_item(name, 9, &format!("módulo ({})", pth), None, "1", None, false, None));
+            }
+        }
+        for (name, idx) in &analysis.modules {
+            if seen.insert(name.clone()) {
+                items.push(make_item(name, 9, &format!("módulo ({})", idx.path), None, "1", None, false, None));
+            }
+        }
+        return items;
+    }
     if trimmed.starts_with("importar") {
         let after = &trimmed["importar".len()..];
         let mut items = Vec::new();
@@ -1950,6 +1999,52 @@ mod tests {
         let r = find_resp(&out, 3);
         let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
         assert!(labels.iter().any(|s| s == "Texto"), "exportados ausentes: {:?}", labels);
+        match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn import_completion_inverted_form() {
+        // Forma invertida `de <modulo> importar <nomes>`: antes do `importar`
+        // oferece módulos; depois, só os exports do módulo já digitado
+        // (módulo primeiro, nomes depois — o ponto da sintaxe nova).
+        let dir = std::env::temp_dir().join(format!("neb_lsp_impinv_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stdlib")).unwrap();
+        std::fs::write(dir.join("stdlib/texto.neb"), "classe Texto\n  estatico funcao dividir usando (s: texto, sep: texto) -> lista => dividir(s, sep)\nfim\n").unwrap();
+        std::fs::write(dir.join("stdlib/matematica.neb"), "classe Matematica\nfim\n").unwrap();
+        std::fs::write(dir.join("main.neb"), "de \n").unwrap();
+        let prev = std::env::var_os("NEB_STDLIB");
+        std::env::set_var("NEB_STDLIB", dir.join("stdlib"));
+        let uri_of = |p: &std::path::Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
+        let main_uri = uri_of(&dir.join("main.neb"));
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        let labels_of = |r: &Value| -> Vec<String> {
+            r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":main_uri,"languageId":"nebula","version":1,"text":"de \n"}}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":0,"character":3}}}), &mut out);
+        let labels = labels_of(&find_resp(&out, 2));
+        assert!(labels.iter().any(|s| s == "texto") && labels.iter().any(|s| s == "matematica"), "modulos ausentes apos `de `: {:?}", labels);
+        // depois do módulo + `importar`: exports do módulo, não módulos
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":main_uri,"version":2},"contentChanges":[{"text":"de texto importar \n"}]}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":0,"character":18}}}), &mut out);
+        let labels = labels_of(&find_resp(&out, 3));
+        assert!(labels.iter().any(|s| s == "Texto"), "exports ausentes apos `importar`: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "matematica"), "modulos vazaram para nomes: {:?}", labels);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
     }
