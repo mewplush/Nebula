@@ -70,6 +70,13 @@
   global conferidos); Mach-O segue estrutural (sem macOS disponível).
   Bootstrap verde
   (hash `11A6E9C9…`); S2 gera PE (fib=55).
+- **Stage 12.5 (amplo)**: floats XMM + impressão 6 casas; dicts chave
+  texto via runtime Nebula (cadeia de pares); `try/catch` com pilha de
+  handlers na `.data`; closures por cópia (tabela de endereços);
+  classes/métodos sem herança (instância `[classe, campos]`, bound
+  `[fid, esse, 1]`). Regressão 13/13; bootstrap `53246EB5…`.
+- **Stage 12.6 (bench ampliado)**: loop20M 0,165s, fib25 0,015s,
+  lista 0,021s (vs ref 0,376/1,789/0,231) — alocador adiado com dados.
 
 ## Próximo
 
