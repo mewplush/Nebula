@@ -1,0 +1,86 @@
+# Jogo da Vida (Conway) no terminal — deterministico, roda igual
+# no backend Cranelift e no backend nativo do Nebforge.
+
+funcao principal()
+  declarar L = 14
+  declarar C = 32
+  declarar grade = []
+  declarar i = 0
+  enquanto i < L * C faca
+    grade.colocar(0)
+    i = i + 1
+  fim
+  # glider no canto superior esquerdo
+  grade[1 * C + 2] = 1
+  grade[2 * C + 3] = 1
+  grade[3 * C + 1] = 1
+  grade[3 * C + 2] = 1
+  grade[3 * C + 3] = 1
+  # blinker no meio
+  grade[7 * C + 14] = 1
+  grade[7 * C + 15] = 1
+  grade[7 * C + 16] = 1
+  # bloco estavel no canto inferior direito
+  grade[11 * C + 26] = 1
+  grade[11 * C + 27] = 1
+  grade[12 * C + 26] = 1
+  grade[12 * C + 27] = 1
+  declarar ger = 0
+  enquanto ger < 10 faca
+    declarar linha = 0
+    enquanto linha < L faca
+      declarar col = 0
+      enquanto col < C faca
+        se grade[linha * C + col] == 1 entao
+          escrever("#")
+        senao
+          escrever(" ")
+        fim
+        col = col + 1
+      fim
+      escrever("\n")
+      linha = linha + 1
+    fim
+    escrever("---\n")
+    declarar nova = []
+    declarar j = 0
+    enquanto j < L * C faca
+      nova.colocar(0)
+      j = j + 1
+    fim
+    linha = 0
+    enquanto linha < L faca
+      declarar col = 0
+      enquanto col < C faca
+        declarar vizinhos = 0
+        declarar dy = -1
+        enquanto dy <= 1 faca
+          declarar dx = -1
+          enquanto dx <= 1 faca
+            se nao (dy == 0 e dx == 0) entao
+              declarar yy = linha + dy
+              declarar xx = col + dx
+              se yy >= 0 e yy < L e xx >= 0 e xx < C entao
+                se grade[yy * C + xx] == 1 entao
+                  vizinhos = vizinhos + 1
+                fim
+              fim
+            fim
+            dx = dx + 1
+          fim
+          dy = dy + 1
+        fim
+        declarar viva = grade[linha * C + col] == 1
+        se viva e (vizinhos == 2 ou vizinhos == 3) entao
+          nova[linha * C + col] = 1
+        senao se vizinhos == 3 entao
+          nova[linha * C + col] = 1
+        fim
+        col = col + 1
+      fim
+      linha = linha + 1
+    fim
+    grade = nova
+    ger = ger + 1
+  fim
+fim
