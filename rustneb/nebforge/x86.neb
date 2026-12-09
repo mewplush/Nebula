@@ -1,0 +1,197 @@
+# Codificador x86-64 (Stage 12.1): emissor de bytes de instruções para a
+# ABI de 64 bits (REX.W sempre ligado nos helpers de registrador).
+# Encodings conferidos byte a byte contra o MASM (`ml64`) em teste —
+# o produto final não depende de nenhuma ferramenta externa.
+# Buffer é lista de inteiros 0..255; métodos devolvem o próprio
+# codificador para encadear (exceto os que devolvem posição/valor).
+
+declarar constante RAX = 0
+declarar constante RCX = 1
+declarar constante RDX = 2
+declarar constante RBX = 3
+declarar constante RSP = 4
+declarar constante RBP = 5
+declarar constante RSI = 6
+declarar constante RDI = 7
+declarar constante R8 = 8
+declarar constante R9 = 9
+declarar constante R10 = 10
+declarar constante R11 = 11
+declarar constante R12 = 12
+declarar constante R13 = 13
+declarar constante R14 = 14
+declarar constante R15 = 15
+
+# Códigos de condição (4 bits baixos do Jcc).
+declarar constante CC_B = 2
+declarar constante CC_AE = 3
+declarar constante CC_E = 4
+declarar constante CC_NE = 5
+declarar constante CC_LE = 14
+declarar constante CC_GE = 13
+declarar constante CC_L = 12
+declarar constante CC_G = 15
+
+classe CodificadorX86
+  declarar buf: lista = []
+
+  construtor(esse)
+  fim
+
+  funcao tamanho_bytes usando (esse) -> inteiro => tamanho(esse.buf)
+
+  # Cópia dos bytes emitidos até aqui.
+  funcao bytes usando (esse) -> lista => fatiar(esse.buf, 0)
+
+  # Byte único (mascara para 0..255).
+  funcao byte usando (esse, v: inteiro) -> CodificadorX86
+    esse.buf.colocar(bit_e(v, 255))
+    retornar esse
+  fim
+
+  # Bytes de uma lista (cada item mascarado para 0..255).
+  funcao bytes_de usando (esse, lista_b: lista) -> CodificadorX86
+    para cada b em lista_b faca
+      esse.buf.colocar(bit_e(b, 255))
+    fim
+    retornar esse
+  fim
+
+  # REX: 0100 WRXB (w/r/x/b são 0 ou 1).
+  funcao rex usando (esse, w: inteiro, r: inteiro, x: inteiro, b: inteiro) -> CodificadorX86
+    esse.buf.colocar(64 + w * 8 + r * 4 + x * 2 + b)
+    retornar esse
+  fim
+
+  # ModRM com mod/reg/rm truncados a 3 bits.
+  funcao modrm usando (esse, m: inteiro, reg: inteiro, rm: inteiro) -> CodificadorX86
+    esse.buf.colocar(m * 64 + bit_e(reg, 7) * 8 + bit_e(rm, 7))
+    retornar esse
+  fim
+
+  # Imediato little-endian de `quantos` bytes (sinal preservado p/ negativos).
+  funcao imm_le usando (esse, v: inteiro, quantos: inteiro) -> CodificadorX86
+    declarar x = v
+    declarar i = 0
+    enquanto i < quantos faca
+      esse.buf.colocar(bit_e(x, 255))
+      x = deslocar_direita(x, 8)
+      i = i + 1
+    fim
+    retornar esse
+  fim
+
+  # opcode /r com mod=11 na forma canônica do assembler (8B/03/2B/3B...):
+  # REX.W + opcode + ModRM(reg=dst, rm=src).
+  funcao reg_reg usando (esse, opcode: inteiro, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(opcode)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  funcao mov_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(139, dst, src)
+  funcao add_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(3, dst, src)
+  funcao sub_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(43, dst, src)
+  funcao cmp_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(59, dst, src)
+  funcao and_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(35, dst, src)
+  funcao or_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(11, dst, src)
+  funcao xor_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(51, dst, src)
+
+  # TEST r/m64, r64 (forma 85 /r: reg=src, rm=dst — a que o MASM usa).
+  funcao test_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(dst >= 8))
+    esse.byte(133)
+    esse.modrm(3, src, dst)
+    retornar esse
+  fim
+
+  # MOV r64, imm32 com extensão de sinal (forma curta do MASM p/ constantes).
+  funcao mov_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(199)
+    esse.modrm(3, 0, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  # MOV r64, imm64.
+  funcao mov_ri64 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(184 + bit_e(dst, 7))
+    esse.imm_le(imm, 8)
+    retornar esse
+  fim
+
+  funcao push_reg usando (esse, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(80 + bit_e(reg, 7))
+    retornar esse
+  fim
+
+  funcao pop_reg usando (esse, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(88 + bit_e(reg, 7))
+    retornar esse
+  fim
+
+  funcao ret usando (esse) -> CodificadorX86 => esse.byte(195)
+  funcao nop usando (esse) -> CodificadorX86 => esse.byte(144)
+
+  # JMP rel32: emite opcode + 4 bytes zerados e devolve a posição do campo
+  # rel32 (para patch_rel32 depois de conhecer o alvo).
+  funcao jmp_rel32 usando (esse) -> inteiro
+    esse.byte(233)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # Jcc rel32 (0F cc): idem, devolve a posição do campo rel32.
+  funcao jcc_rel32 usando (esse, cc: inteiro) -> inteiro
+    esse.byte(15)
+    esse.byte(128 + cc)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # CALL rel32: idem.
+  funcao call_rel32 usando (esse) -> inteiro
+    esse.byte(232)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # Volta (backward) relativo de 1 byte: JMP/Jcc rel8.
+  funcao jmp_rel8 usando (esse) -> inteiro
+    esse.byte(235)
+    declarar p = tamanho(esse.buf)
+    esse.byte(0)
+    retornar p
+  fim
+
+  # Preenche o campo rel32/rel8 em `pos` para saltar ao byte `alvo`:
+  # rel = alvo - (pos + tamanho_do_campo).
+  funcao patch_rel32 usando (esse, pos: inteiro, alvo: inteiro) -> CodificadorX86
+    declarar rel = alvo - (pos + 4)
+    declarar x = rel
+    declarar i = 0
+    enquanto i < 4 faca
+      esse.buf[pos + i] = bit_e(x, 255)
+      x = deslocar_direita(x, 8)
+      i = i + 1
+    fim
+    retornar esse
+  fim
+
+  funcao patch_rel8 usando (esse, pos: inteiro, alvo: inteiro) -> CodificadorX86
+    esse.buf[pos] = bit_e(alvo - (pos + 1), 255)
+    retornar esse
+  fim
+fim
