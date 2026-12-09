@@ -77,6 +77,9 @@
   `[fid, esse, 1]`). Regressão 13/13; bootstrap `53246EB5…`.
 - **Stage 12.6 (bench ampliado)**: loop20M 0,165s, fib25 0,015s,
   lista 0,021s (vs ref 0,376/1,789/0,231) — alocador adiado com dados.
+- **Stage 12.6 (alocador)**: alocador por bloco básico (R12–R15, sem
+  chamadas no bloco, derrama antes de chamadas ao runtime):
+  loop 0,09s, fib 0,010s, lista 0,015s; regressão 13/13.
 - **Stage 13 (LSP em Nebula, início)**: `lsp.neb` — JSON-RPC/stdio com
   framing exato via novo builtin `entrada_bytes`, diagnósticos de
   sintaxe do parser do próprio nebforge, hover/completion básicos

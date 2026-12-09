@@ -137,16 +137,15 @@ nativos (janela), erros com posição rica, texto dinâmico retornado
 de função impresso via `falar` (só constantes/captura de erro são
 rastreados).
 
-### 12.6 — Otimização ✓-parcial (bench ampliado; alocador adiado com dados)
+### 12.6 — Otimização ✓ (bench ampliado + alocador por bloco)
 Medianas de 3, mesma saída, nesta máquina (ref = `neb build` atual):
-loop 20M **0,165s vs 0,376s**; fib(25) recursivo **0,015s vs 1,789s**;
-soma de lista (1000 itens × 2000) **0,021s vs 0,231s**. Com frames
-ingênuos já mais rápido que a referência nesses microbenchs, o
-alocador de registradores **não se justifica agora** (risco > ganho
-medido) — fica adiado até um bench mostrar o contrário. Ressalva: o
-ref inclui checks/startup do runtime Rust; não generalizar.
-(O bench também pegou um bug real: buffer de dígitos do
-`_rt_printint` se sobrepunha aos slots de controle — corrigido.)
+loop 20M **0,09s vs ~0,4s**; fib(25) recursivo **0,010s vs ~2s**;
+soma de lista (1000 itens × 2000) **0,015s vs 0,28s**. Alocador
+conservador por bloco básico (R12–R15, só registradores definidos e
+usados no mesmo bloco sem chamadas; derrama antes de chamadas ao
+runtime) — loop 0,165s→0,09s, fib 0,015s→0,010s, lista 0,021s→0,015s
+sem quebrar a regressão. Ressalva: o ref inclui checks/startup do
+runtime Rust; não generalizar.
 
 ### 12.7 — Linux ELF
 Escritor ELF64, ABI SysV, link dinâmico glibc. **Aceite:** binário

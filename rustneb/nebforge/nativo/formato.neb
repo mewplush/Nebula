@@ -284,7 +284,7 @@ classe MontadorNeutro
     se tam_dados > 0 entao
       tem_dados = 80
     fim
-    declarar sig_off = _f_alinhar(data_off + tam_dados, 16)
+    declarar sig_off = _f_alinhar(data_off + tam_dados, 4096)
     declarar numpag = 0
     declarar resto_pag = sig_off
     enquanto resto_pag > 0 faca

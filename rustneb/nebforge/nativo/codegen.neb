@@ -10,7 +10,7 @@
 # Fora do subconjunto (float, dicionario, closures/capturas, metodos,
 # try, texto dinamico nao-constante) => erro explicito "12.3".
 
-de x86 importar CodificadorX86, RAX, RBX, RCX, RDX, RSP, RBP, R8, R9, R10, R11, RDI, RSI, CC_E, CC_NE, CC_AE, CC_LE, CC_GE, CC_L, CC_G, CC_A, CC_BE, CC_B
+de x86 importar CodificadorX86, RAX, RBX, RCX, RDX, RSP, RBP, R8, R9, R10, R11, R12, R13, R14, R15, RDI, RSI, CC_E, CC_NE, CC_AE, CC_LE, CC_GE, CC_L, CC_G, CC_A, CC_BE, CC_B
 de pe importar MontadorPE
 de formato importar MontadorNeutro
 
@@ -119,6 +119,9 @@ classe GeradorNativo
   declarar total_dados_qwords: inteiro = 0
   declarar patches_b_cur: lista = []
   declarar catch_err = {}
+  declarar aloc_atual = {}
+  declarar contagem_usos = {}
+  declarar candidatos = {}
   declarar usa_runtime: booleano = falso
 
   construtor(esse)
@@ -137,11 +140,77 @@ classe GeradorNativo
   fim
 
   funcao carregar_reg usando (esse, reg: inteiro, dst: inteiro) -> nulo
+    se contem(chaves(esse.aloc_atual), texto(reg)) entao
+      declarar mreg_c = esse.aloc_atual[texto(reg)]
+      se mreg_c != dst entao
+        esse.enc.mov_rr(dst, mreg_c)
+      fim
+      retornar
+    fim
     esse.enc.carregar_rbp(dst, esse.disp_reg(reg))
   fim
 
   funcao guardar_reg usando (esse, reg: inteiro, src: inteiro) -> nulo
+    se contem(chaves(esse.aloc_atual), texto(reg)) entao
+      declarar mreg_g = esse.aloc_atual[texto(reg)]
+      se mreg_g != src entao
+        esse.enc.mov_rr(mreg_g, src)
+      fim
+      retornar
+    fim
     esse.enc.guardar_rbp(esse.disp_reg(reg), src)
+  fim
+
+  # Registradores IR lidos pela instrucao (nomes de campo por tipo).
+  funcao usos_de usando (esse, ins: dicionário) -> lista
+    declarar tt = ins.t
+    se tt == "Binary" entao
+      retornar [ins.l, ins.r]
+    senao se tt == "Unary" ou tt == "Copy" ou tt == "StoreLocal" ou tt == "DeclLocal" ou tt == "StoreCapture" entao
+      retornar [ins.src]
+    senao se tt == "IndexGet" entao
+      retornar [ins.target, ins.index]
+    senao se tt == "IndexSet" entao
+      retornar [ins.target, ins.index, ins.src]
+    senao se tt == "MemberSet" entao
+      retornar [ins.target, ins.src]
+    senao se tt == "MemberGet" entao
+      retornar [ins.target]
+    senao se tt == "MakeList" entao
+      retornar ins.items
+    senao se tt == "MakeDict" entao
+      declarar pares_u = []
+      para cada pr_u em ins.pairs faca
+        pares_u.colocar(pr_u[0])
+        pares_u.colocar(pr_u[1])
+      fim
+      retornar pares_u
+    senao se tt == "Call" entao
+      declarar args_u = [ins.callee]
+      para cada a_u em ins.args faca
+        args_u.colocar(a_u)
+      fim
+      retornar args_u
+    senao se tt == "MapCall" entao
+      retornar [ins.target, ins.func_arg]
+    senao se tt == "IterInit" entao
+      retornar [ins.src]
+    senao se tt == "RaiseErr" entao
+      retornar [ins.name_reg, ins.details_reg]
+    senao se tt == "MakeClass" entao
+      se ins.parent_reg != nulo entao
+        retornar [ins.parent_reg]
+      fim
+      retornar []
+    fim
+    retornar []
+  fim
+
+  funcao def_de usando (esse, ins: dicionário) -> inteiro
+    se contem(chaves(ins), "dst") entao
+      retornar ins.dst
+    fim
+    retornar -1
   fim
 
   # Analise por funcao (fixpoint): regfunc (alvos diretos), conststr
@@ -496,7 +565,17 @@ classe GeradorNativo
   fim
 
   # Chamada direta a funcao do runtime (arg_regs = registradores IR).
+  # Grava alocados nas casas e limpa o mapa (antes de chamadas que
+  # podem reusar R12-R15: runtime gerado e despachos genericos).
+  funcao derramar_aloc usando (esse) -> nulo
+    para cada reg_txt em chaves(esse.aloc_atual) faca
+      esse.enc.guardar_rbp(esse.disp_reg(inteiro(reg_txt)), esse.aloc_atual[reg_txt])
+    fim
+    esse.aloc_atual = {}
+  fim
+
   funcao emitir_chamada_rt usando (esse, nome_rt: texto, arg_regs: lista, dst_reg: inteiro) -> nulo
+    esse.derramar_aloc()
     se nao contem(chaves(esse.rt_ids), nome_rt) entao
       esse.erro("runtime sem '" + nome_rt + "'")
     fim
@@ -665,6 +744,7 @@ classe GeradorNativo
 
   # Chamada _rt_* com (alvo, nome_texto[, valor]).
   funcao emitir_chamada_membro usando (esse, nome_rt: texto, alvo_reg: inteiro, nome_membro: texto, src_reg: inteiro, dst_reg: inteiro) -> nulo
+    esse.derramar_aloc()
     se nao contem(chaves(esse.rt_ids), nome_rt) entao
       esse.erro("runtime sem '" + nome_rt + "'")
     fim
@@ -682,6 +762,7 @@ classe GeradorNativo
   fim
 
   funcao emitir_chamada_builtin usando (esse, nome: texto, ins: dicionário, analise: dicionário) -> nulo
+    esse.derramar_aloc()
     se nome == "_rt_escrever_pedaco" entao
       # Intrinseco (runtime.neb): base, cabeca, inicio, quantos ->
       # escreve [base+cabeca+inicio .. +quantos] no stdout.
@@ -816,6 +897,7 @@ classe GeradorNativo
 
   # Chamada direta ou generica (closure/bound/classe); dst=-1 nao guarda.
   funcao emitir_chamada_cal usando (esse, analise: dicionário, callee_reg: inteiro, args_lista: lista, dst_reg: inteiro) -> nulo
+    esse.derramar_aloc()
       se contem(chaves(analise.regfunc), texto(callee_reg)) entao
         declarar fid = analise.regfunc[texto(callee_reg)]
         declarar nai = 0
@@ -934,6 +1016,28 @@ classe GeradorNativo
   fim
 
   funcao emitir_instr usando (esse, ins: dicionário, analise: dicionário) -> nulo
+    declarar d_al = esse.def_de(ins)
+    se d_al >= 0 e contem(chaves(esse.candidatos), texto(d_al)) entao
+      para cada pr_al em [R12, R13, R14, R15] faca
+        se nao contem(valores(esse.aloc_atual), pr_al) entao
+          esse.aloc_atual[texto(d_al)] = pr_al
+          quebrar
+        fim
+      fim
+    fim
+    esse.emitir_instr_um(ins, analise)
+    para cada u_al em esse.usos_de(ins) faca
+      se contem(chaves(esse.contagem_usos), texto(u_al)) entao
+        declarar restam = esse.contagem_usos[texto(u_al)] - 1
+        esse.contagem_usos[texto(u_al)] = restam
+        se restam <= 0 e contem(chaves(esse.aloc_atual), texto(u_al)) entao
+          apagar(esse.aloc_atual, texto(u_al))
+        fim
+      fim
+    fim
+  fim
+
+  funcao emitir_instr_um usando (esse, ins: dicionário, analise: dicionário) -> nulo
     declarar t = ins.t
     se t == "ConstInt" entao
       declarar v = ins.val
@@ -1198,6 +1302,7 @@ classe GeradorNativo
         esse.enc.xor_rr(RAX, RAX)
         esse.enc.guardar_indireto_disp(R10, 24, RAX)
         esse.enc.guardar_rsp(32, R10)
+        esse.derramar_aloc()
         esse.carregar_reg(ins.dst, RCX)
         declarar plmet = esse.enc.lea_rip(RDX)
         esse.patches_dados.colocar([plmet, "rdata", esse.blob_strs[met_c.name]])
@@ -1396,6 +1501,47 @@ classe GeradorNativo
     fim
     declarar patches_b = []
     esse.patches_b_cur = patches_b
+    esse.candidatos = {}
+    declarar def_bloco = {}
+    declarar usos_bloco = {}
+    declarar tem_call = []
+    declarar bpi = 0
+    para cada bp_bl em fn.blocks faca
+      tem_call.colocar(falso)
+      para cada bp_ins em bp_bl.instrs faca
+        se bp_ins.t == "Call" ou bp_ins.t == "MapCall" entao
+          tem_call[bpi] = verdadeiro
+        fim
+        declarar d_bp = esse.def_de(bp_ins)
+        se d_bp >= 0 entao
+          def_bloco[texto(d_bp)] = bpi
+        fim
+        para cada u_bp em esse.usos_de(bp_ins) faca
+          se nao contem(chaves(usos_bloco), texto(u_bp)) entao
+            usos_bloco[texto(u_bp)] = {}
+          fim
+          usos_bloco[texto(u_bp)][texto(bpi)] = verdadeiro
+        fim
+      fim
+      se bp_bl.term.t == "Branch" e nao contem(chaves(usos_bloco), texto(bp_bl.term.cond)) entao
+        usos_bloco[texto(bp_bl.term.cond)] = {}
+      fim
+      se bp_bl.term.t == "Branch" entao
+        usos_bloco[texto(bp_bl.term.cond)][texto(bpi)] = verdadeiro
+      senao se bp_bl.term.t == "Return" entao
+        se nao contem(chaves(usos_bloco), texto(bp_bl.term.r)) entao
+          usos_bloco[texto(bp_bl.term.r)] = {}
+        fim
+        usos_bloco[texto(bp_bl.term.r)][texto(bpi)] = verdadeiro
+      fim
+      bpi = bpi + 1
+    fim
+    para cada reg_cand em chaves(def_bloco) faca
+      declarar blk_def = def_bloco[reg_cand]
+      se contem(chaves(usos_bloco), reg_cand) e tamanho(usos_bloco[reg_cand]) == 1 e contem(chaves(usos_bloco[reg_cand]), texto(blk_def)) e nao tem_call[blk_def] e nao contem(chaves(analise.flutuantes), reg_cand) entao
+        esse.candidatos[reg_cand] = verdadeiro
+      fim
+    fim
     esse.catch_err = {}
     para cada bcp em fn.blocks faca
       declarar bci = 0
@@ -1409,6 +1555,17 @@ classe GeradorNativo
     declarar bi = 0
     para cada bl em fn.blocks faca
       boffs[bi] = esse.enc.tamanho_bytes()
+      esse.aloc_atual = {}
+      esse.contagem_usos = {}
+      para cada ic_ins em bl.instrs faca
+        para cada ic_u em esse.usos_de(ic_ins) faca
+          declarar cv = 0
+          se contem(chaves(esse.contagem_usos), texto(ic_u)) entao
+            cv = esse.contagem_usos[texto(ic_u)]
+          fim
+          esse.contagem_usos[texto(ic_u)] = cv + 1
+        fim
+      fim
       se contem(chaves(esse.catch_err), texto(bi)) entao
         declarar cpsp = esse.enc.lea_rip(R10)
         esse.patches_dados.colocar([cpsp, "dado", esse.handler_sp_off])
