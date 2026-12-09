@@ -152,6 +152,7 @@ mod win {
         pub fn DeleteObject(obj: isize) -> i32;
         pub fn BitBlt(dest: HDC, x: i32, y: i32, w: i32, h: i32, src: HDC, sx: i32, sy: i32, rop: u32) -> i32;
         pub fn StretchBlt(dest: HDC, x: i32, y: i32, w: i32, h: i32, src: HDC, sx: i32, sy: i32, sw: i32, sh: i32, rop: u32) -> i32;
+        pub fn PatBlt(dc: HDC, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
         pub fn SetStretchBltMode(dc: HDC, mode: i32) -> i32;
     }
     #[link(name = "kernel32")]
@@ -264,6 +265,19 @@ fn bombear(hwnd: isize) {
             win::DispatchMessageW(buf.as_ptr());
         }
     }
+}
+
+/// Retângulo de destino (letterbox): buffer lógico centrado na
+/// área-cliente mantendo a proporção (barras pretas nas sobras).
+#[cfg(windows)]
+fn ret_destino(largura: i32, altura: i32, cw: i32, ch: i32) -> (i32, i32, i32, i32) {
+    if cw <= 0 || ch <= 0 || largura <= 0 || altura <= 0 { return (0, 0, largura, altura); }
+    let (dw, dh) = if cw * altura <= ch * largura {
+        (cw, (cw as i64 * altura as i64 / largura as i64) as i32)
+    } else {
+        ((ch as i64 * largura as i64 / altura as i64) as i32, ch)
+    };
+    ((cw - dw) / 2, (ch - dh) / 2, dw.max(1), dh.max(1))
 }
 
 /// Ajusta a janela para que a AREA-CLIENTE tenha o tamanho pedido
@@ -454,12 +468,13 @@ fn mouse_pos(obj: &NativeObject) -> (i32, i32) {
             unsafe {
                 if win::GetCursorPos(&mut pt) != 0 {
                     win::ScreenToClient(hwnd, &mut pt);
-                    // Mapeia da área-cliente (possivelmente esticada) para
-                    // as coordenadas lógicas do buffer.
+                    // Mapeia da área-cliente (letterbox) para as
+                    // coordenadas lógicas do buffer.
                     let (cw, ch) = tamanho_cliente(hwnd);
                     if cw > 0 && ch > 0 && (cw != largura || ch != altura) {
-                        let lx = (pt.x as i64 * largura as i64 / cw as i64) as i32;
-                        let ly = (pt.y as i64 * altura as i64 / ch as i64) as i32;
+                        let (dx, dy, dw, dh) = ret_destino(largura, altura, cw, ch);
+                        let lx = ((pt.x - dx) as i64 * largura as i64 / dw.max(1) as i64) as i32;
+                        let ly = ((pt.y - dy) as i64 * altura as i64 / dh.max(1) as i64) as i32;
                         return (lx, ly);
                     }
                     return (pt.x, pt.y);
@@ -659,8 +674,9 @@ fn m_esperar_evento(obj: &NativeObject, args: &[Value]) -> NativeResult {
                     let inner = inner_mut(obj);
                     let (cw, ch) = tamanho_cliente(inner.hwnd);
                     if cw > 0 && ch > 0 && (cw != inner.largura || ch != inner.altura) {
-                        ev.x = (ev.x as i64 * inner.largura as i64 / cw as i64) as i32;
-                        ev.y = (ev.y as i64 * inner.altura as i64 / ch as i64) as i32;
+                        let (dx, dy, dw, dh) = ret_destino(inner.largura, inner.altura, cw, ch);
+                        ev.x = ((ev.x - dx) as i64 * inner.largura as i64 / dw.max(1) as i64) as i32;
+                        ev.y = ((ev.y - dy) as i64 * inner.altura as i64 / dh.max(1) as i64) as i32;
                     }
                 }
                 return Ok(dict_evento(&ev));
@@ -742,12 +758,14 @@ fn m_mostrar(obj: &NativeObject) {
                 i += 1;
             }
             let dc = win::GetDC(inner.hwnd);
-            // Buffer lógico menor/maior que a área-cliente (ex.: maximizou):
-            // estica para preencher a janela inteira; senão, BitBlt 1:1.
+            // Letterbox: maximizou/redimensionou -> buffer centrado na
+            // proporção, barras pretas nas sobras; senão, BitBlt 1:1.
             let (cw, ch) = tamanho_cliente(inner.hwnd);
             if cw > 0 && ch > 0 && (cw != inner.largura || ch != inner.altura) {
+                let (dx, dy, dw, dh) = ret_destino(inner.largura, inner.altura, cw, ch);
+                win::PatBlt(dc, 0, 0, cw, ch, 0x0000_0042); // BLACKNESS
                 win::SetStretchBltMode(dc, 3); // COLORONCOLOR: sem tremulação de cor
-                win::StretchBlt(dc, 0, 0, cw, ch, inner.mem_dc, 0, 0, inner.largura, inner.altura, win::SRCCOPY);
+                win::StretchBlt(dc, dx, dy, dw, dh, inner.mem_dc, 0, 0, inner.largura, inner.altura, win::SRCCOPY);
             } else {
                 win::BitBlt(dc, 0, 0, inner.largura, inner.altura, inner.mem_dc, 0, 0, win::SRCCOPY);
             }

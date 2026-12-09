@@ -158,6 +158,11 @@ classe Superficie
     retornar esse
   fim
 
+  funcao desenhar_texto_escalado usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro, escala: inteiro) -> Superficie
+    esse.__janela.desenhar_texto_escalado(x, y, texto, cor, escala)
+    retornar esse
+  fim
+
   funcao desenhar_imagem usando (esse, caminho: texto, x: inteiro, y: inteiro) -> Superficie
     esse.__janela.desenhar_imagem(caminho, x, y)
     retornar esse

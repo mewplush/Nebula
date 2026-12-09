@@ -73,10 +73,11 @@ fim
 funcao modo_teste()
   segredo = PALAVRAS[Gerador(42).inteiro_ate(tamanho(PALAVRAS))]
   enquanto nao acabou faca
-    declarar linha = limpar(entrada())
-    se linha == nulo então
+    declarar bruta = entrada()
+    se bruta == nulo então
       quebrar
     fim
+    declarar linha = limpar(bruta)
     se tamanho(linha) != 5 então
       falar("invalida")
     senão
@@ -97,8 +98,29 @@ funcao cor_de(codigo)
 fim
 
 funcao desenhar(sup)
+  declarar larg = sup.janela().largura()
+  declarar alt = sup.janela().altura()
   sup.janela().limpar(1184275)
-  sup.desenhar_texto(270, 24, "WORDLE", 16777215)
+  declarar lacuna = 10
+  declarar celula = inteiro((larg - 40 - 4 * lacuna) / 5)
+  se celula > 110 então
+    celula = 110
+  fim
+  se celula < 30 então
+    celula = 30
+  fim
+  declarar total = 5 * celula + 4 * lacuna
+  declarar x0 = inteiro((larg - total) / 2)
+  declarar y0 = inteiro(alt * 0.12)
+  declarar esc = inteiro((celula - 16) / 5)
+  se esc < 1 então
+    esc = 1
+  fim
+  declarar esct = inteiro(larg / 220)
+  se esct < 2 então
+    esct = 2
+  fim
+  sup.desenhar_texto_escalado(inteiro((larg - 36 * esct) / 2), 24, "WORDLE", 16777215, esct)
   declarar linha_i = 0
   enquanto linha_i < tamanho(tentativas) faca
     declarar par = tentativas[linha_i]
@@ -106,8 +128,10 @@ funcao desenhar(sup)
     declarar cores = par[1]
     declarar c = 0
     enquanto c < 5 faca
-      sup.desenhar_retangulo(110 + c * 90, 70 + linha_i * 90, 80, 80, cor_de(cores[c]))
-      sup.desenhar_texto(142 + c * 90, 105 + linha_i * 90, maiusculo(subtexto(p, c, c + 1)), 16777215)
+      declarar cx = x0 + c * (celula + lacuna)
+      declarar cy = y0 + linha_i * (celula + lacuna)
+      sup.desenhar_retangulo(cx, cy, celula, celula, cor_de(cores[c]))
+      sup.desenhar_texto_escalado(cx + inteiro((celula - 5 * esc) / 2), cy + inteiro((celula - 7 * esc) / 2), maiusculo(subtexto(p, c, c + 1)), 16777215, esc)
       c = c + 1
     fim
     linha_i = linha_i + 1
@@ -116,23 +140,26 @@ funcao desenhar(sup)
     declarar texto_atual = atual
     declarar c2 = tamanho(atual)
     enquanto c2 < 5 faca
-      sup.desenhar_retangulo(110 + c2 * 90, 70 + tamanho(tentativas) * 90, 80, 80, 2763309)
+      sup.desenhar_retangulo(x0 + c2 * (celula + lacuna), y0 + tamanho(tentativas) * (celula + lacuna), celula, celula, 2763309)
       c2 = c2 + 1
     fim
     declarar c3 = 0
     enquanto c3 < tamanho(texto_atual) faca
-      sup.desenhar_retangulo(110 + c3 * 90, 70 + tamanho(tentativas) * 90, 80, 80, 5658198)
-      sup.desenhar_texto(142 + c3 * 90, 105 + tamanho(tentativas) * 90, maiusculo(subtexto(texto_atual, c3, c3 + 1)), 16777215)
+      declarar cx3 = x0 + c3 * (celula + lacuna)
+      declarar cy3 = y0 + tamanho(tentativas) * (celula + lacuna)
+      sup.desenhar_retangulo(cx3, cy3, celula, celula, 5658198)
+      sup.desenhar_texto_escalado(cx3 + inteiro((celula - 5 * esc) / 2), cy3 + inteiro((celula - 7 * esc) / 2), maiusculo(subtexto(texto_atual, c3, c3 + 1)), 16777215, esc)
       c3 = c3 + 1
     fim
   fim
+  declarar fim_y2 = y0 + 6 * (celula + lacuna) + 12
   se venceu então
-    sup.desenhar_texto(220, 640, "VOCE VENCEU!", 548488)
+    sup.desenhar_texto_escalado(inteiro((larg - 84) / 2), fim_y2, "VOCE VENCEU!", 548488, 2)
   senão se acabou então
-    sup.desenhar_texto(200, 640, "FIM - era " + maiusculo(segredo), 16711680)
+    sup.desenhar_texto_escalado(inteiro((larg - 110) / 2), fim_y2, "era " + maiusculo(segredo), 16711680, 2)
   fim
   se acabou então
-    sup.desenhar_texto(220, 665, "R para jogar de novo", 8421504)
+    sup.desenhar_texto_escalado(inteiro((larg - 132) / 2), fim_y2 + 30, "R = jogar de novo", 8421504, 1)
   fim
 fim
 

@@ -5,9 +5,10 @@ classe Es
   estatico funcao escrever usando (s: texto) -> nulo => escrever(s)
   estatico funcao escrever_linha usando (s: texto) -> nulo => falar(s)
   estatico funcao escrever_erro usando (s: texto) -> nulo => escrever_erro(s)
-  estatico funcao entrada usando () -> texto => entrada()
-  # Mostra o prompt sem quebra e lê uma linha.
-  estatico funcao perguntar usando (prompt: texto = "") -> texto
+  # Lê uma linha do stdin; nulo no fim da entrada (EOF).
+  estatico funcao entrada usando () -> texto? => entrada()
+  # Mostra o prompt sem quebra e lê uma linha; nulo no EOF.
+  estatico funcao perguntar usando (prompt: texto = "") -> texto?
     escrever(prompt)
     retornar entrada()
   fim

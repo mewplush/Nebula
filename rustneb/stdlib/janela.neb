@@ -169,6 +169,37 @@ classe Janela
     retornar esse
   fim
 
+  # Texto na fonte bitmap 5x7 embutida, com escala (cada pixel vira escala x escala).
+  funcao desenhar_texto_escalado usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro, escala: inteiro) -> Janela
+    se escala <= 1 então
+      retornar esse.desenhar_texto(x, y, texto, cor)
+    fim
+    declarar cx = x
+    declarar cy = y
+    para cada c2 em texto faca
+      se c2 == "\n" então
+        cx = x
+        cy = cy + 9 * escala
+      senão
+        declarar glifo2 = _glifo(c2)
+        declarar linha_i2 = 0
+        enquanto linha_i2 < 7 faca
+          declarar linha2 = glifo2[linha_i2]
+          declarar col2 = 0
+          enquanto col2 < 5 faca
+            se subtexto(linha2, col2, col2 + 1) == "1" então
+              esse.__obj.retangulo_preenchido(cx + col2 * escala, cy + linha_i2 * escala, escala, escala, cor)
+            fim
+            col2 = col2 + 1
+          fim
+          linha_i2 = linha_i2 + 1
+        fim
+        cx = cx + 6 * escala
+      fim
+    fim
+    retornar esse
+  fim
+
   # Texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuacao basica).
   # Desenha texto na fonte bitmap 5x7 embutida (A-Z, 0-9 e pontuação básica; \n quebra a linha).
   funcao desenhar_texto usando (esse, x: inteiro, y: inteiro, texto: texto, cor: inteiro) -> Janela

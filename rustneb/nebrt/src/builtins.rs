@@ -59,7 +59,7 @@ pub fn native_specs() -> &'static [NativeSpec] {
         NativeSpec { name: "texto", signature: "texto(valor) -> texto", doc: "Representação em texto do valor." },
         NativeSpec { name: "str", signature: "str(valor) -> texto", doc: "Alias de texto()." },
         NativeSpec { name: "mostrar", signature: "mostrar(valores...)", doc: "Igual a falar()." },
-        NativeSpec { name: "entrada", signature: "entrada() -> texto", doc: "Lê uma linha do stdin (sem a quebra)." },
+        NativeSpec { name: "entrada", signature: "entrada() -> texto?", doc: "Lê uma linha do stdin (sem a quebra); nulo no fim da entrada (EOF)." },
         NativeSpec { name: "faixa", signature: "faixa(fim) | faixa(inicio, fim, passo) -> lista", doc: "Lista de inteiros em faixa (com passo opcional)." },
         NativeSpec { name: "ler_arquivo", signature: "ler_arquivo(caminho) -> texto", doc: "Lê o arquivo inteiro como texto. Erro de Arquivo se falhar." },
         NativeSpec { name: "escrever_arquivo", signature: "escrever_arquivo(caminho, texto) -> nulo", doc: "Escreve (sobrescreve) o arquivo com o texto." },
@@ -137,8 +137,6 @@ pub fn native_specs() -> &'static [NativeSpec] {
         NativeSpec { name: "real_de_bits", signature: "real_de_bits(bytes) -> real", doc: "Reconstrói o real dos 8 bytes big-endian." },
         NativeSpec { name: "janela_criar", signature: "janela_criar(título, largura, altura) -> Janela", doc: "Cria a janela nativa (objeto opaco). Use a classe Janela de janela.neb." },
         NativeSpec { name: "janela_membro", signature: "janela_membro(objeto, nome) -> função", doc: "Acesso a método de objeto opaco (uso interno do nebforge)." },
-        NativeSpec { name: "janela_criar", signature: "janela_criar(título, largura, altura) -> Janela", doc: "Cria a janela nativa (objeto opaco). Use a classe Janela de janela.neb." },
-        NativeSpec { name: "janela_membro", signature: "janela_membro(objeto, nome) -> função", doc: "Acesso a método de objeto opaco (uso interno do nebforge)." },
         NativeSpec { name: "bit_e", signature: "bit_e(a, b) -> inteiro", doc: "E bit a bit." },
         NativeSpec { name: "bit_ou", signature: "bit_ou(a, b) -> inteiro", doc: "OU bit a bit." },
         NativeSpec { name: "bit_ou_exclusivo", signature: "bit_ou_exclusivo(a, b) -> inteiro", doc: "OU exclusivo (XOR) bit a bit." },
@@ -211,7 +209,11 @@ pub fn install_builtins_into(g: &Env) {
             use std::io::Write;
             std::io::stdout().flush().ok();
             let mut s = String::new();
-            std::io::stdin().read_line(&mut s).map_err(|e| e.to_string())?;
+            // read_line devolve 0 bytes só no EOF: aí devolvemos nulo
+            // (linha vazia é "\n" -> 1 byte -> texto ""). Sem isto, quem
+            // lê até EOF (ex.: modo --teste) entra em laço infinito.
+            let n = std::io::stdin().read_line(&mut s).map_err(|e| e.to_string())?;
+            if n == 0 { return Ok(Value::Null); }
             if s.ends_with('\n') { s.pop(); if s.ends_with('\r') { s.pop(); } }
             Ok(Value::Str(s))
         })));
