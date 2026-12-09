@@ -422,6 +422,7 @@ impl Interpreter {
                     defaults: dv,
                     body: match &**body { Stmt::Block(stmts)=>stmts.clone(), other=>vec![other.clone()] },
                     closure: env.clone(),
+                    variadic_at: variadic_index_of(param_types),
                 })))
             }
             Expr::IfExpr { cond, then_b, else_b, .. } => {
@@ -471,15 +472,26 @@ impl Interpreter {
         let mut dv: Vec<Option<Expr>> = defaults.to_vec();
         while dv.len() < params.len() { dv.push(None); }
         let param_is_int: Vec<bool> = params.iter().enumerate().map(|(i, _)| param_types.get(i).and_then(|t| t.as_deref()) == Some("inteiro")).collect();
-        Ok(Func { name: name.to_string(), params: params.to_vec(), param_is_int, defaults: dv, body: body.to_vec(), closure: env.clone() })
+        Ok(Func { name: name.to_string(), params: params.to_vec(), param_is_int, defaults: dv, body: body.to_vec(), closure: env.clone(), variadic_at: variadic_index_of(param_types) })
     }
 
-    fn call_func(&mut self, func: &Func, argv: Vec<Value>, _bound: Option<Rc<RefCell<Instance>>>, pos: Pos) -> IResult {
+    fn call_func(&mut self, func: &Func, mut argv: Vec<Value>, _bound: Option<Rc<RefCell<Instance>>>, pos: Pos) -> IResult {
         let n = func.params.len();
-        let required = func.defaults.iter().rposition(|d| d.is_none()).map_or(0, |i| i + 1);
-        if argv.len() > n || argv.len() < required {
-            let esperado = if required == n { format!("{}", n) } else { format!("entre {} e {}", required, n) };
-            return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, argv.len()), &self.file, Some(pos)));
+        if let Some(k) = func.variadic_at {
+            // Variadic: exige só os parâmetros antes dele (sem padrão);
+            // o restante vira a lista do parâmetro variadic.
+            let required = (0..k).rposition(|i| func.defaults.get(i).and_then(|d| d.as_ref()).is_none()).map_or(0, |i| i + 1);
+            if argv.len() < required {
+                return Err(NebError::runtime(format!("Função '{}' esperava {} ou mais argumento(s), recebeu {}", func.name, required, argv.len()), &self.file, Some(pos)));
+            }
+            let rest: Vec<Value> = argv.drain(k..).collect();
+            argv.push(Value::List(Rc::new(RefCell::new(rest))));
+        } else {
+            let required = func.defaults.iter().rposition(|d| d.is_none()).map_or(0, |i| i + 1);
+            if argv.len() > n || argv.len() < required {
+                let esperado = if required == n { format!("{}", n) } else { format!("entre {} e {}", required, n) };
+                return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, argv.len()), &self.file, Some(pos)));
+            }
         }
         if self.depth >= MAX_DEPTH {
             return Err(NebError::runtime("Limite de recursão excedido", &self.file, Some(pos)));

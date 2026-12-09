@@ -136,6 +136,10 @@ falar(dobro(21), soma(1), soma(1, 2), área(1))
 
 - `usando (params)` é opcional; parâmetros podem ter tipo e padrão
   (`b = 10`, `x: inteiro? = nulo`).
+- Parâmetro variadic (sempre o último): `...nome: Tipo` coleta os
+  argumentos restantes numa lista — `funcao somar_tudo(...nums: inteiro)`
+  se chama `somar_tudo(1, 2, 3)` e `nums` é `[1, 2, 3]` (zero argumentos
+  → lista vazia). Sem anotação, o elemento é `qualquer`.
 - `=>` define função de uma linha ("retornar" implícito).
 - Lambdas: `função(x) => x + 1` pode ser passada como valor
   (ex.: `Colecoes.mapear([1, 2], função(x) => x * 2)`).

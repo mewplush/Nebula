@@ -1,0 +1,30 @@
+funcao soma_todos(...nums: inteiro) -> inteiro
+  declarar total = 0
+  para cada n em nums faca
+    total += n
+  fim
+  retornar total
+fim
+
+funcao junta(prefixo: texto, ...partes) -> texto
+  retornar prefixo + juntar(partes, "-")
+fim
+
+classe Arquivos
+  declarar __caminhos: lista[texto] = []
+  construtor(esse, ...caminhos: texto)
+    esse.__caminhos = caminhos
+  fim
+  funcao listar(esse) -> texto
+    retornar juntar(esse.__caminhos, ",")
+  fim
+fim
+
+falar(soma_todos(1, 2, 3, 4))
+falar(soma_todos())
+falar(soma_todos(5))
+falar(junta("x", "a", "b"))
+declarar arq = Arquivos("a.txt", "b.txt")
+falar(arq.listar())
+declarar dobro = funcao(...xs: inteiro) => soma_todos(xs[0], xs[1])
+falar(dobro(20, 22))

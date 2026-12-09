@@ -544,14 +544,33 @@ impl Parser {
         let mut types = Vec::new();
         if !matches!(self.peek(), TokKind::RParen) {
             loop {
+                // variadic: `...nome[: Tipo]` (último parâmetro; o tipo
+                // guardado ganha prefixo "..." como marcador p/ os motores)
+                let mut variadic = false;
+                if matches!(self.peek(), TokKind::Dot) {
+                    let save = self.i;
+                    self.advance();
+                    if matches!(self.peek(), TokKind::Dot) {
+                        self.advance();
+                        if matches!(self.peek(), TokKind::Dot) { self.advance(); variadic = true; }
+                    }
+                    if !variadic { self.i = save; }
+                }
                 let name = match self.advance().kind { TokKind::Ident(s)=>s, TokKind::Kw(s)=>s, _=>return Err(self.err("Esperava-se nome do parâmetro")) };
                 // type annotation (guardada, ignorada na execução)
                 let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
+                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer"))) } else { ty };
                 let mut def = None;
-                if matches!(self.peek(), TokKind::Eq) { self.advance(); def = Some(self.expr()?); }
+                if matches!(self.peek(), TokKind::Eq) {
+                    if variadic { return Err(self.err("parâmetro variadic não aceita valor padrão")); }
+                    self.advance(); def = Some(self.expr()?);
+                }
                 params.push(name);
                 defaults.push(def);
                 types.push(ty);
+                if variadic && matches!(self.peek(), TokKind::Comma) {
+                    return Err(self.err("parâmetro variadic ('...') deve ser o último"));
+                }
                 if matches!(self.peek(), TokKind::Comma) { self.advance(); self.eat_newlines(); continue; }
                 break;
             }
@@ -939,11 +958,22 @@ impl Parser {
         } else {
             loop {
                 self.eat_newlines();
+                let mut variadic = false;
+                if matches!(self.peek(), TokKind::Dot) {
+                    let sv = self.i;
+                    self.advance();
+                    if matches!(self.peek(), TokKind::Dot) {
+                        self.advance();
+                        if matches!(self.peek(), TokKind::Dot) { self.advance(); variadic = true; }
+                    }
+                    if !variadic { self.i = sv; }
+                }
                 match self.peek().clone() {
                     TokKind::Ident(s) => { params.push(s); self.advance(); }
                     _ => { ok=false; break; }
                 }
                 let ty = if matches!(self.peek(), TokKind::Colon) { self.parse_type_annotation() } else { None };
+                let ty = if variadic { Some(format!("...{}", ty.as_deref().unwrap_or("qualquer"))) } else { ty };
                 let mut def = None;
                 if matches!(self.peek(), TokKind::Eq) {
                     self.advance();
@@ -952,6 +982,7 @@ impl Parser {
                 param_types.push(ty);
                 defaults.push(def);
                 self.eat_newlines();
+                if variadic && matches!(self.peek(), TokKind::Comma) { ok=false; break; }
                 if matches!(self.peek(), TokKind::Comma) { self.advance(); self.eat_newlines(); continue; }
                 if matches!(self.peek(), TokKind::RParen) { self.advance(); break; }
                 ok=false; break;

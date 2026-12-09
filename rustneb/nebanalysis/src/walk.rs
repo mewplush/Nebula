@@ -283,8 +283,15 @@ impl Builder {
                 let param_cols: Vec<usize> = params.iter().map(|p| self.find_name_col(pos.line, p, pos.col)).collect();
                 for (i, p) in params.iter().enumerate() {
                     let pty = param_types.get(i).cloned().unwrap_or(None);
+                    // Variadic (`...files: Caminho`): o tipo efetivo do
+                    // parâmetro é lista[elemento] (para `files.` completar
+                    // membros de lista); a anotação guarda o "..." original.
+                    let ty_efetivo = pty.as_ref()
+                        .and_then(|t| t.strip_prefix("..."))
+                        .map(|elem| if elem == "qualquer" { "lista".to_string() } else { format!("lista[{}]", elem) })
+                        .or_else(|| pty.clone());
                     self.scopes[fscope].symbols.push(Symbol {
-                        name: p.clone(), kind: SymbolKind::Parameter, ty: pty.clone(), annotation: pty,
+                        name: p.clone(), kind: SymbolKind::Parameter, ty: ty_efetivo, annotation: pty,
                         params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                         return_type: None, owner_class: None, class_info: None,
                         line: pos.line, col: param_cols[i], scope_id: fscope,
@@ -394,7 +401,15 @@ impl Builder {
                             let t_attr = self.infer_value_type(value, scope_id);
                             if let Some(ci) = self.classes.get_mut(&cn) {
                                 if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
-                                if let Some(t) = t_attr { ci.attr_types.insert(name.clone(), t); }
+                                // Não rebaixar tipo preciso (anotado, com
+                                // elemento) para genérico inferido da atribuição
+                                // (`esse.__rd: lista[Caminho]?` + `= []`).
+                                if let Some(t) = t_attr {
+                                    let atual_preciso = ci.attr_types.get(name).map_or(false, |a| a.contains('['));
+                                    if !atual_preciso || t.contains('[') {
+                                        ci.attr_types.insert(name.clone(), t);
+                                    }
+                                }
                             }
                         }
                     }
@@ -419,6 +434,12 @@ impl Builder {
                 let iter_ty: Option<String> = match iter {
                     Expr::Var(name, _) => self.lookup_chain(name, scope_id)
                         .and_then(|s| s.ty.clone().or(s.annotation)),
+                    // `para cada x em esse.campo`: tipo do campo pela classe atual
+                    Expr::Member { target, name: campo, .. } if matches!(&**target, Expr::Var(v, _) if v == "esse") => {
+                        self.cur_class.as_ref()
+                            .and_then(|cn| self.classes.get(cn))
+                            .and_then(|ci| ci.attr_types.get(campo).cloned())
+                    }
                     _ => self.infer_value_type(iter, scope_id),
                 };
                 let elem_ty = iter_ty.as_deref().and_then(|t| {

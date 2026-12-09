@@ -224,6 +224,11 @@ Registradas para não serem reintroduzidas como "bugfix":
   (ordem de iteração de instância não é a de declaração — para ordem,
   use `MapaOrdenado`).
 - Erro capturado é dict `{mensagem, tipo, arquivo, linha, coluna}`.
+- Parâmetro variadic `...nome: Tipo` (sempre o último, sem padrão) é
+  codificado como prefixo `...` no tipo anotado e coletado em lista
+  pelo binding de cada motor; construtores de coleções da stdlib
+  aceitam `...itens` com desempacotamento de lista única por
+  compatibilidade.
 - Quebras de linha são ignoradas **dentro** de `(...)`, `[...]` e
   `{...}` (chamadas multi-linha com trailing comma valem); fora de
   delimitadores, a quebra encerra o comando/expressão.

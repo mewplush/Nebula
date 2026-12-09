@@ -248,13 +248,21 @@ pub struct Func {
     pub defaults: Vec<Option<Expr>>,
     pub body: Vec<Stmt>,
     pub closure: Env,
+    /// Índice do parâmetro variadic (`...nome`, último): recebe lista com
+    /// os argumentos restantes. Marcado pelo prefixo `...` no tipo anotado.
+    pub variadic_at: Option<usize>,
+}
+
+/// Índice do parâmetro variadic num slice de tipos anotados (prefixo `...`).
+pub fn variadic_index_of(types: &[Option<String>]) -> Option<usize> {
+    types.iter().position(|t| t.as_deref().map_or(false, |s| s.starts_with("...")))
 }
 
 impl Func {
     pub fn simple(name: &str, params: Vec<String>, body: Vec<Stmt>, closure: Env) -> Self {
         let defaults = vec![None; params.len()];
         let n = params.len();
-        Func { name: name.to_string(), params, param_is_int: vec![false; n], defaults, body, closure }
+        Func { name: name.to_string(), params, param_is_int: vec![false; n], defaults, body, closure, variadic_at: None }
     }
     /// Versão da função ligada a uma instância: define `esse` e remove um eventual parâmetro `esse` explícito.
     pub fn bind(&self, inst: Rc<RefCell<Instance>>) -> Func {
@@ -268,6 +276,7 @@ impl Func {
             defaults: self.defaults[skip..].to_vec(),
             body: self.body.clone(),
             closure: bound_env,
+            variadic_at: self.variadic_at.map(|k| k.saturating_sub(skip)),
         }
     }
 }

@@ -561,7 +561,7 @@ funcao decodificar_programa(buf)
   para cada bb2 em cab faca
     cab_s = cab_s + caractere(bb2)
   fim
-  se cab_s != "NEBVM1" entao
+  se cab_s != "NEBVM2" entao
     levantar "Erro em Tempo de Execução", "0:0:bytecode corrompido: cabeçalho"
   fim
   declarar nmod = r.u32()
@@ -584,6 +584,11 @@ funcao decodificar_programa(buf)
       enquanto ip < npii faca
         fparam_is_int.colocar(r.u8() != 0)
         ip += 1
+      fim
+      declarar fvariadic = r.u32()
+      declarar fvariadic_at = nulo
+      se fvariadic != 0 entao
+        fvariadic_at = fvariadic - 1
       fim
       declarar nss = r.u32()
       declarar fshared = []
@@ -616,7 +621,7 @@ funcao decodificar_programa(buf)
         fblocks.colocar({instrs: binstr, term: bterm})
         ib += 1
       fim
-      funcs.colocar({name: fnome, file: arquivo_mod, param_count: fparams, param_is_int: fparam_is_int, shared_slots: fshared, has_esse: fesse, num_slots: fslots, num_regs: fregs, captures: fcaptures, blocks: fblocks})
+      funcs.colocar({name: fnome, file: arquivo_mod, param_count: fparams, param_is_int: fparam_is_int, variadic_at: fvariadic_at, shared_slots: fshared, has_esse: fesse, num_slots: fslots, num_regs: fregs, captures: fcaptures, blocks: fblocks})
       fi += 1
     fim
     module_mains[nome_mod] = base

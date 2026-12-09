@@ -536,6 +536,10 @@ impl Linter {
     }
 
     fn check_type_name(&mut self, ann: &str, pos: &Pos, scope: usize) {
+        // Variadic (`...Caminho`): valida o tipo do elemento.
+        if let Some(rest) = ann.trim().strip_prefix("...") {
+            return self.check_type_name(rest.trim(), pos, scope);
+        }
         // União (`número ou nulo`) e opcional (`número?`): valida cada ramo.
         let expanded = expand_optional(ann);
         if expanded.contains(" ou ") {
@@ -1660,6 +1664,35 @@ impl Linter {
     fn check_args(&mut self, name: &str, params: &[(String, bool, Option<String>)], args: &[Expr], pos: &Pos, scope: usize, known: bool) {
         if !known { return; }
         let given = args.len();
+        // Variadic (`...nome`): sem teto; obrigatórios são os de antes dele;
+        // tipos: os primeiros contra seus parâmetros, o resto contra o elemento.
+        if let Some(k) = params.iter().position(|p| p.2.as_deref().map_or(false, |t| t.starts_with("..."))) {
+            let required = params[..k].iter().filter(|p| !p.1).count();
+            if given < required {
+                let (_, ec) = self.word_range(&pos, name);
+                self.report("NEB303", pos, ec,
+                    format!("'{}' espera {} ou mais argumento(s), mas recebeu {}", name, required, given), Vec::new());
+                return;
+            }
+            let elem_ty: Option<String> = params[k].2.as_deref().and_then(|t| t.strip_prefix("...")).map(|s| s.to_string());
+            for (idx, arg) in args.iter().enumerate() {
+                let (pname, pty) = if idx < k {
+                    (params[idx].0.clone(), params[idx].2.clone())
+                } else {
+                    (params[k].0.clone(), elem_ty.clone())
+                };
+                if let Some(pty) = &pty {
+                    let actual = self.infer(arg, scope);
+                    if actual.is_some() && !self.compatible(&actual, &Some(pty.clone()), scope) {
+                        let apos = expr_pos_of(arg);
+                        let (_, ec) = self.word_range(&apos, "x");
+                        self.report("NEB304", &apos, ec,
+                            format!("o argumento '{}' de '{}' espera '{}', mas recebeu '{}'", pname, name, pty, actual.clone().unwrap()), Vec::new());
+                    }
+                }
+            }
+            return;
+        }
         let required = params.iter().filter(|p| !p.1).count();
         if given < required || given > params.len() {
             let expected = if required == params.len() { format!("{}", required) } else { format!("{} a {}", required, params.len()) };

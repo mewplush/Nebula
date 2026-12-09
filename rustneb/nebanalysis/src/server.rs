@@ -286,7 +286,14 @@ fn describe_symbol_base(sym: &crate::model::Symbol) -> String {
             let prefix = if sym.kind == SymbolKind::Method { "método" } else { "função" };
             let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
                 let mut t = p.clone();
-                if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
+                if let Some(Some(ty)) = sym.param_types.get(i) {
+                    if let Some(elem) = ty.strip_prefix("...") {
+                        t = format!("...{}", t);
+                        t += &format!(": {}", elem);
+                    } else {
+                        t += &format!(": {}", ty);
+                    }
+                }
                 t += &param_default_suffix(sym, i);
                 t
             }).collect();
@@ -365,7 +372,14 @@ fn completion_kind(kind: &crate::model::SymbolKind) -> u32 {
 fn signature_of(sym: &crate::model::Symbol) -> String {
     let mut params: Vec<String> = sym.params.iter().enumerate().map(|(i, p)| {
         let mut t = p.clone();
-        if let Some(Some(ty)) = sym.param_types.get(i) { t += &format!(": {}", ty); }
+        if let Some(Some(ty)) = sym.param_types.get(i) {
+            if let Some(elem) = ty.strip_prefix("...") {
+                t = format!("...{}", t);
+                t += &format!(": {}", elem);
+            } else {
+                t += &format!(": {}", ty);
+            }
+        }
         t += &param_default_suffix(sym, i);
         t
     }).collect();
@@ -2513,6 +2527,40 @@ mod tests {
         let r = find_resp(&out, 3);
         let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
         assert!(h.contains("Process"), "hover prc sem tipo: {}", h);
+    }
+
+    #[test]
+    fn completion_for_each_over_esse_field() {
+        // Regressão (print do usuário): `para cada file em esse.__rd`
+        // com __rd: lista[Caminho]? — file. mostrava membros genéricos
+        // em vez dos de Caminho (elemento não inferia de membro `esse.`).
+        let src = "classe Caminho\n  funcao ler(esse) -> texto => \"x\"\nfim\nclasse Stream\n  declarar __rd: lista[Caminho]?\n  construtor(esse)\n    esse.__rd = []\n  fim\n  funcao proceed_reading(esse)\n    para cada file em esse.__rd faca\n      file.\n    fim\n  fim\nfim\n";
+        let uri = "file:///C:/teste_foreach_campo.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 10: `      file.` — cursor no fim (col 11)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":10,"character":11}}}), &mut out);
+        let r = find_resp(&out, 2);
+        let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
+        assert!(labels.iter().any(|s| s == "ler"), "membros de Caminho ausentes: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "apagar"), "genéricos vazaram: {:?}", labels);
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":10,"character":8}}}), &mut out);
+        let r = find_resp(&out, 3);
+        let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(h.contains("Caminho"), "hover file sem tipo: {}", h);
     }
 
     #[test]

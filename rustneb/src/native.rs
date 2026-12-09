@@ -114,6 +114,7 @@ pub struct FuncMeta {
     pub has_esse: bool,
     pub param_count: usize,
     pub param_is_int: Vec<bool>,
+    pub variadic_at: Option<usize>,
     pub num_slots: usize,
     pub num_regs: usize,
     pub shared_slots: Vec<u32>,
@@ -1371,6 +1372,7 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
                 has_esse: f.has_esse,
                 param_count: f.param_count,
                 param_is_int: f.param_is_int.clone(),
+                variadic_at: f.variadic_at,
                 num_slots: f.num_slots,
                 num_regs: f.num_regs,
                 shared_slots: shared_slots_of(f),
@@ -1381,7 +1383,7 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
         }
     }
     let mut w = W { buf: Vec::new() };
-    w.buf.extend_from_slice(b"NEBNTV1");
+    w.buf.extend_from_slice(b"NEBNTV2");
     w.u32(metas.len() as u32);
     for (i, m) in metas.iter().enumerate() {
         w.s(&m.name);
@@ -1390,6 +1392,7 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
         w.u32(m.param_count as u32);
         w.u32(m.param_is_int.len() as u32);
         for b in &m.param_is_int { w.u8(if *b { 1 } else { 0 }); }
+        w.u32(m.variadic_at.map(|k| k as u32 + 1).unwrap_or(0));
         w.u32(m.num_slots as u32);
         w.u32(m.num_regs as u32);
         w.u32(m.scratch_needed as u32);
@@ -1454,7 +1457,7 @@ pub fn build_native_section(modules: &[(String, IRModule)], bytecode: &[u8]) -> 
 
 fn decode_native_section(section: &[u8]) -> Result<(NativeProgram, Vec<Vec<u8>>), String> {
     let mut r = R { buf: section, pos: 0 };
-    if r.take(7)? != b"NEBNTV1" { return Err("seção nativa inválida: cabeçalho".to_string()); }
+    if r.take(7)? != b"NEBNTV2" { return Err("seção nativa inválida: cabeçalho".to_string()); }
     let nf = r.u32()?;
     let mut metas = Vec::new();
     let mut codes = Vec::new();
@@ -1466,6 +1469,7 @@ fn decode_native_section(section: &[u8]) -> Result<(NativeProgram, Vec<Vec<u8>>)
         let npint = r.u32()?;
         let mut param_is_int = Vec::new();
         for _ in 0..npint { param_is_int.push(r.u8()? != 0); }
+        let variadic_at = match r.u32()? { 0 => None, v => Some(v as usize - 1) };
         let num_slots = r.u32()? as usize;
         let num_regs = r.u32()? as usize;
         let scratch_needed = r.u32()? as usize;
@@ -1475,7 +1479,7 @@ fn decode_native_section(section: &[u8]) -> Result<(NativeProgram, Vec<Vec<u8>>)
         let clen = r.u32()? as usize;
         let code = r.take(clen)?.to_vec();
         metas.push(FuncMeta {
-            name, file: Rc::from(file.as_str()), has_esse, param_count, param_is_int,
+            name, file: Rc::from(file.as_str()), has_esse, param_count, param_is_int, variadic_at,
             num_slots, num_regs, shared_slots, scratch_needed,
         });
         codes.push(code);
@@ -1748,14 +1752,25 @@ impl NativeInterp {
     fn exec_native(&mut self, clos: &NativeClosure, args: Vec<Value>, pos: Pos) -> IResult {
         let meta = self.program.funcs[clos.func].clone();
         let provided = args.len();
-        let req = {
-            let mut r = meta.param_count;
-            while r > 0 && matches!(clos.default_closures.get(r - 1), Some(Some(_))) { r -= 1; }
-            r
-        };
-        if provided > meta.param_count || provided < req {
-            let esperado = if req == meta.param_count { format!("{}", meta.param_count) } else { format!("entre {} e {}", req, meta.param_count) };
-            return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", meta.name, esperado, provided), &meta.file, Some(pos)));
+        if let Some(k) = meta.variadic_at {
+            let req_k = {
+                let mut r = k;
+                while r > 0 && matches!(clos.default_closures.get(r - 1), Some(Some(_))) { r -= 1; }
+                r
+            };
+            if provided < req_k {
+                return Err(NebError::runtime(format!("Função '{}' esperava {} ou mais argumento(s), recebeu {}", meta.name, req_k, provided), &meta.file, Some(pos)));
+            }
+        } else {
+            let req = {
+                let mut r = meta.param_count;
+                while r > 0 && matches!(clos.default_closures.get(r - 1), Some(Some(_))) { r -= 1; }
+                r
+            };
+            if provided > meta.param_count || provided < req {
+                let esperado = if req == meta.param_count { format!("{}", meta.param_count) } else { format!("entre {} e {}", req, meta.param_count) };
+                return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", meta.name, esperado, provided), &meta.file, Some(pos)));
+            }
         }
         if self.depth >= 2000 {
             return Err(NebError::runtime("Limite de recursão excedido", &meta.file, Some(pos)));
@@ -1764,7 +1779,10 @@ impl NativeInterp {
         let mut param_vals: Vec<Value> = Vec::new();
         let mut it = args.into_iter();
         for i in 0..meta.param_count {
-            if i < provided {
+            if meta.variadic_at == Some(i) {
+                let rest: Vec<Value> = it.by_ref().collect();
+                param_vals.push(Value::List(Rc::new(RefCell::new(rest))));
+            } else if i < provided {
                 param_vals.push(it.next().unwrap());
             } else if let Some(Some(dv)) = clos.default_closures.get(i) {
                 let v = self.dispatch_value(dv.clone(), Vec::new(), pos)?;

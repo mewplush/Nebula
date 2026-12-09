@@ -166,7 +166,7 @@ fn write_instr(w: &mut W, i: &Instr, offset: usize) {
 
 pub fn encode_program(modules: &[(String, IRModule)]) -> Vec<u8> {
     let mut w = W { buf: Vec::new() };
-    w.buf.extend_from_slice(b"NEBVM1");
+    w.buf.extend_from_slice(b"NEBVM2");
     w.u32(modules.len() as u32);
     let mut offset = 0usize;
     for (name, module) in modules {
@@ -179,6 +179,7 @@ pub fn encode_program(modules: &[(String, IRModule)]) -> Vec<u8> {
             w.u32(f.param_count as u32);
             w.u32(f.param_is_int.len() as u32);
             for b in &f.param_is_int { w.u8(if *b { 1 } else { 0 }); }
+            w.u32(f.variadic_at.map(|k| k as u32 + 1).unwrap_or(0));
             w.u32(f.shared_slots.len() as u32);
             for sslot in &f.shared_slots { w.u32(*sslot); }
             w.u32(f.num_slots as u32);
@@ -408,7 +409,7 @@ impl<'a> R<'a> {
 
 pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
     let mut r = R { buf: bytes, pos: 0 };
-    if r.take(6)? != b"NEBVM1" { return Err("bytecode inválido: cabeçalho".to_string()); }
+    if r.take(6)? != b"NEBVM2" { return Err("bytecode inválido: cabeçalho".to_string()); }
     let nmod = r.u32()?;
     let mut funcs: Vec<IRFunction> = Vec::new();
     let mut module_mains: HashMap<String, usize> = HashMap::new();
@@ -428,6 +429,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
             let npint = r.u32()?;
             let mut param_is_int = Vec::new();
             for _ in 0..npint { param_is_int.push(r.u8()? != 0); }
+            let variadic_at = match r.u32()? { 0 => None, v => Some(v as usize - 1) };
             let nshared = r.u32()?;
             let mut shared_slots = Vec::new();
             for _ in 0..nshared { shared_slots.push(r.u32()?); }
@@ -451,7 +453,7 @@ pub fn decode_program(bytes: &[u8]) -> Result<Program, String> {
                 blocks.push(crate::ir::IRBlock { instrs, term });
             }
             funcs.push(IRFunction {
-                name: fname, file: std::rc::Rc::from(file.as_str()), param_count, param_is_int, shared_slots, has_esse,
+                name: fname, file: std::rc::Rc::from(file.as_str()), param_count, param_is_int, variadic_at, shared_slots, has_esse,
                 num_slots, num_regs, captures, blocks,
             });
         }

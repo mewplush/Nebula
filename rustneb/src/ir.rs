@@ -32,6 +32,9 @@ pub struct IRFunction {
     pub param_count: usize,
     /// Anotação `inteiro` por parâmetro efetivo (verificada em tempo de execução).
     pub param_is_int: Vec<bool>,
+    /// Índice (efetivo) do parâmetro variadic (`...nome`, último): recebe
+    /// a lista com os argumentos restantes.
+    pub variadic_at: Option<usize>,
     /// Slots capturados por fechamentos desta função (Stage 6: DeclLocal pode
     /// reutilizar a célula dos demais em vez de realocar por iteração).
     pub shared_slots: Vec<u32>,
@@ -44,7 +47,7 @@ pub struct IRFunction {
 
 impl Default for IRFunction {
     fn default() -> Self {
-        Self { name: String::new(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: Vec::new(), has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
+        Self { name: String::new(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), variadic_at: None, shared_slots: Vec::new(), has_esse: false, num_slots: 0, num_regs: 0, captures: Vec::new(), blocks: Vec::new() }
     }
 }
 
@@ -134,7 +137,7 @@ pub fn compile_ast(stmts: &[Stmt], file: &str) -> Result<IRModule, NebError> {
     lw.stmts(&mut ctx, stmts);
     let ret = lw.finish_func(&mut ctx);
     lw.funcs[0] = IRFunction {
-        name: "<main>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: false,
+        name: "<main>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), variadic_at: None, shared_slots: computed_shared(&ctx.blocks), has_esse: false,
         num_slots: ret.0, num_regs: ret.1, captures: Vec::new(), blocks: ctx.blocks,
     };
     Ok(IRModule { file: Rc::from(file), functions: lw.funcs })
@@ -269,6 +272,7 @@ impl<'a> Lowerer<'a> {
         let skip_esse = is_method && params.first().map(|s| s.as_str()) == Some("esse");
         let effective: Vec<usize> = (0..params.len()).filter(|&i| !(skip_esse && i == 0)).collect();
         let param_is_int: Vec<bool> = effective.iter().map(|&i| param_types.get(i).and_then(|t| t.as_deref()) == Some("inteiro")).collect();
+        let variadic_at: Option<usize> = effective.iter().position(|&i| param_types.get(i).and_then(|t| t.as_deref()).map_or(false, |t| t.starts_with("...")));
         // padrões primeiro (funções separadas), alinhados aos parâmetros efetivos
         let mut defs_aligned: Vec<Option<(usize, Vec<CaptureSrc>)>> = Vec::new();
         for &orig_i in &effective {
@@ -296,6 +300,7 @@ impl<'a> Lowerer<'a> {
             name: name.to_string(), file: Rc::from(""),
             param_count: effective.len(),
             param_is_int,
+            variadic_at,
             shared_slots: computed_shared(&ctx.blocks),
             has_esse: is_method,
             num_slots, num_regs,
@@ -315,7 +320,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = (ctx.num_slots, ctx.next_reg);
         self.funcs[id] = IRFunction {
-            name: "<padrao>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: false,
+            name: "<padrao>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), variadic_at: None, shared_slots: computed_shared(&ctx.blocks), has_esse: false,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -682,7 +687,7 @@ impl<'a> Lowerer<'a> {
         }
         let (num_slots, num_regs) = self.finish_func(&mut ctx);
         self.funcs[id] = IRFunction {
-            name: "<campos>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), shared_slots: computed_shared(&ctx.blocks), has_esse: true,
+            name: "<campos>".to_string(), file: Rc::from(""), param_count: 0, param_is_int: Vec::new(), variadic_at: None, shared_slots: computed_shared(&ctx.blocks), has_esse: true,
             num_slots, num_regs, captures: info.captures.clone(), blocks: ctx.blocks,
         };
         id
@@ -1030,15 +1035,27 @@ impl IRInterp {
         let func = &module_rc.functions[closure.func];
         let file_rc: Rc<str> = if func.file.is_empty() { module_rc.file.clone() } else { func.file.clone() };
         let provided = args.len();
-        // obrigatórios = parâmetros efetivos até o último sem padrão
-        let req = {
-            let mut req = func.param_count;
-            while req > 0 && matches!(closure.default_closures.get(req - 1), Some(Some(_))) { req -= 1; }
-            req
-        };
-        if provided > func.param_count || provided < req {
-            let esperado = if req == func.param_count { format!("{}", func.param_count) } else { format!("entre {} e {}", req, func.param_count) };
-            return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, provided), &file_rc, Some(pos)));
+        if let Some(k) = func.variadic_at {
+            // Variadic: exige só os parâmetros antes dele (sem padrão)
+            let req_k = {
+                let mut r = k;
+                while r > 0 && matches!(closure.default_closures.get(r - 1), Some(Some(_))) { r -= 1; }
+                r
+            };
+            if provided < req_k {
+                return Err(NebError::runtime(format!("Função '{}' esperava {} ou mais argumento(s), recebeu {}", func.name, req_k, provided), &file_rc, Some(pos)));
+            }
+        } else {
+            // obrigatórios = parâmetros efetivos até o último sem padrão
+            let req = {
+                let mut req = func.param_count;
+                while req > 0 && matches!(closure.default_closures.get(req - 1), Some(Some(_))) { req -= 1; }
+                req
+            };
+            if provided > func.param_count || provided < req {
+                let esperado = if req == func.param_count { format!("{}", func.param_count) } else { format!("entre {} e {}", req, func.param_count) };
+                return Err(NebError::runtime(format!("Função '{}' esperava {} argumento(s), recebeu {}", func.name, esperado, provided), &file_rc, Some(pos)));
+            }
         }
         if self.depth >= MAX_DEPTH {
             return Err(NebError::runtime("Limite de recursão excedido", &file_rc, Some(pos)));
@@ -1062,7 +1079,11 @@ impl IRInterp {
         for i in 0..func.param_count {
             let slot = offset + i;
             if slot >= slots.len() { slots.resize(slot + 1, Rc::new(RefCell::new(Value::Null))); }
-            let v = if i < given {
+            let v = if func.variadic_at == Some(i) {
+                // parâmetro variadic: lista com todos os argumentos restantes
+                let rest: Vec<Value> = it.by_ref().collect();
+                Value::List(Rc::new(RefCell::new(rest)))
+            } else if i < given {
                 it.next().unwrap()
             } else if let Some(Some(dc)) = closure.default_closures.get(i) {
                 self.exec_func(dc, Vec::new(), pos)?

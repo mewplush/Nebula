@@ -837,6 +837,21 @@ classe Parser
     declarar padroes = []
     se esse.peek().kind != TipoToken.RPAREN entao
       enquanto verdadeiro faca
+        declarar variadic = falso
+        se esse.peek().kind == TipoToken.DOT entao
+          declarar salvo_p = esse.i
+          esse.avancar()
+          se esse.peek().kind == TipoToken.DOT entao
+            esse.avancar()
+            se esse.peek().kind == TipoToken.DOT entao
+              esse.avancar()
+              variadic = verdadeiro
+            fim
+          fim
+          se nao variadic entao
+            esse.i = salvo_p
+          fim
+        fim
         declarar tk = esse.avancar()
         se tk.kind != TipoToken.IDENT e tk.kind != TipoToken.KW entao
           esse.falhar("Esperava-se nome do parâmetro")
@@ -846,14 +861,27 @@ classe Parser
         se esse.peek().kind == TipoToken.COLON entao
           tp = esse.parse_type_annotation()
         fim
+        se variadic entao
+          se tp == nulo entao
+            tp = "...qualquer"
+          senão
+            tp = "..." + tp
+          fim
+        fim
         declarar pad = nulo
         se esse.peek().kind == TipoToken.EQ entao
+          se variadic entao
+            esse.falhar("parâmetro variadic não aceita valor padrão")
+          fim
           esse.avancar()
           pad = esse.expr()
         fim
         params.colocar(nome)
         tipos.colocar(tp)
         padroes.colocar(pad)
+        se variadic e esse.peek().kind == TipoToken.COMMA entao
+          esse.falhar("parâmetro variadic ('...') deve ser o último")
+        fim
         se esse.peek().kind == TipoToken.COMMA entao
           esse.avancar()
           esse.eat_newlines()
@@ -1684,6 +1712,21 @@ classe Parser
     senão
       enquanto verdadeiro faca
         esse.eat_newlines()
+        declarar variadic = falso
+        se esse.peek().kind == TipoToken.DOT entao
+          declarar salvo_p2 = esse.i
+          esse.avancar()
+          se esse.peek().kind == TipoToken.DOT entao
+            esse.avancar()
+            se esse.peek().kind == TipoToken.DOT entao
+              esse.avancar()
+              variadic = verdadeiro
+            fim
+          fim
+          se nao variadic entao
+            esse.i = salvo_p2
+          fim
+        fim
         se esse.peek().kind == TipoToken.IDENT entao
           params.colocar(esse.avancar().valor)
         senão
@@ -1693,6 +1736,13 @@ classe Parser
         declarar tp = nulo
         se esse.peek().kind == TipoToken.COLON entao
           tp = esse.parse_type_annotation()
+        fim
+        se variadic entao
+          se tp == nulo entao
+            tp = "...qualquer"
+          senão
+            tp = "..." + tp
+          fim
         fim
         declarar pad = nulo
         se esse.peek().kind == TipoToken.EQ entao
@@ -1706,6 +1756,10 @@ classe Parser
         tipos.colocar(tp)
         padroes.colocar(pad)
         esse.eat_newlines()
+        se variadic e esse.peek().kind == TipoToken.COMMA entao
+          ok = falso
+          quebrar
+        fim
         se esse.peek().kind == TipoToken.COMMA entao
           esse.avancar()
           esse.eat_newlines()

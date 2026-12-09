@@ -481,7 +481,7 @@ fim
 
 funcao codificar_programa(modulos)
   declarar buf = []
-  para cada bb em codificar(texto_para_cps("NEBVM1")) faca
+  para cada bb em codificar(texto_para_cps("NEBVM2")) faca
     buf.colocar(bb)
   fim
   w_u32(buf, tamanho(modulos))
@@ -507,6 +507,11 @@ funcao codificar_programa(modulos)
         senao
           w_u8(buf, 0)
         fim
+      fim
+      se f.variadic_at == nulo entao
+        w_u32(buf, 0)
+      senao
+        w_u32(buf, f.variadic_at + 1)
       fim
       w_u32(buf, tamanho(f.shared_slots))
       para cada ss em f.shared_slots faca
