@@ -494,7 +494,7 @@ fn suppressed_at(lines: &[&str], line: usize, code: &str) -> bool {
 
 impl ClassInfo {
     pub fn new(name: &str) -> Self {
-        ClassInfo { name: name.to_string(), parent: None, methods: HashMap::new(), attributes: Vec::new() }
+        ClassInfo { name: name.to_string(), parent: None, methods: HashMap::new(), attributes: Vec::new(), attr_types: HashMap::new() }
     }
 }
 

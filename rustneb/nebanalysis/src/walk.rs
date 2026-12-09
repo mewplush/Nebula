@@ -214,8 +214,10 @@ impl Builder {
                 // variáveis locais (s, i, j, tmp...) como campos da classe.
                 if self.scopes[scope_id].kind == ScopeKind::Class {
                     if let Some(cn) = self.cur_class.clone() {
+                        let t_attr = ty.clone().or_else(|| self.infer_value_type(value, scope_id));
                         if let Some(ci) = self.classes.get_mut(&cn) {
                             if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
+                            if let Some(t) = t_attr { ci.attr_types.insert(name.clone(), t); }
                         }
                     }
                 }
@@ -293,7 +295,7 @@ impl Builder {
                 self.close_scope(fscope, end_line, usize::MAX);
             }
             Stmt::ClassDef { name, parent, methods, pos } => {
-                let mut ci = ClassInfo { name: name.clone(), parent: parent.clone(), methods: HashMap::new(), attributes: Vec::new() };
+                let mut ci = ClassInfo { name: name.clone(), parent: parent.clone(), methods: HashMap::new(), attributes: Vec::new(), attr_types: HashMap::new() };
                 self.classes.insert(name.clone(), ci.clone());
                 let npos = self.name_pos_of(*pos, name);
                 self.add_symbol(scope_id, Symbol {
@@ -374,8 +376,13 @@ impl Builder {
                 if let Expr::Var(vname, _) = target {
                     if vname == "esse" {
                         if let Some(cn) = self.cur_class.clone() {
+                            // Tipo do campo pela atribuição (ex.: construtor
+                            // `esse.__loads = Pilha()`) — é o que faz
+                            // `esse.__loads.` completar os membros de Pilha.
+                            let t_attr = self.infer_value_type(value, scope_id);
                             if let Some(ci) = self.classes.get_mut(&cn) {
                                 if !ci.attributes.contains(name) { ci.attributes.push(name.clone()); }
+                                if let Some(t) = t_attr { ci.attr_types.insert(name.clone(), t); }
                             }
                         }
                     }

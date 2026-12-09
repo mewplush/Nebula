@@ -84,6 +84,9 @@ pub struct ClassInfo {
     pub parent: Option<String>,
     pub methods: HashMap<String, Symbol>,
     pub attributes: Vec<String>,
+    /// Tipo inferido/anotado de cada atributo (para `esse.campo.` e
+    /// `obj.campo.` resolverem a classe do campo no completion).
+    pub attr_types: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]

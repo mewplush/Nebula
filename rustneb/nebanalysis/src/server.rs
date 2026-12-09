@@ -1003,7 +1003,13 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         !depois.contains(')') && !depois.contains('(') && !depois.contains("=>")
     }).unwrap_or(false);
     let type_ctx = em_anotacao && (prefix.trim_start().starts_with("declarar") || prefix.contains("usando (") || prefix.contains('('));
-    let arrow_ctx = prefix.trim_end().ends_with("->") || prefix.rfind("->").map(|i| !prefix[i..].contains('\n')).unwrap_or(false) && prefix.contains("->");
+    // `->` só é contexto de tipo se nenhum `=>` vier depois dele na linha:
+    // em `funcao add(...) -> nulo => esse.__loads.` o cursor está no CORPO
+    // (expressão), e o completion tem de ser de membros, não de tipos.
+    let arrow_ctx = prefix.trim_end().ends_with("->") || match prefix.rfind("->") {
+        Some(i) => !prefix[i..].contains("=>"),
+        None => false,
+    };
     let extende_ctx = find_word(&prefix, "extende").is_some();
     if type_ctx || arrow_ctx || extende_ctx {
         let word = word_before(&prefix, prefix.chars().count()).0;
@@ -1234,6 +1240,30 @@ fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::S
     Some(cur)
 }
 
+fn lookup_class_symbol(analysis: &crate::Analysis, name: &str) -> Option<crate::model::Symbol> {
+    analysis.definitions.iter().find(|s| s.name == name && s.kind == crate::model::SymbolKind::Class).cloned()
+        .or_else(|| analysis.modules.values().find_map(|idx| idx.symbols.get(name).cloned().filter(|s| s.kind == crate::model::SymbolKind::Class)))
+}
+
+/// Membros da classe de um campo: resolve o tipo registrado do atributo
+/// (`attr_types`, subindo pela herança) e lista os membros dessa classe.
+fn field_member_items(analysis: &crate::Analysis, class_name: &str, field: &str) -> Option<Vec<Value>> {
+    let mut cur = lookup_class_symbol(analysis, class_name)?;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 64 { return None; }
+        let ci = cur.class_info.clone()?;
+        if let Some(ft) = ci.attr_types.get(field) {
+            let ft = type_class_candidate(ft);
+            let fsym = lookup_class_symbol(analysis, ft)?;
+            return Some(class_member_items(&analysis.modules, analysis, &fsym, true, false));
+        }
+        let parent = ci.parent.clone()?;
+        cur = lookup_class_symbol(analysis, &parent)?;
+    }
+}
+
 fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<Value> {
     if chain.is_empty() { return Vec::new(); }
     // Cadeia com chamada no meio/fim: resolve pelo tipo de retorno.
@@ -1325,6 +1355,20 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
             } else { Vec::new() }
         }
         _ => {
+            if chain.len() == 2 {
+                // `esse.campo.` / `obj.campo.`: membros da classe do campo
+                // (tipo vem de attr_types, registrado pelo walk a partir de
+                // `declarar campo` e de `esse.campo = ...` no construtor).
+                let base_ty: Option<String> = if first == "esse" {
+                    scope.and_then(|sc| method_class_of(analysis, sc))
+                } else {
+                    sym.ty.clone().or_else(|| sym.annotation.clone()).as_deref().map(|t| type_class_candidate(t).to_string())
+                };
+                if let Some(bt) = base_ty {
+                    if let Some(items) = field_member_items(analysis, &bt, &chain[1]) { return items; }
+                }
+                return Vec::new();
+            }
             if chain.len() > 1 { return Vec::new(); }
             if first == "esse" {
                 if let Some(sc) = scope {
@@ -1729,15 +1773,22 @@ fn member_markdown(analysis: &crate::Analysis, line0: usize, col_cp: usize, base
 }
 
 fn method_class_of(analysis: &crate::Analysis, scope: &crate::model::Scope) -> Option<String> {
-    // o escopo de função de método guarda owner nos símbolos? walk.rs
-    // registra class_name só no escopo da classe; o método tem owner_class.
-    for sym in &analysis.definitions {
-        if sym.kind == crate::model::SymbolKind::Method && sym.scope_id == scope.id {
-            return sym.owner_class.clone();
+    // O símbolo do método é registrado no escopo da CLASSE (scope_id do
+    // pai), enquanto o cursor está no escopo da FUNÇÃO (filho dele, com o
+    // mesmo nome). Casar scope_id == id da função nunca funcionava.
+    let mut sc = Some(scope);
+    while let Some(s) = sc {
+        if s.kind == crate::model::ScopeKind::Function {
+            if let Some(pid) = s.parent {
+                for sym in &analysis.definitions {
+                    if sym.kind == crate::model::SymbolKind::Method && sym.scope_id == pid && sym.name == s.name {
+                        return sym.owner_class.clone();
+                    }
+                }
+            }
         }
+        sc = s.parent.and_then(|pid| analysis.scopes.iter().find(|x| x.id == pid));
     }
-    // fallback: procurar um método cujo corpo contém o escopo (aprox. pelo nome do escopo)
-    let _ = analysis;
     None
 }
 
@@ -2162,6 +2213,49 @@ mod tests {
         let labels = labels_completion(&mut server, &mut out, 3, 3, 4);
         assert!(labels.iter().any(|s| s == "metodo_real"), "rng. sem membros: {:?}", labels);
         assert!(!labels.iter().any(|s| s == "_privado" || s == "construtor" || s == "tmp" || s == "__estado"), "rng. com vazamentos: {:?}", labels);
+        match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn member_completion_via_esse_field() {
+        // Regressão (print do usuário): `esse.__loads.` numa linha
+        // `funcao add(esse) -> nulo => esse.__loads.` listava exports de
+        // módulos (colecoes.Pilha...) em vez dos membros de Pilha — o
+        // `->` da assinatura disparava contexto-de-tipo e o campo não
+        // tinha tipo registrado.
+        let dir = std::env::temp_dir().join(format!("neb_lsp_field_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("stdlib")).unwrap();
+        std::fs::write(dir.join("stdlib/pilha.neb"),
+            "classe Pilha\n  construtor(esse)\n    esse.__itens = []\n  fim\n  funcao empilhar usando (esse, x) -> nulo\n    esse.__itens.colocar(x)\n  fim\n  funcao tamanho usando (esse) -> inteiro => tamanho(esse.__itens)\nfim\n").unwrap();
+        let texto = "de pilha importar Pilha\nclasse ProcessManager\n  declarar __loads\n  construtor(esse)\n    esse.__loads = Pilha()\n  fim\n  funcao add(esse) -> nulo => esse.__loads.\nfim\n";
+        std::fs::write(dir.join("main.neb"), texto).unwrap();
+        let _env_guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = std::env::var_os("NEB_STDLIB");
+        std::env::set_var("NEB_STDLIB", dir.join("stdlib"));
+        let uri_of = |p: &std::path::Path| format!("file:///{}", p.display().to_string().replace('\\', "/"));
+        let main_uri = uri_of(&dir.join("main.neb"));
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":main_uri,"languageId":"nebula","version":1,"text":texto}}}), &mut out);
+        // linha 6 (funcao add...): cursor logo após `esse.__loads.` (col 43)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":main_uri},"position":{"line":6,"character":43}}}), &mut out);
+        let mut found: Option<Vec<String>> = None;
+        for m in &out {
+            let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+            if let Ok(v) = serde_json::from_str::<Value>(body) {
+                if v.get("id").and_then(|i| i.as_u64()) == Some(2) {
+                    found = Some(v["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect());
+                }
+            }
+        }
+        let labels = found.expect("resposta completion");
+        assert!(labels.iter().any(|s| s == "empilhar") && labels.iter().any(|s| s == "tamanho"), "membros de Pilha ausentes: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "__itens" || s == "construtor"), "vazamentos em esse.__loads.: {:?}", labels);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
     }
