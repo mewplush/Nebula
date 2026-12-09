@@ -1264,31 +1264,32 @@ fn scope_chain_classes(analysis: &crate::Analysis, scope: Option<&crate::model::
 
 /// Resolve cadeias com chamadas (`Instante.agora().d`, `obj.metodo().x`):
 /// segue o tipo de retorno de cada chamada até a classe final.
-fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::Scope>, chain: &[String]) -> Option<crate::model::Symbol> {
+/// Resolve cadeia com chamadas (`f.ler().`, `Instante.agora().d`) pelo
+/// nome do tipo final — que pode ser embutido (`texto`, `lista`, ...),
+/// caso em que NÃO há símbolo de classe (o chamador mapeia p/ builtin).
+fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::Scope>, chain: &[String]) -> Option<String> {
     let first = &chain[0];
-    let mut cur: crate::model::Symbol = if first == "esse" {
+    let mut cur_name: String = if first == "esse" {
         let sc = scope?;
-        let cn = method_class_of(analysis, sc)?;
-        find_class_symbol(analysis, &cn)?
+        method_class_of(analysis, sc)?
     } else if let Some(sym) = lookup_in_scope(analysis, scope, first) {
         if sym.kind == crate::model::SymbolKind::Class {
-            // O clone do escopo não recebe o class_info do post-pass do
-            // walk (só `definitions` recebe) — busca a versão completa.
-            find_class_symbol(analysis, &sym.name).unwrap_or_else(|| sym.clone())
+            sym.name.clone()
         } else {
             let ty = sym.ty.clone().or_else(|| sym.annotation.clone())?;
-            find_class_symbol(analysis, type_class_candidate(&ty))?
+            type_class_candidate(&ty).to_string()
         }
     } else {
-        find_class_symbol(analysis, first)?
+        first.clone()
     };
     for seg in &chain[1..] {
         let is_call = seg.contains('(');
         let name = seg.split('(').next().unwrap_or("").trim();
         if name.is_empty() { return None; }
+        if !is_call { return None; }
         // método (com herança) na classe corrente
         let mut found: Option<crate::model::Symbol> = None;
-        let mut c = cur.clone();
+        let mut c = find_class_symbol(analysis, &cur_name)?;
         for _ in 0..64 {
             let ci = c.class_info.clone()?;
             if let Some(m) = ci.methods.get(name) { found = Some(m.clone()); break; }
@@ -1296,16 +1297,14 @@ fn resolve_call_chain(analysis: &crate::Analysis, scope: Option<&crate::model::S
             c = find_class_symbol(analysis, &parent)?;
         }
         let m = found?;
-        if !is_call { return None; }
-        let next_name = match &m.return_type {
+        cur_name = match &m.return_type {
             Some(r) => type_class_candidate(r).to_string(),
             None => {
-                if name == "construtor" || name == "principal" { cur.name.clone() } else { return None; }
+                if name == "construtor" || name == "principal" { cur_name.clone() } else { return None; }
             }
         };
-        cur = find_class_symbol(analysis, &next_name)?;
     }
-    Some(cur)
+    Some(cur_name)
 }
 
 /// Tipo registrado de um atributo (subindo pela herança), como nome de classe.
@@ -1343,8 +1342,18 @@ fn member_items(chain: &[String], analysis: &crate::Analysis, scope: Option<&cra
     if chain.is_empty() { return Vec::new(); }
     // Cadeia com chamada no meio/fim: resolve pelo tipo de retorno.
     if chain.len() > 1 && chain[1..].iter().any(|s| s.contains('(')) {
-        if let Some(class_sym) = resolve_call_chain(analysis, scope, chain) {
-            return class_member_items(&analysis.modules, analysis, &class_sym, true, false);
+        if let Some(type_name) = resolve_call_chain(analysis, scope, chain) {
+            match type_name.as_str() {
+                "lista" => return builtin_member_items(Some("list")),
+                "texto" | "string" => return builtin_member_items(Some("string")),
+                "dicionário" => return builtin_member_items(Some("dict")),
+                "inteiro" | "real" | "número" | "numero" | "booleano" | "nulo" => return Vec::new(),
+                _ => {
+                    if let Some(csym) = find_class_symbol(analysis, &type_name) {
+                        return class_member_items(&analysis.modules, analysis, &csym, true, false);
+                    }
+                }
+            }
         }
         return builtin_member_items(None);
     }
@@ -2561,6 +2570,36 @@ mod tests {
         let r = find_resp(&out, 3);
         let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
         assert!(h.contains("Caminho"), "hover file sem tipo: {}", h);
+    }
+
+    #[test]
+    fn completion_after_call_returning_texto() {
+        // Regressão (print do usuário): `f.ler().` (retorno texto) listava
+        // membros genéricos de lista/dicionário/texto — a resolução da
+        // cadeia exigia CLASSE para o tipo final e desistia em `texto`.
+        let src = "classe Arquivo\n  funcao ler(esse) -> texto => \"x\"\nfim\nfuncao f()\n  declarar arq = Arquivo()\n  arq.ler().\nfim\n";
+        let uri = "file:///C:/teste_cadeia_texto.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 5: `  arq.ler().` — cursor DEPOIS do ponto final (col 12)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":12}}}), &mut out);
+        let r = find_resp(&out, 2);
+        let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
+        assert!(labels.iter().any(|s| s == "maiusculo") && labels.iter().any(|s| s == "limpar"), "membros de texto ausentes: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "colocar" || s == "apagar"), "membros de lista/dict vazaram: {:?}", labels);
     }
 
     #[test]
