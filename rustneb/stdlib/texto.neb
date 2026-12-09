@@ -1,7 +1,7 @@
 # neblib 0.1.0 — texto: operações sobre strings (Tier 1, desde 0.1.0)
 # Classe utilitária: métodos sem `esse` são estáticos, chamados na classe
 # (ex.: Texto.dividir(s, ",")). O núcleo é nativo (nebrt); este módulo é a
-# camada pública em Nebula (STYLE.md §7/§10).
+# camada pública em Nebula (docs/DESIGN.md §1).
 
 # Operações sobre textos (statico). Use Texto.maiusculo(s) ou o método da string s.maiusculo.
 classe Texto

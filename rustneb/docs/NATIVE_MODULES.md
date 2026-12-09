@@ -1,8 +1,10 @@
 # Desenho da interface de módulos nativos (Stage 10.0)
 
-Estado atual verificado no código + proposta. **Nada disto está
-implementado** — é o desenho a aprovar antes do 10.1. Violações ao desenho
-exigem atualizar este arquivo no mesmo commit.
+Desenho da fronteira nativo×Nebula, implementado no Stage 10/11
+(specs, erros tipados, objetos opacos) e ainda vigente para os itens
+adiados (`Bytes`/`Processo` como opacos). Violações ao desenho exigem
+atualizar este arquivo no mesmo commit. Convenções de escrita:
+`DESIGN.md`.
 
 ## 1. Estado atual (fatos)
 
@@ -26,7 +28,7 @@ exigem atualizar este arquivo no mesmo commit.
 - `Value` usa `Rc`/`RefCell` em toda parte (listas, dicts, closures,
   instâncias, `NativeClosure.captures` como `*mut TValue`): **nada é
   `Send`/`Sync`**. Funções `Native` não podem capturar estado que atravesse
-  threads (ver `CONCURRENCY.md`).
+  threads (concorrência é trabalho adiado — ver `stdlib/STATUS.md`).
 - Não existe objeto opaco nativo: `member_get_value`, `binop_values`,
   indexação e `IterInit` só conhecem os tipos da linguagem; instâncias não
   têm sobrecarga de operadores em nenhum motor.
@@ -62,7 +64,7 @@ pub struct NativeFn { pub spec: &'static NativeSpec,
   depende de nebrt) — fim das três listas manuais (§6).
 - Funções variádicas (`falar`, `formatar`) declaram `max_args = usize::MAX`
   e fazem a própria validação de conteúdo; aridade mínima é checada pelo
-  invólucro `NativeFn::call`, produzindo a mensagem padrão de `STYLE.md §3`.
+  invólucro `NativeFn::call`, produzindo a mensagem padrão de `DESIGN.md` §6.
 
 **Q5 (decisão antes de 10.1):** trocar o payload de `Value::Native` (acima)
 ou manter `Rc<dyn Fn>` e guardar specs num mapa `nome -> spec` paralelo no
@@ -80,7 +82,7 @@ pub enum NativeError {
 
 - `Typed.name` preenche `NebError.name`; `error_to_value`
   (`nebrt/src/ops.rs:330`) já expõe `e.name` como `tipo` — zero mudança no
-  dict. Nomes iniciais conforme `STYLE.md §3` (`Erro de Arquivo` etc.).
+  dict. Nomes iniciais conforme `DESIGN.md` §6 (`Erro de Arquivo` etc.).
 - Helpers de extração padronizados (substituem os `a_str`/`a_int` locais com
   mensagens inconsistentes): `arg_str(args,i)`, `arg_int`, `arg_float`,
   `arg_list`, `arg_dict`, `arg_func`, `arg_bool`, todos com mensagem
@@ -171,7 +173,7 @@ confirmar essa precedência ou preferir nativo sempre.
 ## 7. Restrições que valem para qualquer módulo novo
 
 1. Sem dependência C/link/external tool; crate nova só pura-Rust, justificada
-   em uma linha no PR, Windows + Linux/macOS (ver `STDLIB_AUDIT.md §5`).
+   em uma linha no PR, Windows + Linux/macOS (ver `DESIGN.md` §8).
 2. Nenhum estado global mutável fora de thread-locals já existentes;
    caches devem ser por `Env`/módulo (testes rodam motores em paralelo).
 3. Toda função pública tem spec completa antes do merge (sem spec = sem

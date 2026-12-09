@@ -27,8 +27,9 @@
 - 9.7 extensão VS Code (cliente `neb lsp`, gramática gerada da tabela
   do lexer com drift test, `.vsix` empacotado; run em VS Code real
   **não** executado aqui — checklist manual no README da extensão).
-- 9.8 docs EDITORS.md (Neovim/Helix/Sublime) + `neb_installer.iss`.
-- 9.9 `docs/LANGUAGE_CHANGE_CHECKLIST.md` + CI com drift/bootstrap.
+- 9.8 docs de editores (Neovim/Helix/Sublime; removidos na limpeza de
+  `docs/` de 2026-12-08, histórico do git) + `neb_installer.iss`.
+- 9.9 checklist de mudança de linguagem (idem) + CI com drift/bootstrap.
 
 ## Próximo
 
@@ -52,7 +53,7 @@
   falso (NEB402 + NEB101) num programa válido. Linter registra o `esse`
   implícito no escopo do método.
 - Tipos `tupla`/`mesa`/uniões do pyneb não existem no rustneb:
-  adaptar NEB301–306 (ver `LSP_DIFFERENCES.md` quando implementado).
+  adaptar NEB301–306 (diferenças intencionais comentadas no `lint.rs`).
 
 ## Bugs/limitações conhecidos
 

@@ -1,14 +1,16 @@
 # TL;DR — biblioteca padrão (Stage 10)
 
-Estado em 2026-12-08. Auditoria completa: `../docs/STDLIB_AUDIT.md`.
-Regras de estilo: `../docs/STYLE.md`. Desenho nativo: `../docs/NATIVE_MODULES.md`.
-Concorrência: `../docs/CONCURRENCY.md`.
+Estado em 2026-12-08. Regras de estilo (normativo): `../docs/DESIGN.md`.
+Desenho nativo: `../docs/NATIVE_MODULES.md`. Aprendizado/tutorial:
+`../docs/TUTORIAL.md`; builtins: `../docs/BUILTINS.md` (gerado das specs).
+Os documentos de auditoria/desenho dos estágios 9–11 foram removidos de
+`docs/` na limpeza de 2026-12-08 e vivem no histórico do git.
 
 - **Sub-estágio atual:** **Stage 11 completo** (11.1 `matrizd`, 11.2
   `janela` Win32/opacos, 11.3 `jogo`, projetos finais em `projetos/` na
   branch `projects/aceite`, tipagem completa da stdlib, LSP com cadeias
-  de chamadas e specs de nativos). Decisões D1–D8 aprovadas conforme
-  `docs/STAGE11_DESIGN.md`.
+  de chamadas e specs de nativos). Decisões D1–D8 do desenho do Stage 11
+  estão no histórico do git (`docs/STAGE11_DESIGN.md` removido na limpeza).
 - `stdlib/` tem 20+ módulos (ver Concluído). Os globais nativos seguem
   como núcleo/compatibilidade sob as classes utilitárias.
 
@@ -27,13 +29,13 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
 
 ## Concluído
 
-- Stage 10.0: `docs/STDLIB_AUDIT.md` (inventário rustneb × pyneb, lacunas
-  por tier), `docs/STYLE.md`, `docs/NATIVE_MODULES.md`,
-  `docs/CONCURRENCY.md`, este `STATUS.md`.
+- Stage 10.0: auditoria rustneb × pyneb, guia de estilo (hoje fundido em
+  `docs/DESIGN.md`), `docs/NATIVE_MODULES.md`, análise de concorrência
+  (histórico do git), este `STATUS.md`.
 - Baseline prévia: suíte completa verde em 2026-12-08 (antes dos docs) e
   bootstrap S2 == S3 verificado no Stage 9; re-verificação na entrega do 10.0.
 - Métodos estáticos por convenção (sem `esse` = estático, chamado na
-  classe) nos três motores + nebforge (`vm.neb`); ver `STYLE.md` §10.
+  classe) nos três motores + nebforge (`vm.neb`); ver `docs/DESIGN.md` §1/§7.
 - `texto` (10.1): classe `Texto` em `stdlib/texto.neb` sobre os nativos
   existentes + `repetir`/`preencher`/`preencher_esquerda`/`contar` novos.
   Golden `tests/test_stdlib_texto.*` nos três motores.
@@ -97,7 +99,7 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
 - Métodos inconsistentes hoje: `lista.tamanho` é callable, `texto.tamanho`
   é valor; `mapear`/`filtrar` só existem como caso especial de lowering,
   não como membros; `todos`/`algum`/`reduzir`/`agrupar`/`dict.itens` não
-  existem. Tudo inventariado na auditoria §1.2 — padronizar é trabalho do
+  existem. Tudo inventariado na auditoria do Stage 10.0 (histórico do git) — padronizar é trabalho do
   10.1 (`colecoes`), com testes de compatibilidade.
 
 ## Dores de linguagem que limitam a stdlib
@@ -111,7 +113,7 @@ padrão espelhando o teste de deriva da gramática do Stage 9.
 - Overflow de `i64` é erro de runtime; `e`/`ou` retornam operandos;
   anotações além de `inteiro` são ignoradas em runtime.
 - `Value` todo em `Rc`/`RefCell`: nenhuma API pode prometer thread-safety
-  hoje (ver `CONCURRENCY.md`).
+  hoje (concorrência é trabalho adiado, sem desenho vigente).
 - Código em Nebula da stdlib precisa passar pelo nebforge (S2 == S3):
   nada de recurso só-interpretador nos arquivos de `stdlib/`.
 - Footgun de ambiente: um `neb.exe` antigo (pré-LSP) na raiz de `rustneb/`

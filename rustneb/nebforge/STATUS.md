@@ -54,7 +54,7 @@
 1. **8.7**: trusting-trust (auditoria do seed), seed versionado,
    `BOOTSTRAP.md`, CI.
 2. **Stage 9** (autorizado): LSP/linter/extensão VS Code (9.0–9.9),
-   com `docs/LSP_DIFFERENCES.md` e `lsp/STATUS.md`.
+   com `lsp/STATUS.md`.
 
 ## Questões abertas (aguardando decisão)
 
