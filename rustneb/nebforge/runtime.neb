@@ -41,3 +41,32 @@ funcao _rt_imprimir_inteiro(v, quebra)
     falar("")
   fim
 fim
+
+# Imprime float com 6 casas decimais. O parametro x chega em XMM0
+# (convencao especial do codegen p/ esta funcao: ver ids_param_xmm).
+funcao _rt_imprimir_float(x, quebra)
+  declarar sinal = 0
+  declarar a = x
+  se a < 0 entao
+    sinal = 1
+    a = -a
+  fim
+  declarar parte = inteiro(a)
+  se sinal == 1 entao
+    escrever("-")
+  fim
+  _rt_imprimir_inteiro(parte, 0)
+  escrever(".")
+  declarar fr = a - parte
+  declarar casas = 0
+  enquanto casas < 6 faca
+    fr = fr * 10
+    declarar dig = inteiro(fr)
+    _rt_imprimir_inteiro(dig, 0)
+    fr = fr - dig
+    casas = casas + 1
+  fim
+  se quebra == 1 entao
+    falar("")
+  fim
+fim

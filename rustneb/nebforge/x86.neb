@@ -31,6 +31,8 @@ declarar constante CC_LE = 14
 declarar constante CC_GE = 13
 declarar constante CC_L = 12
 declarar constante CC_G = 15
+declarar constante CC_A = 7
+declarar constante CC_BE = 6
 
 classe CodificadorX86
   declarar buf: lista = []
@@ -387,6 +389,83 @@ classe CodificadorX86
     se bit_e(base, 7) == 4 entao
       esse.byte(36)
     fim
+    retornar esse
+  fim
+
+  # MOVSD xmm, [rbp+disp32] (F2 0F 10 /r mod=10 rm=rbp).
+  funcao movsd_casa usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.byte(242)
+    se dst >= 8 entao
+      esse.byte(68)
+    fim
+    esse.byte(15)
+    esse.byte(16)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOVSD [rbp+disp32], xmm (F2 0F 11 /r mod=10 rm=rbp).
+  funcao guardar_movsd_casa usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    se src >= 8 entao
+      esse.byte(68)
+    fim
+    esse.byte(15)
+    esse.byte(17)
+    esse.modrm(2, src, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # ADDSD/SUBSD/MULSD/DIVSD xmm, xmm (F2 0F 58/59/5C/5F).
+  funcao opsd usando (esse, opcode: inteiro, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(0, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(opcode)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # COMISD xmm1, xmm2 (66 0F 2F /r: reg=a, rm=b).
+  funcao comisd_rr usando (esse, a: inteiro, b: inteiro) -> CodificadorX86
+    esse.byte(102)
+    esse.rex(0, inteiro(a >= 8), 0, inteiro(b >= 8))
+    esse.byte(15)
+    esse.byte(47)
+    esse.modrm(3, a, b)
+    retornar esse
+  fim
+
+  # CVTTSD2SI r64, xmm (F2 REX.W 0F 2C /r: reg=int, rm=xmm; trunca).
+  funcao cvttsd2si_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(44)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # CVTSI2SD xmm, [rbp+disp32] (F2 REX.W 0F 2A /r mod=10 rm=rbp).
+  funcao cvtsi2sd_casa usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(15)
+    esse.byte(42)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # XORPD xmm, xmm (66 0F EF).
+  funcao xorpd_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(102)
+    esse.rex(0, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(239)
+    esse.modrm(3, dst, src)
     retornar esse
   fim
 

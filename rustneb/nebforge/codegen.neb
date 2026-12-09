@@ -10,7 +10,7 @@
 # Fora do subconjunto (float, dicionario, closures/capturas, metodos,
 # try, texto dinamico nao-constante) => erro explicito "12.3".
 
-de x86 importar CodificadorX86, RAX, RBX, RCX, RDX, RSP, RBP, R8, R9, R10, R11, RDI, RSI, CC_E, CC_NE, CC_AE, CC_LE, CC_GE, CC_L, CC_G
+de x86 importar CodificadorX86, RAX, RBX, RCX, RDX, RSP, RBP, R8, R9, R10, R11, RDI, RSI, CC_E, CC_NE, CC_AE, CC_LE, CC_GE, CC_L, CC_G, CC_A, CC_BE, CC_B
 de pe importar MontadorPE
 de formato importar MontadorNeutro
 
@@ -45,8 +45,45 @@ funcao _utf8(s)
   retornar out
 fim
 
+# Bits IEEE754 (u64 como inteiro) de um literal float do programa-alvo.
+# Subnormais/inf/nan nao tratados (literais>1e308 nao suportados).
+funcao _bits_float(v) -> inteiro
+  declarar sinal = 0
+  declarar x = v
+  se x < 0 entao
+    sinal = 1
+    x = -x
+  fim
+  se x == 0 entao
+    retornar deslocar_esquerda(sinal, 63)
+  fim
+  declarar expoente = 0
+  enquanto x >= 2 faca
+    x = x / 2
+    expoente = expoente + 1
+  fim
+  enquanto x < 1 faca
+    x = x * 2
+    expoente = expoente - 1
+  fim
+  declarar exp = expoente + 1023
+  declarar frac = x - 1
+  declarar mant = 0.0
+  declarar bp = 0
+  enquanto bp < 52 faca
+    frac = frac * 2
+    mant = mant * 2
+    se frac >= 1 entao
+      mant = mant + 1
+      frac = frac - 1
+    fim
+    bp = bp + 1
+  fim
+  retornar deslocar_esquerda(sinal, 63) + deslocar_esquerda(exp, 52) + inteiro(mant)
+fim
+
 funcao _eh_builtin(nome)
-  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho" ou nome == "_rt_escrever_pedaco"
+  retornar nome == "falar" ou nome == "escrever" ou nome == "tamanho" ou nome == "_rt_escrever_pedaco" ou nome == "inteiro"
 fim
 
 classe GeradorNativo
@@ -72,6 +109,8 @@ classe GeradorNativo
   declarar off_printint: inteiro = -1
   declarar id_rt_printint: inteiro = -1
   declarar id_rt_escrever_texto: inteiro = -1
+  declarar id_rt_imprimir_float: inteiro = -1
+  declarar ids_param_xmm: lista = []
   declarar usa_runtime: booleano = falso
 
   construtor(esse)
@@ -106,6 +145,11 @@ classe GeradorNativo
     declarar cs = {}
     declarar scs = {}
     declarar rb = {}
+    declarar fl = {}
+    declarar sfl = {}
+    se contem(esse.ids_param_xmm, fi) entao
+      sfl["0"] = verdadeiro
+    fim
     declarar fn = esse.funcs[fi]
     declarar volta = 0
     enquanto volta < 16 faca
@@ -116,14 +160,27 @@ classe GeradorNativo
             se tamanho(ins.capture_srcs) == 0 entao
               rf[texto(ins.dst)] = ins.func
             fim
+          senao se ins.t == "ConstFloat" entao
+            fl[texto(ins.dst)] = verdadeiro
           senao se ins.t == "ConstStr" entao
             cs[texto(ins.dst)] = ins.val
+          senao se ins.t == "Binary" entao
+            se contem(chaves(fl), texto(ins.l)) ou contem(chaves(fl), texto(ins.r)) entao
+              fl[texto(ins.dst)] = verdadeiro
+            fim
+          senao se ins.t == "Unary" entao
+            se contem(chaves(fl), texto(ins.src)) entao
+              fl[texto(ins.dst)] = verdadeiro
+            fim
           senao se ins.t == "Copy" entao
             se contem(chaves(rf), texto(ins.src)) entao
               rf[texto(ins.dst)] = rf[texto(ins.src)]
             fim
             se contem(chaves(cs), texto(ins.src)) entao
               cs[texto(ins.dst)] = cs[texto(ins.src)]
+            fim
+            se contem(chaves(fl), texto(ins.src)) entao
+              fl[texto(ins.dst)] = verdadeiro
             fim
             se contem(chaves(rb), texto(ins.src)) entao
               rb[texto(ins.dst)] = rb[texto(ins.src)]
@@ -134,6 +191,9 @@ classe GeradorNativo
             fim
             se contem(chaves(scs), texto(ins.slot)) entao
               cs[texto(ins.dst)] = scs[texto(ins.slot)]
+            fim
+            se contem(chaves(sfl), texto(ins.slot)) entao
+              fl[texto(ins.dst)] = verdadeiro
             fim
           senao se ins.t == "LoadGlobal" entao
             se contem(chaves(esse.global_funcs), ins.name) entao
@@ -149,6 +209,9 @@ classe GeradorNativo
             se contem(chaves(cs), texto(ins.src)) entao
               scs[texto(ins.slot)] = cs[texto(ins.src)]
             fim
+            se contem(chaves(fl), texto(ins.src)) entao
+              sfl[texto(ins.slot)] = verdadeiro
+            fim
           senao se ins.t == "DeclGlobal" ou ins.t == "StoreGlobal" entao
             se coletar_globais e contem(chaves(rf), texto(ins.src)) entao
               esse.global_funcs[ins.name] = rf[texto(ins.src)]
@@ -157,7 +220,7 @@ classe GeradorNativo
         fim
       fim
     fim
-    retornar {regfunc: rf, slotfunc: sf, conststr: cs, regbuiltin: rb}
+    retornar {regfunc: rf, slotfunc: sf, conststr: cs, regbuiltin: rb, flutuantes: fl}
   fim
 
   funcao preparar usando (esse, modulo: dicionário) -> nulo
@@ -232,6 +295,14 @@ classe GeradorNativo
       fim
       si = si + 1
     fim
+    esse.ids_param_xmm = []
+    declarar kx = 0
+    enquanto kx < nf faca
+      se esse.funcs[kx].name == "_rt_imprimir_float" entao
+        esse.ids_param_xmm.colocar(kx)
+      fim
+      kx = kx + 1
+    fim
     esse.analises = []
     declarar kk = 0
     enquanto kk < nf faca
@@ -240,9 +311,52 @@ classe GeradorNativo
     fim
   fim
 
-  funcao emitir_binario usando (esse, ins: dicionário) -> nulo
+  funcao emitir_binario usando (esse, ins: dicionário, analise: dicionário) -> nulo
     declarar op = ins.op
     declarar dst = ins.dst
+    se contem(chaves(analise.flutuantes), texto(ins.l)) ou contem(chaves(analise.flutuantes), texto(ins.r)) entao
+      se contem(chaves(analise.flutuantes), texto(ins.l)) entao
+        esse.enc.movsd_casa(0, esse.disp_reg(ins.l))
+      senao
+        esse.enc.cvtsi2sd_casa(0, esse.disp_reg(ins.l))
+      fim
+      se contem(chaves(analise.flutuantes), texto(ins.r)) entao
+        esse.enc.movsd_casa(1, esse.disp_reg(ins.r))
+      senao
+        esse.enc.cvtsi2sd_casa(1, esse.disp_reg(ins.r))
+      fim
+      se op == "+" entao
+        esse.enc.opsd(88, 0, 1)
+      senao se op == "-" entao
+        esse.enc.opsd(92, 0, 1)
+      senao se op == "*" entao
+        esse.enc.opsd(89, 0, 1)
+      senao se op == "/" entao
+        esse.enc.opsd(94, 0, 1)
+      senao se op == "==" ou op == "!=" ou op == "<" ou op == ">" ou op == "<=" ou op == ">=" entao
+        declarar ccf = CC_E
+        se op == "!=" entao
+          ccf = CC_NE
+        senao se op == "<" entao
+          ccf = CC_B
+        senao se op == ">" entao
+          ccf = CC_A
+        senao se op == "<=" entao
+          ccf = CC_BE
+        senao se op == ">=" entao
+          ccf = CC_AE
+        fim
+        esse.enc.xor_rr(RAX, RAX)
+        esse.enc.comisd_rr(0, 1)
+        esse.enc.setcc(ccf, RAX)
+        esse.guardar_reg(dst, RAX)
+        retornar
+      senao
+        esse.erro("operador float '" + op + "'")
+      fim
+      esse.enc.guardar_movsd_casa(esse.disp_reg(dst), 0)
+      retornar
+    fim
     se op == "+" ou op == "-" ou op == "*" ou op == "/" ou op == "%" entao
       esse.carregar_reg(ins.l, RAX)
       esse.carregar_reg(ins.r, RCX)
@@ -318,6 +432,19 @@ classe GeradorNativo
       esse.guardar_reg(ins.dst, RAX)
       retornar
     fim
+    se nome == "inteiro" entao
+      se tamanho(ins.args) != 1 entao
+        esse.erro("inteiro() com != 1 argumento")
+      fim
+      se contem(chaves(analise.flutuantes), texto(ins.args[0])) entao
+        esse.enc.movsd_casa(0, esse.disp_reg(ins.args[0]))
+        esse.enc.cvttsd2si_rr(RAX, 0)
+      senao
+        esse.carregar_reg(ins.args[0], RAX)
+      fim
+      esse.guardar_reg(ins.dst, RAX)
+      retornar
+    fim
     se nome == "tamanho" entao
       se tamanho(ins.args) != 1 entao
         esse.erro("tamanho() com != 1 argumento")
@@ -359,6 +486,18 @@ classe GeradorNativo
           esse.patches_rotulo.colocar([pc4, "escrever"])
         fim
       fim
+    senao se contem(chaves(analise.flutuantes), texto(a0)) entao
+      se nao esse.usa_runtime ou esse.id_rt_imprimir_float < 0 entao
+        esse.erro("falar(float) requer runtime.neb")
+      fim
+      declarar flag_fl = 0
+      se nome == "falar" entao
+        flag_fl = 1
+      fim
+      esse.enc.movsd_casa(0, esse.disp_reg(a0))
+      esse.enc.mov_ri32(RDX, flag_fl)
+      declarar pcf = esse.enc.call_rel32()
+      esse.patches_chamada.colocar([pcf, esse.id_rt_imprimir_float])
     senao
       declarar flag_nl = 0
       se nome == "falar" entao
@@ -398,6 +537,9 @@ classe GeradorNativo
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "ConstNull" entao
       esse.enc.mov_ri32(RAX, 0)
+      esse.guardar_reg(ins.dst, RAX)
+    senao se t == "ConstFloat" entao
+      esse.enc.mov_ri64(RAX, _bits_float(ins.val))
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "ConstStr" entao
       declarar pstr = esse.enc.lea_rip(RAX)
@@ -516,8 +658,20 @@ classe GeradorNativo
       esse.guardar_reg(ins.dst, RAX)
       esse.enc.patch_rel32(p_pulo, esse.enc.tamanho_bytes())
     senao se t == "Binary" entao
-      esse.emitir_binario(ins)
+      esse.emitir_binario(ins, analise)
     senao se t == "Unary" entao
+      se contem(chaves(analise.flutuantes), texto(ins.src)) entao
+        se ins.op != "neg" entao
+          esse.erro("operador unario float '" + ins.op + "'")
+        fim
+        esse.enc.movsd_casa(0, esse.disp_reg(ins.src))
+        esse.enc.mov_ri64(RAX, deslocar_esquerda(1, 63))
+        esse.enc.guardar_rbp(esse.disp_reg(ins.dst), RAX)
+        esse.enc.movsd_casa(1, esse.disp_reg(ins.dst))
+        esse.enc.xorpd_rr(0, 1)
+        esse.enc.guardar_movsd_casa(esse.disp_reg(ins.dst), 0)
+        retornar
+      fim
       esse.carregar_reg(ins.src, RAX)
       se ins.op == "neg" entao
         esse.enc.neg_rr(RAX)
@@ -597,7 +751,9 @@ classe GeradorNativo
     declarar npar = fn.param_count
     declarar ps = 0
     enquanto ps < npar faca
-      se ps == 0 entao
+      se ps == 0 e contem(esse.ids_param_xmm, fi) entao
+        esse.enc.guardar_movsd_casa(esse.disp_slot(0), 0)
+      senao se ps == 0 entao
         esse.enc.guardar_rbp(esse.disp_slot(0), RCX)
       senao se ps == 1 entao
         esse.enc.guardar_rbp(esse.disp_slot(1), RDX)
@@ -754,7 +910,7 @@ classe GeradorNativo
     fim
   fim
 
-  funcao gerar_binario usando (esse, modulo: dicionário, alvo_in: texto, mod_rt: dicionário) -> lista
+  funcao gerar_binario usando (esse, modulo: dicionário, alvo_in: texto, mod_rt: qualquer) -> lista
     esse.alvo = alvo_in
     declarar modulo_ef = modulo
     se mod_rt != nulo entao
@@ -765,6 +921,13 @@ classe GeradorNativo
         fr_id = fr_id + 1
       fim
       modulo_ef = {functions: fundidas, file: modulo.file}
+      # Globais-funcao do runtime: registra por nome nos indices fundidos.
+      esse.funcs = fundidas
+      declarar krt = tamanho(modulo.functions)
+      enquanto krt < tamanho(fundidas) faca
+        esse.global_funcs[fundidas[krt].name] = krt
+        krt = krt + 1
+      fim
     fim
     esse.preparar(modulo_ef)
     esse.usa_runtime = falso
@@ -775,6 +938,8 @@ classe GeradorNativo
           esse.id_rt_printint = kri
         senao se esse.funcs[kri].name == "_rt_escrever_texto" entao
           esse.id_rt_escrever_texto = kri
+        senao se esse.funcs[kri].name == "_rt_imprimir_float" entao
+          esse.id_rt_imprimir_float = kri
         fim
         kri = kri + 1
       fim
