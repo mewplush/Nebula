@@ -401,11 +401,30 @@ impl Builder {
             Stmt::ForEach { var, iter, body, pos, .. } => {
                 self.expr(iter, scope_id);
                 // Variável do laço é declarada implicitamente: símbolo para
-                // hover/completion dentro do corpo.
+                // hover/completion dentro do corpo. Tipo do ELEMENTO quando
+                // dá para saber (`lista[Process]` -> Process, texto -> texto):
+                // sem isto, `prc.` no corpo não resolvia membro nenhum.
+                let iter_ty: Option<String> = match iter {
+                    Expr::Var(name, _) => self.lookup_chain(name, scope_id)
+                        .and_then(|s| s.ty.clone().or(s.annotation)),
+                    _ => self.infer_value_type(iter, scope_id),
+                };
+                let elem_ty = iter_ty.as_deref().and_then(|t| {
+                    let t = t.trim().strip_suffix('?').unwrap_or(t.trim());
+                    if let Some(rest) = t.strip_prefix("lista[") {
+                        rest.strip_suffix(']').map(|inner| inner.trim().to_string())
+                    } else if t == "texto" {
+                        Some("texto".to_string())
+                    } else if t == "dicionário" {
+                        None // iteração entrega chaves; tipo da chave é desconhecido
+                    } else {
+                        None
+                    }
+                });
                 let npos = self.name_pos_of(*pos, var);
                 self.add_symbol(scope_id, Symbol {
                     name: var.clone(), kind: SymbolKind::Variable,
-                    ty: None, annotation: None,
+                    ty: elem_ty, annotation: None,
                     params: Vec::new(), has_defaults: Vec::new(), param_types: Vec::new(), doc: None, param_defaults: Vec::new(),
                     return_type: None, owner_class: self.cur_class.clone(), class_info: None,
                     line: npos.line, col: npos.col, scope_id,
@@ -484,14 +503,36 @@ impl Builder {
 }
 
 fn stmt_end_line(st: &Stmt) -> usize {
+    // Última linha OCUPADA pelo comando: compostos usam o fim recursivo do
+    // corpo (antes era pos.line = início, e o escopo da função "terminava"
+    // na linha do `para cada`/`se`, expulsando o cursor do corpo).
+    fn corpo_end(stmts: &[Stmt], fallback: usize) -> usize {
+        stmts.last().map(stmt_end_line).unwrap_or(fallback).max(fallback)
+    }
     match st {
         Stmt::Expr(e) => expr_line(e),
         Stmt::Decl { pos, .. } | Stmt::Assign { pos, .. } | Stmt::MemberAssign { pos, .. }
-        | Stmt::IndexAssign { pos, .. } | Stmt::If { pos, .. } | Stmt::While { pos, .. }
-        | Stmt::FuncDef { pos, .. } | Stmt::ClassDef { pos, .. } | Stmt::ForEach { pos, .. }
-        | Stmt::ForRange { pos, .. } | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. }
-        | Stmt::EnumDecl { pos, .. } | Stmt::Raise { pos, .. } | Stmt::TryCatch { pos, .. }
-        | Stmt::Switch { pos, .. } | Stmt::Error { pos, .. } => pos.line,
+        | Stmt::IndexAssign { pos, .. }
+        | Stmt::Import { pos, .. } | Stmt::Conferir { pos, .. }
+        | Stmt::EnumDecl { pos, .. } | Stmt::Raise { pos, .. }
+        | Stmt::Error { pos, .. } => pos.line,
+        Stmt::If { then_body, else_body, pos, .. } => {
+            corpo_end(then_body, pos.line).max(corpo_end(else_body, pos.line))
+        }
+        Stmt::While { body, pos, .. } | Stmt::ForEach { body, pos, .. } | Stmt::ForRange { body, pos, .. } => {
+            corpo_end(body, pos.line)
+        }
+        Stmt::FuncDef { body, pos, .. } => corpo_end(body, pos.line),
+        Stmt::ClassDef { methods, pos, .. } => corpo_end(methods, pos.line),
+        Stmt::TryCatch { try_body, catch_body, pos, .. } => {
+            corpo_end(try_body, pos.line).max(corpo_end(catch_body, pos.line))
+        }
+        Stmt::Switch { cases, default, pos, .. } => {
+            let mut end = pos.line;
+            for (_, body) in cases { end = end.max(corpo_end(body, pos.line)); }
+            if let Some(body) = default { end = end.max(corpo_end(body, pos.line)); }
+            end
+        }
         Stmt::Return(_, p) | Stmt::Break(p) | Stmt::Continue(p) => p.line,
         Stmt::Block(stmts) => stmts.last().map(stmt_end_line).unwrap_or(0),
     }

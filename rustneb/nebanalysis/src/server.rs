@@ -505,6 +505,21 @@ impl Server {
                 return Some((text.clone(), analysis.clone()));
             }
         }
+        // Com erro de sintaxe e sem last-good para a linha: tenta reparar
+        // (trunca no fim da linha do cursor + sufixos) para o hover ainda
+        // resolver símbolos definidos antes do erro.
+        {
+            let cur = self.documents.get(uri).cloned().unwrap_or_default();
+            let cur_lines: Vec<&str> = cur.split('\n').collect();
+            if line0 < cur_lines.len() {
+                let path = uri_to_path(uri).unwrap_or_else(|| uri.to_string());
+                let overlay = self.overlay();
+                let col = cur_lines[line0].chars().count();
+                if let Some(r) = Self::try_repair(&path, &cur, &overlay, line0, col) {
+                    return Some(r);
+                }
+            }
+        }
         self.analyses.get(uri).map(|a| (self.documents.get(uri).cloned().unwrap_or_default(), a.clone()))
     }
 
@@ -713,6 +728,36 @@ impl Server {
         std::fs::read_to_string(path).unwrap_or_default()
     }
 
+    /// Repara texto com erro de sintaxe na linha do cursor para fins de
+    /// análise (completion/hover): tenta completar a linha truncada no
+    /// cursor (`x`, `x então`) mantendo o resto do arquivo; se ainda não
+    /// parsear, trunca o arquivo no cursor e fecha blocos com `fim`.
+    /// Devolve o primeiro candidato sem NEB001.
+    fn try_repair(path: &str, text: &str, overlay: &Overlay, line0: usize, col_cp: usize) -> Option<(String, crate::Analysis)> {
+        let lines: Vec<&str> = text.split('\n').collect();
+        if line0 >= lines.len() { return None; }
+        let prefixo: String = lines[line0].chars().take(col_cp).collect();
+        let mut candidates: Vec<String> = Vec::new();
+        for suf in ["x", "x então"] {
+            let mut ls: Vec<String> = lines.iter().map(|s| s.to_string()).collect();
+            ls[line0] = format!("{}{}", prefixo, suf);
+            candidates.push(ls.join("\n"));
+        }
+        let mut head = String::new();
+        for l in &lines[..line0] { head.push_str(l); head.push('\n'); }
+        head.push_str(&prefixo);
+        for suf in ["x", "x então", "x então\nfim", "x\nfim\nfim\nfim", "x então\nfim\nfim\nfim", "x()\nfim\nfim\nfim\nfim"] {
+            candidates.push(format!("{}{}", head, suf));
+        }
+        for cand in candidates {
+            let a = analyze_text(path, &cand, overlay);
+            if !a.diagnostics.iter().any(|d| d.code == "NEB001") {
+                return Some((cand, a));
+            }
+        }
+        None
+    }
+
     fn on_completion(&mut self, params: &Value) -> Value {
         let uri = params.get("textDocument").and_then(|t| t.get("uri")).and_then(|v| v.as_str()).unwrap_or("").to_string();
         if !self.documents.contains_key(&uri) { return Value::Null; }
@@ -727,16 +772,9 @@ impl Server {
         let mut analysis = analyze_text(&path, &text, &overlay);
         let has_err = analysis.diagnostics.iter().any(|d| d.code == "NEB001");
         if has_err {
-            let mut ls: Vec<String> = text.split('\n').map(|s| s.to_string()).collect();
-            if line0 < ls.len() {
-                let prefixo: String = line_text.chars().take(col_cp).collect();
-                ls[line0] = format!("{}x", prefixo);
-                let repaired = ls.join("\n");
-                let a2 = analyze_text(&path, &repaired, &overlay);
-                if !a2.diagnostics.iter().any(|d| d.code == "NEB001") {
-                    analysis = a2;
-                    text = repaired;
-                }
+            if let Some((repaired, a2)) = Self::try_repair(&path, &text, &overlay, line0, col_cp) {
+                analysis = a2;
+                text = repaired;
             }
         }
         // Módulos disponíveis (stdlib/disco/overlay) + índice sob demanda
@@ -1091,6 +1129,10 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         let before = &prefix[..dot];
         let bchars: Vec<char> = before.chars().collect();
         let mut start = bchars.len();
+        // Espaço só continua a cadeia se estiver colado num '.' (`a .b`,
+        // `a. b`); espaço comum encerra (senão `se prc.` virava o segmento
+        // "se prc" e o ramo de membros nem disparava).
+        while start > 0 && bchars[start - 1] == ' ' { start -= 1; }
         let mut depth = 0i32;
         while start > 0 {
             let c = bchars[start - 1];
@@ -1103,8 +1145,12 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
                 start -= 1;
             } else if depth > 0 {
                 start -= 1;
-            } else if is_ident(c) || c == '.' || c == ' ' {
+            } else if is_ident(c) || c == '.' {
                 start -= 1;
+            } else if c == ' ' {
+                let mut j = start - 1;
+                while j > 0 && bchars[j - 1] == ' ' { j -= 1; }
+                if j > 0 && bchars[j - 1] == '.' { start = j; } else { break; }
             } else {
                 break;
             }
@@ -2395,6 +2441,42 @@ mod tests {
         // linha 4: `classe Filha extende ` — cursor no fim (pai vazio)
         let labels = labels_completion(&mut server, &mut out, 3, 4, 21);
         assert!(labels.iter().any(|s| s == "Porta"), "extende vazio sem classe local: {:?}", labels);
+    }
+
+    #[test]
+    fn completion_for_each_element_type() {
+        // Regressão (print do usuário): `se prc.` dentro de
+        // `para cada prc em reader` (reader: lista[Process]) listava
+        // globais em vez dos membros de Process — a variável do laço não
+        // tinha tipo e a extração da cadeia engolia o `se ` anterior.
+        let src = "classe Process\n  funcao id(esse) -> inteiro => 1\nfim\nfuncao __better_reader(id: numero, reader: lista[Process])\n  para cada prc em reader faca\n    se prc.\n  fim\nfim\n";
+        let uri = "file:///C:/teste_foreach.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 5: `    se prc.` — cursor no fim (depois do ponto, col 11)
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":2,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":11}}}), &mut out);
+        let r = find_resp(&out, 2);
+        let labels: Vec<String> = r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect();
+        assert!(labels.iter().any(|s| s == "id"), "membros de Process ausentes: {:?}", labels);
+        assert!(!labels.iter().any(|s| s == "__better_reader"), "globais vazaram no lugar de membros: {:?}", labels);
+        // hover sobre a variável do laço mostra o tipo do elemento
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":5,"character":9}}}), &mut out);
+        let r = find_resp(&out, 3);
+        let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
+        assert!(h.contains("Process"), "hover prc sem tipo: {}", h);
     }
 
     #[test]
