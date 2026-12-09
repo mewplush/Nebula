@@ -24,6 +24,7 @@ mensagem. "Não achei" devolve `-1`, `falso` ou `nulo` conforme a doc.
 | `escrever(valores...)` | Imprime sem quebra de linha. |
 | `escrever_erro(texto)` | Escreve texto na saída de erro, sem quebra de linha. |
 | `entrada() -> texto?` | Lê uma linha do stdin (sem a quebra); nulo no fim da entrada (EOF). |
+| `entrada_bytes(n) -> lista` | Lê até n bytes do stdin como lista de inteiros 0..255 (menos no EOF). |
 | `tipo(valor) -> texto` | Nome do tipo do valor em português (ex.: "número", "lista", nome da classe). |
 | `tamanho(valor) -> inteiro` | Número de elementos/caracteres de texto, lista ou dicionário. |
 | `len(valor) -> inteiro` | Alias de tamanho(). |

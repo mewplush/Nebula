@@ -8,6 +8,7 @@
 # travaria, pois o corpo LSP nao termina necessariamente em \n.
 
 de parser importar analisar
+de resolver importar resolver_programa
 de json importar Json
 
 declarar docs_lsp = {}
@@ -134,6 +135,7 @@ funcao _diagnosticos_de(texto_doc, uri_doc)
   tentar
     declarar ast_ok = analisar(_utf8_bytes(texto_doc))
     docs_ast_lsp[uri_doc] = ast_ok
+    resolver_programa(ast_ok)
   capturar erro
     declarar msgbruta = erro.mensagem
     declarar sep1 = encontrar(msgbruta, ":")
