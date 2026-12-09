@@ -301,6 +301,9 @@ fn describe_symbol_base(sym: &crate::model::Symbol) -> String {
             let mut body = String::new();
             if let Some(ci) = &sym.class_info {
                 if let Some(parent) = &ci.parent { head += &format!(" extende {}", parent); }
+                if let Some(ctor) = ci.methods.get("construtor").or_else(|| ci.methods.get("principal")) {
+                    body += &format!("\n\nConstrutor: `construtor{}`", signature_of(ctor));
+                }
                 if !ci.methods.is_empty() {
                     let mut names: Vec<String> = ci.methods.keys().cloned().collect();
                     names.sort();
@@ -609,8 +612,27 @@ impl Server {
             }
         }
         if let Some((sym, _file)) = found {
-            let start = lsp_pos(&raw_lines, sym.line, sym.col);
-            let end = (start.0, start.1 + word.chars().count());
+            // `Classe(` — nome de classe numa chamada de construtor mostra
+            // o CONSTRUTOR (assinatura + doc dele), não a classe.
+            let is_ctor_call = sym.kind == crate::model::SymbolKind::Class && {
+                let lt = lines.get(line0).cloned().unwrap_or_default();
+                let after: String = lt.chars().skip(wstart + word.chars().count()).collect();
+                after.trim_start().starts_with('(')
+            };
+            if is_ctor_call {
+                if let Some(ci) = &sym.class_info {
+                    if let Some(ctor) = ci.methods.get("construtor").or_else(|| ci.methods.get("principal")) {
+                        let start = lsp_pos(&raw_lines, line0 + 1, wstart + 1);
+                        let end = (start.0, start.1 + len_utf16_of(&word));
+                        return json!({
+                            "contents": {"kind": "markdown", "value": describe_symbol(ctor)},
+                            "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
+                        });
+                    }
+                }
+            }
+            let start = lsp_pos(&raw_lines, line0 + 1, wstart + 1);
+            let end = (start.0, start.1 + len_utf16_of(&word));
             return json!({
                 "contents": {"kind": "markdown", "value": describe_symbol(&sym)},
                 "range": {"start": {"line": start.0, "character": start.1}, "end": {"line": end.0, "character": end.1}}
@@ -2142,6 +2164,45 @@ mod tests {
         assert!(!labels.iter().any(|s| s == "_privado" || s == "construtor" || s == "tmp" || s == "__estado"), "rng. com vazamentos: {:?}", labels);
         match prev { Some(v) => std::env::set_var("NEB_STDLIB", v), None => std::env::remove_var("NEB_STDLIB") }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hover_class_shows_ctor_and_call_shows_constructor() {
+        // Hover na CLASSE: infos da classe (doc, construtor, métodos).
+        // Hover em `Classe(`: infos do CONSTRUTOR (assinatura + doc dele).
+        let src = "# Uma pessoa.\nclasse Pessoa\n  # Constrói a pessoa com o nome dado.\n  construtor(esse, nome: texto)\n    esse.nome = nome\n  fim\n  funcao falar_valor usando (esse) -> texto\n    retornar esse.nome\n  fim\nfim\ndeclarar p = Pessoa(\"Ana\")\nfalar(Pessoa)\n";
+        let uri = "file:///C:/teste_hover_classe.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        let hover_at = |server: &mut Server, out: &mut Vec<String>, id: u64, line: u32, ch: u32| -> String {
+            handle(server, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/hover","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":ch}}}), out);
+            let r = find_resp(out, id);
+            r["result"]["contents"]["value"].as_str().unwrap_or("").to_string()
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 10: declarar p = Pessoa("Ana") — Pessoa começa na coluna 13
+        let h = hover_at(&mut server, &mut out, 2, 10, 15);
+        assert!(h.contains("construtor(nome: texto"), "hover chamada sem construtor: {}", h);
+        assert!(h.contains("Constrói a pessoa com o nome dado."), "hover chamada sem doc do construtor: {}", h);
+        assert!(!h.contains("classe Pessoa"), "hover chamada vazou a classe: {}", h);
+        // linha 11: falar(Pessoa) — uso da classe sem chamada
+        let h = hover_at(&mut server, &mut out, 3, 11, 8);
+        assert!(h.contains("classe Pessoa"), "hover classe sem cabeca: {}", h);
+        assert!(h.contains("Uma pessoa."), "hover classe sem doc: {}", h);
+        assert!(h.contains("Construtor: `construtor(nome: texto)`"), "hover classe sem assinatura do construtor: {}", h);
+        assert!(h.contains("falar_valor"), "hover classe sem metodos: {}", h);
     }
 
     #[test]
