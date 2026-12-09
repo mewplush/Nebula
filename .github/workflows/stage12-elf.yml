@@ -93,8 +93,13 @@ jobs:
           file /tmp/ola-macho || true
       - name: Diagnosticar assinatura
         run: |
+          echo "== nosso CD =="
           codesign -dvvv /tmp/ola-macho || true
           codesign --verify -vv /tmp/ola-macho || true
+          echo "== reassinando com codesign do runner =="
+          for t in ola lista global; do codesign -s - -f /tmp/$t-macho || true; done
+          codesign -dvvv /tmp/ola-macho || true
+          otool -l /tmp/ola-macho | grep -A3 -E 'LC_CODE_SIGNATURE|__LINKEDIT' || true
       - name: Executar e conferir saida
         run: |
           set -e
