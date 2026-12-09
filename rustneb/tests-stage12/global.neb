@@ -1,0 +1,10 @@
+declarar g = 40
+
+funcao incrementa()
+  g = g + 2
+fim
+
+funcao principal()
+  incrementa()
+  falar(g)
+fim

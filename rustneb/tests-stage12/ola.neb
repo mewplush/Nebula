@@ -1,0 +1,3 @@
+funcao principal()
+  falar("Ola, Nebula!")
+fim

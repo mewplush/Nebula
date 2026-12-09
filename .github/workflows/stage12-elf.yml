@@ -1,0 +1,40 @@
+name: Stage 12 ELF (Linux)
+
+# Gera executaveis ELF com o codegen do Nebforge e roda de verdade
+# num runner Linux (substitui o WSL local, que nao sobe nesta maquina).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [projects/aceite]
+    paths:
+      - "rustneb/nebforge/**"
+      - "rustneb/tests-stage12/**"
+      - ".github/workflows/stage12-elf.yml"
+
+jobs:
+  elf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build neb (S0)
+        working-directory: rustneb
+        run: cargo build --release
+      - name: Gerar ELF com o Nebforge (driver --build-linux)
+        working-directory: rustneb
+        run: |
+          set -e
+          for t in ola lista global; do
+            ./target/release/neb run nebforge/runprog.neb -- tests-stage12/$t.neb --build-linux -o /tmp/$t-elf
+            chmod +x /tmp/$t-elf
+          done
+      - name: Executar e conferir saida
+        run: |
+          set -e
+          out=$(/tmp/ola-elf);    echo "ola:    $out"; [ "$out" = "Ola, Nebula!" ]
+          out=$(/tmp/lista-elf);  echo "lista:  $out"; [ "$out" = "130
+          4
+          4" ]
+          out=$(/tmp/global-elf); echo "global: $out"; [ "$out" = "42" ]
+          echo "ELF OK nos 3 programas"

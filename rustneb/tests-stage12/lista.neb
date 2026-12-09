@@ -1,0 +1,10 @@
+funcao principal()
+  declarar l = [10, 20, 30, 40]
+  declarar s = 0
+  para cada x em l faca
+    s = s + x
+  fim
+  falar(s + l[2])
+  falar(tamanho(l))
+  falar(tamanho("abcd"))
+fim
