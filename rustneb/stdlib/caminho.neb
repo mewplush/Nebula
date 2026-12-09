@@ -15,8 +15,10 @@ fim
 
 # Caminho como texto: nome, extensão, diretório, absoluto. Aceita / e \ como separadores.
 classe Caminho
-  construtor(esse, texto_caminho: texto)
-    esse.__texto = texto_caminho
+  # Aceita texto, outro Caminho ou qualquer objeto com método texto()
+  # (Arquivo, Diretorio): o valor guardado é texto(...) do argumento.
+  construtor(esse, texto_caminho: qualquer)
+    esse.__texto = texto(texto_caminho)
   fim
 
   # Junta dois caminhos com um separador (ignora bordas repetidas).

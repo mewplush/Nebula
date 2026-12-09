@@ -1,20 +1,29 @@
 # neblib 0.1.0 — arquivo: acesso a caminhos do sistema (Tier 2, desde 0.1.0)
 # Arquivo guarda so o caminho (sem handle aberto); o I/O usa os nativos.
 
+# Aceita texto ou Caminho (de caminho.neb): devolve o texto do caminho.
+funcao _texto_de_caminho(v: qualquer) -> texto
+  se tipo(v) == "Caminho" então
+    retornar v.texto()
+  fim
+  retornar texto(v)
+fim
+
 # Metadados de um caminho: existe, eh_arquivo, eh_diretorio, tamanho (bytes) e modificado (época Unix).
 classe InfoArquivo
-  construtor(esse, caminho: texto)
-    esse.caminho = caminho
-    esse.existe = arquivo_existe(caminho)
-    esse.eh_arquivo = eh_arquivo(caminho)
-    esse.eh_diretorio = eh_diretorio(caminho)
+  construtor(esse, caminho: texto ou Caminho)
+    declarar c = _texto_de_caminho(caminho)
+    esse.caminho = c
+    esse.existe = arquivo_existe(c)
+    esse.eh_arquivo = eh_arquivo(c)
+    esse.eh_diretorio = eh_diretorio(c)
     se esse.existe e esse.eh_arquivo então
-      esse.tamanho = tamanho_arquivo(caminho)
+      esse.tamanho = tamanho_arquivo(c)
     senão
       esse.tamanho = 0
     fim
     se esse.existe então
-      esse.modificado = data_modificacao(caminho)
+      esse.modificado = data_modificacao(c)
     senão
       esse.modificado = nulo
     fim
@@ -27,11 +36,14 @@ fim
 
 # Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 classe Arquivo
-  construtor(esse, caminho: texto)
-    esse.caminho = caminho
+  construtor(esse, caminho: texto ou Caminho)
+    esse.caminho = _texto_de_caminho(caminho)
   fim
 
-  estatico funcao info_de usando (caminho: texto) -> InfoArquivo => InfoArquivo(caminho)
+  # O caminho como texto.
+  funcao texto usando (esse) -> texto => esse.caminho
+
+  estatico funcao info_de usando (caminho: texto ou Caminho) -> InfoArquivo => InfoArquivo(caminho)
 
   # Lê o conteúdo como texto. Erro de Arquivo se falhar.
   funcao ler usando (esse) -> texto => ler_arquivo(esse.caminho)
@@ -64,9 +76,10 @@ classe Arquivo
   fim
 
   # Renomeia e atualiza o caminho do objeto.
-  funcao renomear usando (esse, novo_caminho: texto) -> Arquivo
-    renomear_arquivo(esse.caminho, novo_caminho)
-    esse.caminho = novo_caminho
+  funcao renomear usando (esse, novo_caminho: texto ou Caminho) -> Arquivo
+    declarar nc = _texto_de_caminho(novo_caminho)
+    renomear_arquivo(esse.caminho, nc)
+    esse.caminho = nc
     retornar esse
   fim
 fim

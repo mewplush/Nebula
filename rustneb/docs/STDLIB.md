@@ -140,7 +140,7 @@ neblib 0.1.0 — colecoes: estruturas sobre lista/dicionario (Tier 1, desde 0.1.
 
 Conjunto sem repetidos, sobre dicionario (preserva ordem de insercao). Conjunto sem repetidos sobre dicionário (ordem de inserção). Elementos precisam ser chaves válidas.
 
-- `construtor(inicial = [])`
+- `construtor(...inicial: qualquer)`
 - `adicionar(v: qualquer) -> Conjunto` — Adiciona v (sem duplicar). Devolve o conjunto.
 - `remover(v: qualquer) -> booleano` — Remove v; verdadeiro se existia.
 - `contem(v: qualquer) -> booleano` — Verdadeiro se v está no conjunto.
@@ -158,7 +158,7 @@ Conjunto sem repetidos, sobre dicionario (preserva ordem de insercao). Conjunto 
 
 Pilha (ultimo entra, primeiro sai). Pilha LIFO: empurrar no topo, retirar do topo.
 
-- `construtor(inicial: lista = [])`
+- `construtor(...inicial: qualquer)`
 - `empurrar(v: qualquer) -> Pilha` — Coloca v no topo.
 - `retirar() -> qualquer` — Remove e devolve o topo. Erro de Valor se vazia.
 - `topo() -> qualquer` — Espiando o topo sem remover. Erro de Valor se vazia.
@@ -171,7 +171,7 @@ Pilha (ultimo entra, primeiro sai). Pilha LIFO: empurrar no topo, retirar do top
 
 Fila FIFO com ponteiro de início (sem custo quadrático). Fila (primeiro entra, primeiro sai), com ponteiro de inicio.
 
-- `construtor(inicial = [])`
+- `construtor(...inicial: qualquer)`
 - `entrar(v: qualquer) -> Fila` — Enfileira v no fim.
 - `sair() -> qualquer` — Remove e devolve o primeiro da fila. Erro de Valor se vazia. Remove e devolve o maior. Erro de Valor se vazia.
 - `frente() -> qualquer` — Primeiro da fila, sem remover. Erro de Valor se vazia. O maior, sem remover. Erro de Valor se vazia.
@@ -183,7 +183,7 @@ Fila FIFO com ponteiro de início (sem custo quadrático). Fila (primeiro entra,
 
 Deque (fila de duas pontas). Deque: adicionar/remover nas duas pontas.
 
-- `construtor(inicial = [])`
+- `construtor(...inicial: qualquer)`
 - `adicionar_direita(v: qualquer) -> Deque` — Acrescenta à direita.
 - `adicionar_esquerda(v: qualquer) -> Deque` — Acrescenta à esquerda.
 - `remover_direita() -> qualquer` — Remove e devolve o da direita. Erro de Valor se vazio.
@@ -199,7 +199,7 @@ Deque (fila de duas pontas). Deque: adicionar/remover nas duas pontas.
 
 Fila de prioridade (heap binario maximo): sai sempre o maior elemento. Elementos precisam ser comparaveis com > (numeros, textos...). Heap binário máximo: sair() devolve sempre o maior elemento. Elementos precisam ser comparáveis com >.
 
-- `construtor(inicial = [])`
+- `construtor(...inicial: qualquer)`
 - `entrar(v: qualquer) -> FilaDePrioridade` — Insere v mantendo a propriedade do heap.
 - `sair() -> qualquer`
 - `frente() -> qualquer`
@@ -228,7 +228,7 @@ Mapa que lembra a ordem de definicao das chaves. Mapa que lembra a ordem de prim
 
 Contagem de ocorrencias por item. Conta ocorrências por item (como collections.Counter).
 
-- `construtor()`
+- `construtor(...inicial: qualquer)`
 - `adicionar(item: qualquer, n: inteiro = 1) -> Contador` — Soma n à contagem do item (some a chave se zerar).
 - `contar(item: qualquer) -> inteiro` — Contagem atual do item (0 se ausente).
 - `remover(item: qualquer, n: inteiro = 1) -> Contador`
@@ -242,7 +242,7 @@ Contagem de ocorrencias por item. Conta ocorrências por item (como collections.
 
 Matriz densa (lista de linhas retangulares). Matriz densa simples (lista de listas) — para álgebra densa use MatrizDensa de matrizd.neb.
 
-- `construtor(linhas: lista)`
+- `construtor(...linhas: lista)`
 - `estático zeros(nlinhas: inteiro, ncolunas: inteiro) -> Matriz`
 - `estático identidade(n: inteiro) -> Matriz`
 - `obter(i: inteiro, j: inteiro) -> qualquer` — Elemento (i, j); Erro de Índice fora da matriz.
@@ -258,7 +258,7 @@ Matriz densa (lista de linhas retangulares). Matriz densa simples (lista de list
 
 #### classe `Colecoes`
 
-Utilitarios estaticos sobre listas (devolvem listas novas). Utilitários estáticos sobre listas (devolvem listas novas).
+Utilitários estáticos sobre listas (devolvem listas novas).
 
 - `estático mapear(lista: lista, f: função) -> lista` — Aplica f a cada elemento.
 - `estático filtrar(lista: lista, f: função) -> lista` — Só os elementos em que f(x) é verdadeiro.
@@ -455,15 +455,16 @@ neblib 0.1.0 — arquivo: acesso a caminhos do sistema (Tier 2, desde 0.1.0) Arq
 
 Metadados de um caminho: existe, eh_arquivo, eh_diretorio, tamanho (bytes) e modificado (época Unix).
 
-- `construtor(caminho: texto)`
+- `construtor(caminho: texto ou Caminho)`
 - `texto() -> texto`
 
 #### classe `Arquivo`
 
 Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 
-- `construtor(caminho: texto)`
-- `estático info_de(caminho: texto) -> InfoArquivo`
+- `construtor(caminho: texto ou Caminho)`
+- `texto() -> texto` — O caminho como texto.
+- `estático info_de(caminho: texto ou Caminho) -> InfoArquivo`
 - `ler() -> texto` — Lê o conteúdo como texto. Erro de Arquivo se falhar.
 - `ler_bytes() -> lista` — Lê como lista de bytes 0..255.
 - `escrever(conteudo: texto) -> Arquivo` — Sobrescreve o arquivo com o conteúdo. Devolve o Arquivo.
@@ -472,7 +473,7 @@ Arquivo pelo caminho (sem handle aberto): ler/escrever/anexar e metadados.
 - `tamanho() -> inteiro` — Tamanho em bytes. Erro de Arquivo se não existir.
 - `info() -> InfoArquivo` — Metadados atuais do caminho.
 - `apagar() -> Arquivo` — Remove o arquivo/diretório vazio.
-- `renomear(novo_caminho: texto) -> Arquivo` — Renomeia e atualiza o caminho do objeto.
+- `renomear(novo_caminho: texto ou Caminho) -> Arquivo` — Renomeia e atualiza o caminho do objeto.
 
 ### `caminho` (`stdlib/caminho.neb`)
 
@@ -482,7 +483,7 @@ neblib 0.1.0 — caminho: manipulacao de caminhos como texto (Tier 2, desde 0.1.
 
 Caminho como texto: nome, extensão, diretório, absoluto. Aceita / e \ como separadores.
 
-- `construtor(texto_caminho: texto)`
+- `construtor(texto_caminho: qualquer)` — Aceita texto, outro Caminho ou qualquer objeto com método texto() (Arquivo, Diretorio): o valor guardado é texto(...) do argumento.
 - `estático juntar(a: texto ou Caminho, b: texto ou Caminho) -> Caminho` — Junta dois caminhos com um separador (ignora bordas repetidas).
 - `texto() -> texto`
 - `eh_absoluto() -> booleano` — Começa com / ou com letra seguida de : (Windows).
@@ -501,10 +502,11 @@ neblib 0.1.0 — diretorio: listagem e criacao (Tier 2, desde 0.1.0)
 
 Listagem (simples/recursiva), criação e remoção de diretórios.
 
-- `construtor(caminho: texto)`
-- `estático criar(caminho: texto) -> Diretorio` — Cria o diretório e ancestrais. Devolve Diretorio(caminho).
-- `estático remover(caminho: texto) -> nulo` — Remove a árvore inteira do caminho (cuidado!).
-- `estático existe(caminho: texto) -> booleano`
+- `construtor(caminho: texto ou Caminho)`
+- `texto() -> texto` — O caminho como texto.
+- `estático criar(caminho: texto ou Caminho) -> Diretorio` — Cria o diretório e ancestrais. Devolve Diretorio(caminho).
+- `estático remover(caminho: texto ou Caminho) -> nulo` — Remove a árvore inteira do caminho (cuidado!).
+- `estático existe(caminho: texto ou Caminho) -> booleano`
 - `listar() -> lista` — Nomes das entradas diretas, ordenados.
 - `listar_recursivo() -> lista` — Caminhos completos de tudo abaixo, em profundidade.
 - `infos() -> lista` — InfoArquivo de cada entrada direta.

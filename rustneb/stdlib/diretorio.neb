@@ -2,6 +2,14 @@ importar InfoArquivo de arquivo
 
 # neblib 0.1.0 — diretorio: listagem e criacao (Tier 2, desde 0.1.0)
 
+# Aceita texto ou Caminho (de caminho.neb): devolve o texto do caminho.
+funcao _texto_de_caminho(v: qualquer) -> texto
+  se tipo(v) == "Caminho" então
+    retornar v.texto()
+  fim
+  retornar texto(v)
+fim
+
 funcao _juntar usando (base: texto, nome: texto) -> texto
   se base == "" então
     retornar nome
@@ -25,22 +33,26 @@ fim
 
 # Listagem (simples/recursiva), criação e remoção de diretórios.
 classe Diretorio
-  construtor(esse, caminho: texto)
-    esse.caminho = caminho
+  construtor(esse, caminho: texto ou Caminho)
+    esse.caminho = _texto_de_caminho(caminho)
   fim
 
+  # O caminho como texto.
+  funcao texto usando (esse) -> texto => esse.caminho
+
   # Cria o diretório e ancestrais. Devolve Diretorio(caminho).
-  estatico funcao criar usando (caminho: texto) -> Diretorio
-    criar_diretorio(caminho)
-    retornar Diretorio(caminho)
+  estatico funcao criar usando (caminho: texto ou Caminho) -> Diretorio
+    declarar c = _texto_de_caminho(caminho)
+    criar_diretorio(c)
+    retornar Diretorio(c)
   fim
 
   # Remove a árvore inteira do caminho (cuidado!).
-  estatico funcao remover usando (caminho: texto) -> nulo
-    remover_diretorio(caminho)
+  estatico funcao remover usando (caminho: texto ou Caminho) -> nulo
+    remover_diretorio(_texto_de_caminho(caminho))
   fim
 
-  estatico funcao existe usando (caminho: texto) -> booleano => eh_diretorio(caminho)
+  estatico funcao existe usando (caminho: texto ou Caminho) -> booleano => eh_diretorio(_texto_de_caminho(caminho))
 
   # Nomes das entradas diretas, ordenados.
   funcao listar usando (esse) -> lista => listar_diretorio(esse.caminho)

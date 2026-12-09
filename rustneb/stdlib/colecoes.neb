@@ -8,7 +8,10 @@ importar ConstrutorDeTexto de texto
 # Conjunto sem repetidos, sobre dicionario (preserva ordem de insercao).
 # Conjunto sem repetidos sobre dicionário (ordem de inserção). Elementos precisam ser chaves válidas.
 classe Conjunto
-  construtor(esse, inicial = [])
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__itens = {}
     para cada v em inicial faca
       esse.adicionar(v)
@@ -89,7 +92,10 @@ fim
 # Pilha (ultimo entra, primeiro sai).
 # Pilha LIFO: empurrar no topo, retirar do topo.
 classe Pilha
-  construtor(esse, inicial: lista = [])
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__itens = fatiar(inicial, 0)
   fim
 
@@ -123,7 +129,10 @@ fim
 # Fila FIFO com ponteiro de início (sem custo quadrático).
 # Fila (primeiro entra, primeiro sai), com ponteiro de inicio.
 classe Fila
-  construtor(esse, inicial = [])
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__itens = fatiar(inicial, 0)
     esse.__inicio = 0
   fim
@@ -162,7 +171,10 @@ fim
 # Deque (fila de duas pontas).
 # Deque: adicionar/remover nas duas pontas.
 classe Deque
-  construtor(esse, inicial = [])
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__itens = fatiar(inicial, 0)
   fim
 
@@ -213,7 +225,10 @@ fim
 # Elementos precisam ser comparaveis com > (numeros, textos...).
 # Heap binário máximo: sair() devolve sempre o maior elemento. Elementos precisam ser comparáveis com >.
 classe FilaDePrioridade
-  construtor(esse, inicial = [])
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__itens = []
     para cada v em inicial faca
       esse.entrar(v)
@@ -378,8 +393,14 @@ fim
 # Contagem de ocorrencias por item.
 # Conta ocorrências por item (como collections.Counter).
 classe Contador
-  construtor(esse)
+  construtor(esse, ...inicial: qualquer)
+    se tamanho(inicial) == 1 e tipo(inicial[0]) == "lista" então
+      inicial = inicial[0]
+    fim
     esse.__contas = {}
+    para cada v em inicial faca
+      esse.adicionar(v)
+    fim
   fim
 
   # Soma n à contagem do item (some a chave se zerar).
@@ -464,7 +485,10 @@ fim
 # Matriz densa (lista de linhas retangulares).
 # Matriz densa simples (lista de listas) — para álgebra densa use MatrizDensa de matrizd.neb.
 classe Matriz
-  construtor(esse, linhas: lista)
+  construtor(esse, ...linhas: lista)
+    se tamanho(linhas) == 1 então
+      linhas = linhas[0]
+    fim
     conferir tipo(linhas) == "lista" usando "Erro de Valor" detalhes "Matriz: linhas precisa ser uma lista"
     declarar cols = 0
     declarar primeira = verdadeiro
@@ -624,7 +648,6 @@ classe Matriz
   fim
 fim
 
-# Utilitarios estaticos sobre listas (devolvem listas novas).
 # Utilitários estáticos sobre listas (devolvem listas novas).
 classe Colecoes
   # Aplica f a cada elemento.
