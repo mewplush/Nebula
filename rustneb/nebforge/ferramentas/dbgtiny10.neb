@@ -1,0 +1,3 @@
+funcao principal()
+  falar(texto(argumentos()))
+fim

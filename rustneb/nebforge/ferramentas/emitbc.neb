@@ -1,0 +1,18 @@
+# Driver do diferencial 8.4. Uso: neb run emitbc.neb -- <in.neb> <out.bin>
+# Compila 1 módulo (sem imports) e escreve o bytecode NEBVM1 em out.bin.
+
+importar analisar de parser
+importar compilar_ast de lowering
+importar codificar_programa de bytecode
+
+funcao principal()
+  declarar args = argumentos()
+  declarar caminho = args[tamanho(args) - 2]
+  declarar saida = args[tamanho(args) - 1]
+  declarar bytes = ler_bytes(caminho)
+  declarar prog = analisar(bytes)
+  declarar mod = compilar_ast(prog, caminho)
+  declarar bc = codificar_programa([["", mod]])
+  escrever_bytes(saida, bc)
+  falar("ok " + texto(tamanho(bc)))
+fim
