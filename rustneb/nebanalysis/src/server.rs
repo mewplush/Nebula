@@ -124,7 +124,7 @@ impl Server {
                         "documentSymbolProvider": true,
                         "hoverProvider": true,
                         "definitionProvider": true,
-                        "completionProvider": {"triggerCharacters": ["."], "resolveProvider": false},
+                        "completionProvider": {"triggerCharacters": [".", "(", ","], "resolveProvider": false},
                         "codeActionProvider": {"codeActionKinds": ["quickfix", "source.organizeImports"]},
                         "referencesProvider": true,
                         "renameProvider": {"prepareProvider": true},
@@ -1028,7 +1028,7 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         }
         if extende_ctx && !type_ctx && !arrow_ctx {
             let mut items = Vec::new();
-            for s in scope_chain_classes(scope) {
+            for s in scope_chain_classes(analysis, scope) {
                 items.push(make_item(&s, 7, "classe", None, "1", None, false, None));
             }
             return items;
@@ -1037,7 +1037,7 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
         for t in ["número", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário", "qualquer", "função", "classe"] {
             items.push(make_item(t, 22, "tipo", None, "3", None, false, None));
         }
-        for s in scope_chain_classes(scope) {
+        for s in scope_chain_classes(analysis, scope) {
             items.push(make_item(&s, 7, "classe", None, "1", None, false, None));
         }
         for (modname, idx) in &analysis.modules {
@@ -1177,9 +1177,11 @@ fn complete_items(analysis: &crate::Analysis, line_text: &str, col_cp: usize, li
     items
 }
 
-fn scope_chain_classes(scope: Option<&crate::model::Scope>) -> Vec<String> {
-    // classes visíveis: buscadas via analysis.scopes no chamador; aqui
-    // usamos apenas o escopo atual (aproximação: inclui módulo via parent=None guard).
+fn scope_chain_classes(analysis: &crate::Analysis, scope: Option<&crate::model::Scope>) -> Vec<String> {
+    // Classes visíveis subindo a cadeia de escopos até o módulo — o
+    // escopo imediato costuma ser o da classe/função (sem classes nele),
+    // foi o que fazia `extende <cursor>` e `-> <cursor>` voltarem vazios
+    // de classes locais. Import nomeado de classe também conta como tipo.
     let mut out = Vec::new();
     let mut sc = scope;
     while let Some(s) = sc {
@@ -1187,9 +1189,15 @@ fn scope_chain_classes(scope: Option<&crate::model::Scope>) -> Vec<String> {
             if sym.kind == crate::model::SymbolKind::Class && !out.contains(&sym.name) {
                 out.push(sym.name.clone());
             }
+            if sym.kind == crate::model::SymbolKind::Import && !out.contains(&sym.name) {
+                for idx in analysis.modules.values() {
+                    if let Some(ms) = idx.symbols.get(&sym.name) {
+                        if ms.kind == crate::model::SymbolKind::Class { out.push(sym.name.clone()); break; }
+                    }
+                }
+            }
         }
-        sc = None; // parent resolvido no Analysis completo em member_items
-        break;
+        sc = s.parent.and_then(|pid| analysis.scopes.iter().find(|x| x.id == pid));
     }
     out
 }
@@ -2351,6 +2359,42 @@ mod tests {
         let r = find_resp(&out, 3);
         let h = r["result"]["contents"]["value"].as_str().unwrap_or("");
         assert!(h.contains("colocar"), "hover esse.__fila.colocar vazio/errado: {}", h);
+    }
+
+    #[test]
+    fn completion_empty_extende_and_return_type() {
+        // Sem nada escrito: `extende <cursor>` e `-> <cursor>` têm de
+        // oferecer as classes visíveis (locais inclusas) — antes o
+        // escopo imediato (classe/função) não tinha classe nenhuma e
+        // voltava vazio/só primitivos.
+        let src = "classe Porta\n  funcao add() -> \n  fim\nfim\nclasse Filha extende \nfim\n";
+        let uri = "file:///C:/teste_vazio.neb";
+        let mut server = Server::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut handle = |server: &mut Server, v: &Value, out: &mut Vec<String>| server.handle(v, &mut |m| out.push(m));
+        let find_resp = |out: &[String], id: u64| -> Value {
+            for m in out {
+                let body = m.split("\r\n\r\n").nth(1).unwrap_or(m.as_str());
+                if let Ok(v) = serde_json::from_str::<Value>(body) {
+                    if v.get("id").and_then(|i| i.as_u64()) == Some(id) { return v; }
+                }
+            }
+            panic!("resposta {} nao encontrada", id);
+        };
+        let labels_completion = |server: &mut Server, out: &mut Vec<String>, id: u64, line: u32, ch: u32| -> Vec<String> {
+            handle(server, &json!({"jsonrpc":"2.0","id":id,"method":"textDocument/completion","params":{"textDocument":{"uri":uri},"position":{"line":line,"character":ch}}}), out);
+            let r = find_resp(out, id);
+            r["result"]["items"].as_array().unwrap().iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+        };
+        handle(&mut server, &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"initialized","params":{}}), &mut out);
+        handle(&mut server, &json!({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"nebula","version":1,"text":src}}}), &mut out);
+        // linha 1: `  funcao add() -> ` — cursor no fim (retorno vazio)
+        let labels = labels_completion(&mut server, &mut out, 2, 1, 18);
+        assert!(labels.iter().any(|s| s == "Porta") && labels.iter().any(|s| s == "inteiro"), "retorno vazio sem tipos/classe local: {:?}", labels);
+        // linha 4: `classe Filha extende ` — cursor no fim (pai vazio)
+        let labels = labels_completion(&mut server, &mut out, 3, 4, 21);
+        assert!(labels.iter().any(|s| s == "Porta"), "extende vazio sem classe local: {:?}", labels);
     }
 
     #[test]
