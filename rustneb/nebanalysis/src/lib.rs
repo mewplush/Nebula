@@ -97,7 +97,10 @@ pub fn read_with_overlay(overlay: &Overlay, path: &str) -> Option<String> {
 /// ".", $NEB_STDLIB). Devolve (caminho, fonte).
 pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Option<(String, String)> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(parent) = Path::new(current_file).parent() { dirs.push(parent.to_path_buf()); }
+    if let Some(parent) = Path::new(current_file).parent() {
+        dirs.push(parent.to_path_buf());
+        if let Some(grand) = parent.parent() { dirs.push(grand.to_path_buf()); }
+    }
     dirs.push(PathBuf::from("."));
     if let Ok(val) = std::env::var("NEB_STDLIB") {
         for d in std::env::split_paths(&val) { dirs.push(d); }
@@ -105,7 +108,14 @@ pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Opt
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() { dirs.push(dir.join("stdlib")); }
     }
+    let mut expandidos: Vec<PathBuf> = Vec::new();
     for base in &dirs {
+        expandidos.push(base.clone());
+        for sub in ["compilador", "nativo", "ferramentas"] {
+            expandidos.push(base.join(sub));
+        }
+    }
+    for base in &expandidos {
         for ext in ["neb", "modneb"] {
             let cand = base.join(format!("{}.{}", module, ext));
             let cand_str = cand.to_string_lossy().to_string();
@@ -125,7 +135,10 @@ pub fn locate_module(overlay: &Overlay, current_file: &str, module: &str) -> Opt
 /// Diretórios de busca de módulos (mesma ordem de `locate_module`).
 fn module_search_dirs(current_file: &str) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(parent) = Path::new(current_file).parent() { dirs.push(parent.to_path_buf()); }
+    if let Some(parent) = Path::new(current_file).parent() {
+        dirs.push(parent.to_path_buf());
+        if let Some(grand) = parent.parent() { dirs.push(grand.to_path_buf()); }
+    }
     dirs.push(PathBuf::from("."));
     if let Ok(val) = std::env::var("NEB_STDLIB") {
         for d in std::env::split_paths(&val) { dirs.push(d); }
@@ -133,7 +146,14 @@ fn module_search_dirs(current_file: &str) -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() { dirs.push(dir.join("stdlib")); }
     }
-    dirs
+    let mut expandidos: Vec<PathBuf> = Vec::new();
+    for base in &dirs {
+        expandidos.push(base.clone());
+        for sub in ["compilador", "nativo", "ferramentas"] {
+            expandidos.push(base.join(sub));
+        }
+    }
+    expandidos
 }
 
 /// Módulos disponíveis para importar (nome, caminho), na ordem de busca,
