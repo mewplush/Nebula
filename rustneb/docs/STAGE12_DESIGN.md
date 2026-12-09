@@ -7,13 +7,14 @@ primeiro, runtime portado à Nebula depois) + Windows primeiro.
 `nebforge/runtime.neb` compilado pelo próprio codegen; intrínsecos
 `_rt_escrever_pedaco`/`_rt_ler_byte`/`_rt_levantar`; fallback asm) ·
 12.5 ✓-amplo (floats XMM, dicts de texto, `try/catch` com unwinding,
-closures por cópia, classes/métodos sem herança — ver §12.5; faltam
-`mapear`/`filtrar` como instr., dicts chave-int/pt-addr, objetos
-nativos) · 12.6 ✓-parcial (bench ampliado publicado; alocador adiado
-com dados — ver §12.6) · 12.7 ✓ (ELF executado em Linux real via
-GitHub Actions; jobs PE/Windows e Mach-O tentados no mesmo workflow) ·
-12.8 ✓-estrutural (Mach-O validado estruturalmente; execução depende
-de runner macOS com Rosetta — job no CI).
+closures por cópia, classes/métodos **com herança** + `mapear`/
+`filtrar` como instr. + construtor até 6 args — ver §12.5; faltam
+dicts por parâmetro, objetos nativos) · 12.6 ✓-parcial (bench ampliado
+publicado; alocador adiado com dados — ver §12.6) · 12.7 ✓ (ELF
+executado em Linux real via GitHub Actions; job PE/Windows verde no
+CI) · 12.8 ✓-estrutural+assinado (Mach-O com assinatura ad-hoc
+`LC_CODE_SIGNATURE` no emissor — SHA-256 em Nebula, verificado;
+execução depende do job macOS no CI).
 **Objetivo:** o Nebforge deixar de ser só compilador para bytecode
 (payload sobre stub Rust) e passar a **emitir código de máquina x86-64**,
 com executáveis PE produzidos sem nenhuma ferramenta externa — o
@@ -124,13 +125,17 @@ captura recebe o texto do nome do erro); **closures** (capturas
 por cópia p/ lista no heap + tabela de endereços; mutação via
 `StoreCapture` persiste entre chamadas da mesma closure, mas não
 é vista pelo escopo externo — divergência documentada);
-**classes/métodos** (instância = `[classe, campos]` com dict de
-campos; método bound `[fid, esse, 1]` despachado em runtime;
-construtor ≤3 args; **sem herança** na v1). Regressão consolidada
-13/13 programas (stdout/exit). **Resta fora:** `MapCall`
-(`mapear`/`filtrar` como instrução), dicts fornecidos por parâmetro
-(tipo não rastreável na IR), herança, objetos nativos (janela),
-erros com posição rica.
+**classes/métodos com herança** (instância = `[classe, campos]`;
+classe = `[tag, métodos, defaults_fid, pai]`; busca de método sobe a
+cadeia de pais; `super.x` via proxy `[pai, campos_do_esse]`;
+construtor até 6 args) e **`MapCall`** (`mapear` muta e retorna a
+lista; `filtrar` compacta no lugar — loops de código gerado com
+chamada genérica por item). Regressão consolidada 13/13 + herança/
+MapCall conferidos contra o interpretador. **Resta fora:** dicts
+fornecidos por parâmetro (tipo não rastreável na IR), objetos
+nativos (janela), erros com posição rica, texto dinâmico retornado
+de função impresso via `falar` (só constantes/captura de erro são
+rastreados).
 
 ### 12.6 — Otimização ✓-parcial (bench ampliado; alocador adiado com dados)
 Medianas de 3, mesma saída, nesta máquina (ref = `neb build` atual):
@@ -147,9 +152,12 @@ ref inclui checks/startup do runtime Rust; não generalizar.
 Escritor ELF64, ABI SysV, link dinâmico glibc. **Aceite:** binário
 roda em Linux (CI ou máquina) com o mesmo corpus.
 
-### 12.8 — macOS Mach-O
-Escritor Mach-O + assinatura ad-hoc; x86-64 primeiro, arm64 como
-emissor-irmão quando houver demanda. Notarização fora de escopo.
+### 12.8 — macOS Mach-O ✓-estrutural+assinado
+Escritor Mach-O (`LC_SEGMENT_64` __TEXT/__DATA + `LC_MAIN`) com
+**assinatura ad-hoc** (`LC_CODE_SIGNATURE` + CodeDirectory SHA-256
+implementado em Nebula — sem ela o kernel Apple Silicon mata o
+processo com SIGKILL). Hashes conferidos externamente (hashlib).
+Execução real depende do job `macho` no CI (runner macOS/Rosetta).
 
 ## 5. Riscos e mitigações
 

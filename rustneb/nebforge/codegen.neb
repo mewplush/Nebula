@@ -410,6 +410,7 @@ classe GeradorNativo
       fim
       nmi = nmi + 1
     fim
+    esse.registrar_texto("construtor")
     esse.table_off = tamanho(esse.blob)
     declarar tbz = 0
     enquanto tbz < nf * 8 faca
@@ -794,6 +795,125 @@ classe GeradorNativo
     esse.guardar_reg(ins.dst, RAX)
   fim
 
+  # Chamada direta ou generica (closure/bound/classe); dst=-1 nao guarda.
+  funcao emitir_chamada_cal usando (esse, analise: dicionário, callee_reg: inteiro, args_lista: lista, dst_reg: inteiro) -> nulo
+      se contem(chaves(analise.regfunc), texto(callee_reg)) entao
+        declarar fid = analise.regfunc[texto(callee_reg)]
+        declarar nai = 0
+        para cada argr em args_lista faca
+          esse.carregar_reg(argr, RAX)
+          se nai == 0 entao
+            esse.enc.mov_rr(RCX, RAX)
+          senao se nai == 1 entao
+            esse.enc.mov_rr(RDX, RAX)
+          senao se nai == 2 entao
+            esse.enc.mov_rr(R8, RAX)
+          senao se nai == 3 entao
+            esse.enc.mov_rr(R9, RAX)
+          senao
+            esse.enc.guardar_rsp(32 + (nai - 4) * 8, RAX)
+          fim
+          nai = nai + 1
+        fim
+        declarar pch = esse.enc.call_rel32()
+        esse.patches_chamada.colocar([pch, fid])
+        se dst_reg >= 0 entao
+          esse.guardar_reg(dst_reg, RAX)
+        fim
+      senao
+        esse.carregar_reg(callee_reg, R11)
+        esse.enc.carregar_indireto_disp(RAX, R11, 16)
+        esse.enc.mov_ri32(RDX, -777)
+        esse.enc.cmp_rr(RAX, RDX)
+        declarar p_classe = esse.enc.jcc_rel32(CC_E)
+        esse.enc.carregar_indireto_disp(RAX, R11, 0)
+        esse.enc.cmp_ri8(RAX, 3)
+        declarar p_bound = esse.enc.jcc_rel32(CC_E)
+        esse.enc.carregar_indireto_disp(R10, R11, 24)
+        esse.enc.carregar_indireto_disp(R11, R11, 16)
+        declarar nag = 0
+        para cada argr_g em args_lista faca
+          esse.carregar_reg(argr_g, RAX)
+          se nag == 0 entao
+            esse.enc.mov_rr(RCX, RAX)
+          senao se nag == 1 entao
+            esse.enc.mov_rr(RDX, RAX)
+          senao se nag == 2 entao
+            esse.enc.mov_rr(R8, RAX)
+          senao se nag == 3 entao
+            esse.enc.mov_rr(R9, RAX)
+          senao
+            esse.enc.guardar_rsp(32 + (nag - 4) * 8, RAX)
+          fim
+          nag = nag + 1
+        fim
+        declarar p_disp1 = esse.enc.jmp_rel32()
+        declarar lbl_bound = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_bound, lbl_bound)
+        esse.enc.xor_rr(R10, R10)
+        esse.enc.carregar_indireto_disp(RCX, R11, 24)
+        esse.enc.carregar_indireto_disp(R11, R11, 16)
+        declarar nab = 0
+        para cada argr_b em args_lista faca
+          esse.carregar_reg(argr_b, RAX)
+          se nab == 0 entao
+            esse.enc.mov_rr(RDX, RAX)
+          senao se nab == 1 entao
+            esse.enc.mov_rr(R8, RAX)
+          senao se nab == 2 entao
+            esse.enc.mov_rr(R9, RAX)
+          senao
+            esse.enc.guardar_rsp(32 + (nab - 3) * 8, RAX)
+          fim
+          nab = nab + 1
+        fim
+        declarar p_disp2 = esse.enc.jmp_rel32()
+        declarar lbl_disp = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_disp1, lbl_disp)
+        esse.enc.patch_rel32(p_disp2, lbl_disp)
+        declarar ptab = esse.enc.lea_rip(RAX)
+        esse.patches_dados.colocar([ptab, "rdata", esse.table_off])
+        esse.enc.carregar_indice(RAX, RAX, R11)
+        esse.enc.call_reg(RAX)
+        declarar p_fimc = esse.enc.jmp_rel32()
+        declarar lbl_classe = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_classe, lbl_classe)
+        esse.enc.mov_rr(RCX, R11)
+        se tamanho(args_lista) >= 1 entao
+          esse.carregar_reg(args_lista[0], RDX)
+        senao
+          esse.enc.xor_rr(RDX, RDX)
+        fim
+        se tamanho(args_lista) >= 2 entao
+          esse.carregar_reg(args_lista[1], R8)
+        senao
+          esse.enc.xor_rr(R8, R8)
+        fim
+        se tamanho(args_lista) >= 3 entao
+          esse.carregar_reg(args_lista[2], R9)
+        senao
+          esse.enc.xor_rr(R9, R9)
+        fim
+        declarar nstk = 3
+        enquanto nstk < 6 faca
+          se tamanho(args_lista) > nstk entao
+            esse.carregar_reg(args_lista[nstk], RAX)
+          senao
+            esse.enc.xor_rr(RAX, RAX)
+          fim
+          esse.enc.guardar_rsp(32 + (nstk - 3) * 8, RAX)
+          nstk = nstk + 1
+        fim
+        declarar pcls = esse.enc.call_rel32()
+        esse.patches_chamada.colocar([pcls, esse.rt_ids["_rt_instanciar"]])
+        declarar lbl_fimc = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_fimc, lbl_fimc)
+        se dst_reg >= 0 entao
+          esse.guardar_reg(dst_reg, RAX)
+        fim
+      fim
+  fim
+
   funcao emitir_instr usando (esse, ins: dicionário, analise: dicionário) -> nulo
     declarar t = ins.t
     se t == "ConstInt" entao
@@ -1041,9 +1161,6 @@ classe GeradorNativo
       fim
       esse.guardar_reg(ins.dst, RAX)
     senao se t == "MakeClass" entao
-      se ins.parent_reg != nulo entao
-        esse.erro("heranca (extende) nao suportada na v1")
-      fim
       declarar fid_def = 0
       se ins.defaults != nulo entao
         se tamanho(ins.defaults[1]) != 0 entao
@@ -1071,13 +1188,19 @@ classe GeradorNativo
       fim
       esse.carregar_reg(ins.dst, R11)
       esse.enc.guardar_rsp(32, R11)
-      esse.emitir_aloc_lista(3)
+      esse.emitir_aloc_lista(4)
       esse.enc.mov_ri32(RAX, -777)
       esse.enc.guardar_indireto_disp(R10, 16, RAX)
       esse.enc.carregar_rsp(R11, 32)
       esse.enc.guardar_indireto_disp(R10, 24, R11)
       esse.enc.mov_ri32(RAX, fid_def)
       esse.enc.guardar_indireto_disp(R10, 32, RAX)
+      se ins.parent_reg != nulo entao
+        esse.carregar_reg(ins.parent_reg, RAX)
+      senao
+        esse.enc.xor_rr(RAX, RAX)
+      fim
+      esse.enc.guardar_indireto_disp(R10, 40, RAX)
       esse.guardar_reg(ins.dst, R10)
     senao se t == "MemberGet" entao
       se contem(chaves(analise.dicionarios), texto(ins.target)) entao
@@ -1093,109 +1216,88 @@ classe GeradorNativo
       senao
         esse.emitir_chamada_membro("_rt_membro_guardar", ins.target, ins.name, ins.src, -1)
       fim
+    senao se t == "LoadSuper" entao
+      se ins.src.t == "Local0" entao
+        esse.enc.carregar_rbp(R10, esse.disp_slot(0))
+      senao
+        esse.enc.carregar_rbp(R11, esse.disp_capturas())
+        esse.enc.carregar_indireto_disp(R10, R11, 16 + ins.src.idx * 8)
+      fim
+      esse.enc.carregar_indireto_disp(R11, R10, 16)
+      esse.enc.carregar_indireto_disp(R11, R11, 40)
+      esse.enc.guardar_rsp(32, R11)
+      esse.enc.guardar_rsp(40, R10)
+      esse.emitir_aloc_lista(2)
+      esse.enc.carregar_rsp(RAX, 32)
+      esse.enc.guardar_indireto_disp(R10, 16, RAX)
+      esse.enc.carregar_rsp(R11, 40)
+      esse.enc.carregar_indireto_disp(RAX, R11, 24)
+      esse.enc.guardar_indireto_disp(R10, 24, RAX)
+      esse.guardar_reg(ins.dst, R10)
+    senao se t == "MapCall" entao
+      declarar eh_filtrar = falso
+      se ins.filter entao
+        eh_filtrar = verdadeiro
+      senao se ins.name == "filtrar" entao
+        eh_filtrar = verdadeiro
+      senao se ins.name != "mapear" entao
+        esse.erro("MapCall nao suportado: " + ins.name)
+      fim
+      esse.carregar_reg(ins.target, R10)
+      esse.enc.carregar_indireto(RAX, R10)
+      esse.enc.guardar_rsp(40, RAX)
+      esse.enc.mov_ri32(RAX, 0)
+      esse.enc.guardar_rsp(32, RAX)
+      esse.enc.guardar_rsp(48, RAX)
+      declarar lbl_mloop = esse.enc.tamanho_bytes()
+      esse.enc.carregar_rsp(RCX, 32)
+      esse.enc.carregar_rsp(RDX, 40)
+      esse.enc.cmp_rr(RCX, RDX)
+      declarar p_mfim = esse.enc.jcc_rel32(CC_AE)
+      esse.carregar_reg(ins.target, R10)
+      esse.enc.add_ri8(R10, 16)
+      esse.enc.carregar_rsp(RCX, 32)
+      esse.enc.carregar_indice(RAX, R10, RCX)
+      esse.guardar_reg(ins.dst, RAX)
+      esse.emitir_chamada_cal(analise, ins.func_arg, [ins.dst], -1)
+      se eh_filtrar entao
+        esse.enc.test_rr(RAX, RAX)
+        declarar p_mpula = esse.enc.jcc_rel32(CC_E)
+        esse.carregar_reg(ins.dst, RDX)
+        esse.carregar_reg(ins.target, R10)
+        esse.enc.add_ri8(R10, 16)
+        esse.enc.carregar_rsp(RCX, 48)
+        esse.enc.guardar_indice(R10, RCX, RDX)
+        esse.enc.carregar_rsp(RCX, 48)
+        esse.enc.add_ri8(RCX, 1)
+        esse.enc.guardar_rsp(48, RCX)
+        declarar lbl_mpula = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_mpula, lbl_mpula)
+      senao
+        esse.carregar_reg(ins.target, R10)
+        esse.enc.add_ri8(R10, 16)
+        esse.enc.carregar_rsp(RCX, 32)
+        esse.enc.guardar_indice(R10, RCX, RAX)
+      fim
+      esse.enc.carregar_rsp(RCX, 32)
+      esse.enc.add_ri8(RCX, 1)
+      esse.enc.guardar_rsp(32, RCX)
+      declarar p_mvolta = esse.enc.jmp_rel32()
+      esse.enc.patch_rel32(p_mvolta, lbl_mloop)
+      declarar lbl_mfim = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_mfim, lbl_mfim)
+      se eh_filtrar entao
+        esse.carregar_reg(ins.target, R10)
+        esse.enc.carregar_rsp(R11, 48)
+        esse.enc.guardar_indireto(R10, R11)
+      fim
+      esse.carregar_reg(ins.target, RAX)
+      esse.guardar_reg(ins.dst, RAX)
     senao se t == "Call" entao
       se contem(chaves(analise.regbuiltin), texto(ins.callee)) entao
         esse.emitir_chamada_builtin(analise.regbuiltin[texto(ins.callee)], ins, analise)
-      senao se contem(chaves(analise.regfunc), texto(ins.callee)) entao
-        declarar fid = analise.regfunc[texto(ins.callee)]
-        declarar nai = 0
-        para cada argr em ins.args faca
-          esse.carregar_reg(argr, RAX)
-          se nai == 0 entao
-            esse.enc.mov_rr(RCX, RAX)
-          senao se nai == 1 entao
-            esse.enc.mov_rr(RDX, RAX)
-          senao se nai == 2 entao
-            esse.enc.mov_rr(R8, RAX)
-          senao se nai == 3 entao
-            esse.enc.mov_rr(R9, RAX)
-          senao
-            esse.enc.guardar_rsp(32 + (nai - 4) * 8, RAX)
-          fim
-          nai = nai + 1
-        fim
-        declarar pch = esse.enc.call_rel32()
-        esse.patches_chamada.colocar([pch, fid])
-        esse.guardar_reg(ins.dst, RAX)
       senao
-        esse.carregar_reg(ins.callee, R11)
-        esse.enc.carregar_indireto_disp(RAX, R11, 16)
-        esse.enc.mov_ri32(RDX, -777)
-        esse.enc.cmp_rr(RAX, RDX)
-        declarar p_classe = esse.enc.jcc_rel32(CC_E)
-        esse.enc.carregar_indireto_disp(RAX, R11, 0)
-        esse.enc.cmp_ri8(RAX, 3)
-        declarar p_bound = esse.enc.jcc_rel32(CC_E)
-        esse.enc.carregar_indireto_disp(R10, R11, 24)
-        esse.enc.carregar_indireto_disp(R11, R11, 16)
-        declarar nag = 0
-        para cada argr_g em ins.args faca
-          esse.carregar_reg(argr_g, RAX)
-          se nag == 0 entao
-            esse.enc.mov_rr(RCX, RAX)
-          senao se nag == 1 entao
-            esse.enc.mov_rr(RDX, RAX)
-          senao se nag == 2 entao
-            esse.enc.mov_rr(R8, RAX)
-          senao se nag == 3 entao
-            esse.enc.mov_rr(R9, RAX)
-          senao
-            esse.enc.guardar_rsp(32 + (nag - 4) * 8, RAX)
-          fim
-          nag = nag + 1
-        fim
-        declarar p_disp1 = esse.enc.jmp_rel32()
-        declarar lbl_bound = esse.enc.tamanho_bytes()
-        esse.enc.patch_rel32(p_bound, lbl_bound)
-        esse.enc.xor_rr(R10, R10)
-        esse.enc.carregar_indireto_disp(RCX, R11, 24)
-        esse.enc.carregar_indireto_disp(R11, R11, 16)
-        declarar nab = 0
-        para cada argr_b em ins.args faca
-          esse.carregar_reg(argr_b, RAX)
-          se nab == 0 entao
-            esse.enc.mov_rr(RDX, RAX)
-          senao se nab == 1 entao
-            esse.enc.mov_rr(R8, RAX)
-          senao se nab == 2 entao
-            esse.enc.mov_rr(R9, RAX)
-          senao
-            esse.enc.guardar_rsp(32 + (nab - 3) * 8, RAX)
-          fim
-          nab = nab + 1
-        fim
-        declarar p_disp2 = esse.enc.jmp_rel32()
-        declarar lbl_disp = esse.enc.tamanho_bytes()
-        esse.enc.patch_rel32(p_disp1, lbl_disp)
-        esse.enc.patch_rel32(p_disp2, lbl_disp)
-        declarar ptab = esse.enc.lea_rip(RAX)
-        esse.patches_dados.colocar([ptab, "rdata", esse.table_off])
-        esse.enc.carregar_indice(RAX, RAX, R11)
-        esse.enc.call_reg(RAX)
-        declarar p_fimc = esse.enc.jmp_rel32()
-        declarar lbl_classe = esse.enc.tamanho_bytes()
-        esse.enc.patch_rel32(p_classe, lbl_classe)
-        esse.enc.mov_rr(RCX, R11)
-        se tamanho(ins.args) >= 1 entao
-          esse.carregar_reg(ins.args[0], RDX)
-        senao
-          esse.enc.xor_rr(RDX, RDX)
-        fim
-        se tamanho(ins.args) >= 2 entao
-          esse.carregar_reg(ins.args[1], R8)
-        senao
-          esse.enc.xor_rr(R8, R8)
-        fim
-        se tamanho(ins.args) >= 3 entao
-          esse.carregar_reg(ins.args[2], R9)
-        senao
-          esse.enc.xor_rr(R9, R9)
-        fim
-        declarar pcls = esse.enc.call_rel32()
-        esse.patches_chamada.colocar([pcls, esse.rt_ids["_rt_instanciar"]])
-        declarar lbl_fimc = esse.enc.tamanho_bytes()
-        esse.enc.patch_rel32(p_fimc, lbl_fimc)
-        esse.guardar_reg(ins.dst, RAX)
+        esse.emitir_chamada_cal(analise, ins.callee, ins.args, ins.dst)
       fim
     senao
       esse.erro("instrucao " + t)

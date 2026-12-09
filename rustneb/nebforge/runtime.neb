@@ -94,12 +94,28 @@ funcao _rt_dict_tentar_obter(d, chave)
 fim
 
 # Instancia: lista [classe, campos_dict]; classe: lista [-777, metodos, defaults_fid].
+funcao _rt_buscar_metodo(cls, nome)
+  declarar atual = cls
+  enquanto atual != 0 faca
+    declarar m = _rt_dict_tentar_obter(atual[1], nome)
+    se m != 0 entao
+      retornar m
+    fim
+    atual = atual[3]
+  fim
+  retornar 0
+fim
+
 funcao _rt_membro_obter(inst, nome)
   declarar v = _rt_dict_tentar_obter(inst[1], nome)
   se v != 0 entao
     retornar v
   fim
-  declarar molde = _rt_dict_obter(inst[0][1], nome)
+  declarar molde = _rt_buscar_metodo(inst[0], nome)
+  se molde == 0 entao
+    _rt_levantar()
+    retornar 0
+  fim
   retornar [molde[0], inst, 1]
 fim
 
@@ -108,16 +124,24 @@ funcao _rt_membro_guardar(inst, nome, valor)
   retornar valor
 fim
 
-funcao _rt_instanciar(cls, a0, a1, a2)
+funcao _rt_retornar_esse(v)
+  retornar v
+fim
+
+funcao _rt_instanciar(cls, a0, a1, a2, a3, a4, a5)
   declarar inst = [cls, _rt_dict_novo()]
-  se cls[2] != 0 entao
-    declarar ligd = [cls[2], inst, 1]
-    ligd()
+  declarar atual = cls
+  enquanto atual != 0 faca
+    se atual[2] != 0 entao
+      declarar ligd = [atual[2], inst, 1]
+      ligd()
+    fim
+    atual = atual[3]
   fim
-  declarar moldec = _rt_dict_tentar_obter(cls[1], "construtor")
+  declarar moldec = _rt_buscar_metodo(cls, "construtor")
   se moldec != 0 entao
     declarar ligc = [moldec[0], inst, 1]
-    ligc(a0, a1, a2)
+    ligc(a0, a1, a2, a3, a4, a5)
   fim
   retornar inst
 fim
