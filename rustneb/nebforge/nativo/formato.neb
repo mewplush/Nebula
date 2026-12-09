@@ -293,7 +293,11 @@ classe MontadorNeutro
     fim
     declarar cd_len = 88 + 7 + numpag * 32
     declarar sig_len = 20 + cd_len
-    declarar link_va = data_va + _f_alinhar(tam_dados, 4096)
+    declarar data_vmsize = _f_alinhar(tam_dados, 4096)
+    se data_vmsize == 0 entao
+      data_vmsize = 4096
+    fim
+    declarar link_va = data_va + data_vmsize
     declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16 + 72 + 72 + 24
     declarar buf = []
     _f_u32(buf, 4277009103)
@@ -350,7 +354,7 @@ classe MontadorNeutro
     _f_u32(buf, cmd_dados)
     _f_nome16(buf, "__DATA")
     _f_u64(buf, data_va)
-    _f_u64(buf, _f_alinhar(tam_dados, 4096))
+    _f_u64(buf, data_vmsize)
     _f_u64(buf, data_off)
     _f_u64(buf, tam_dados)
     _f_u32(buf, 7)

@@ -100,6 +100,8 @@ jobs:
           for t in ola lista global; do codesign -s - -f /tmp/$t-macho || true; done
           codesign -dvvv /tmp/ola-macho || true
           otool -l /tmp/ola-macho | grep -A3 -E 'LC_CODE_SIGNATURE|__LINKEDIT' || true
+          /tmp/ola-macho; echo "exec-chamado rc=$?" || true
+          DYLD_PRINT_APIS=1 /tmp/ola-macho; echo "exec-dyld rc=$?" || true
       - name: Executar e conferir saida
         run: |
           set -e
