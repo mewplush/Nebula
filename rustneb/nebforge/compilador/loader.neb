@@ -815,7 +815,7 @@ funcao juntar_caminho_sep(base, nome, sep)
 fim
 
 funcao localizar_modulo(arquivo_atual, modulo)
-  declarar dirs = [dir_de(arquivo_atual), "."]
+  declarar dirs = [dir_de(arquivo_atual), dir_de(dir_de(arquivo_atual)), "."]
   declarar stdlib_env = ""
   tentar
     stdlib_env = variavel_ambiente("NEB_STDLIB")
@@ -832,8 +832,15 @@ funcao localizar_modulo(arquivo_atual, modulo)
   se encontrar(arquivo_atual, "\\") >= 0 entao
     sep_pad = "\\"
   fim
+  declarar dirs_exp = []
+  para cada base_x em dirs faca
+    dirs_exp.colocar(base_x)
+    para cada sub_x em ["compilador", "nativo", "ferramentas"] faca
+      dirs_exp.colocar(juntar_caminho_sep(base_x, sub_x, sep_pad))
+    fim
+  fim
   declarar exe_dirs = []
-  para cada base_em em dirs faca
+  para cada base_em em dirs_exp faca
     para cada ext_em em ["neb", "modneb"] faca
       declarar cand = juntar_caminho_sep(base_em, modulo + "." + ext_em, sep_pad)
       se arquivo_existe(cand) entao

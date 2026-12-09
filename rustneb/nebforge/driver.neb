@@ -180,7 +180,7 @@ funcao principal_driver_fn(args)
     fim
     declarar mod_rt_drv = nulo
     tentar
-      declarar cand_rt = ["nebforge/runtime.neb", "rustneb/nebforge/runtime.neb"]
+      declarar cand_rt = ["nebforge/nativo/runtime.neb", "rustneb/nebforge/nativo/runtime.neb", "nebforge/runtime.neb", "rustneb/nebforge/runtime.neb"]
       para cada caminho_rt em cand_rt faca
         se mod_rt_drv == nulo e arquivo_existe(caminho_rt) entao
           declarar pares_rt_drv = compilar_programa(caminho_rt)

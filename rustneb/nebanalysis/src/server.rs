@@ -412,7 +412,7 @@ const KEYWORDS: &[&str] = &[
 ];
 
 const BUILTIN_NAMES_LSP: &[&str] = &[
-    "falar", "tipo", "tamanho", "len", "inteiro", "texto", "str", "mostrar", "entrada", "faixa",
+    "falar", "tipo", "tamanho", "len", "inteiro", "texto", "str", "mostrar", "entrada", "entrada_bytes", "faixa",
     "ler_arquivo", "escrever_arquivo", "arquivo_existe", "listar_diretorio",
     "ler_bytes", "escrever_bytes", "escrever_erro",
     "argumentos", "variavel_ambiente", "ambiente", "diretorio_atual", "sair",

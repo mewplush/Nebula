@@ -1,0 +1,209 @@
+# LSP em Nebula (Stage 13.0, esqueleto): servidor JSON-RPC sobre stdio
+# escrito na propria linguagem, reusando parser/resolver do nebforge.
+# Fase A: initialize/shutdown, didOpen/didChange/didClose com
+# diagnosticos de sintaxe. Hover/completude/lint sao fases seguintes
+# (roteiro em ../docs/LSP_NEBULA.md).
+# Uso: neb run nebforge/lsp.neb   (cliente fala LSP via stdio)
+# Framing usa entrada_bytes (leitura exata): entrada() por linha
+# travaria, pois o corpo LSP nao termina necessariamente em \n.
+
+de parser importar analisar
+de json importar Json
+
+declarar docs_lsp = {}
+
+funcao _utf8_bytes(s)
+  declarar out = []
+  para cada c em s faca
+    declarar cp = codigo_char(c)
+    se cp < 128 entao
+      out.colocar(cp)
+    senao se cp < 2048 entao
+      out.colocar(192 + deslocar_direita(cp, 6))
+      out.colocar(128 + bit_e(cp, 63))
+    senao se cp < 65536 entao
+      out.colocar(224 + deslocar_direita(cp, 12))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 6), 63))
+      out.colocar(128 + bit_e(cp, 63))
+    senao
+      out.colocar(240 + deslocar_direita(cp, 18))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 12), 63))
+      out.colocar(128 + bit_e(deslocar_direita(cp, 6), 63))
+      out.colocar(128 + bit_e(cp, 63))
+    fim
+  fim
+  retornar out
+fim
+
+funcao _texto_de_bytes(bytes_l)
+  declarar out = ""
+  declarar i = 0
+  declarar n = tamanho(bytes_l)
+  enquanto i < n faca
+    declarar b0 = bytes_l[i]
+    se b0 < 128 entao
+      out = out + caractere(b0)
+      i = i + 1
+    senao se b0 < 224 e i + 1 < n entao
+      out = out + caractere(bit_e(b0, 31) * 64 + bit_e(bytes_l[i + 1], 63))
+      i = i + 2
+    senao se b0 < 240 e i + 2 < n entao
+      out = out + caractere(bit_e(b0, 15) * 4096 + bit_e(bytes_l[i + 1], 63) * 64 + bit_e(bytes_l[i + 2], 63))
+      i = i + 3
+    senao se i + 3 < n entao
+      out = out + caractere(bit_e(b0, 7) * 262144 + bit_e(bytes_l[i + 1], 63) * 4096 + bit_e(bytes_l[i + 2], 63) * 64 + bit_e(bytes_l[i + 3], 63))
+      i = i + 4
+    senao
+      i = i + 1
+    fim
+  fim
+  retornar out
+fim
+
+# Le uma linha de header (ate \n), byte a byte; nulo no EOF imediato.
+funcao _ler_linha_bytes()
+  declarar bytes_l = []
+  enquanto verdadeiro faca
+    declarar um = entrada_bytes(1)
+    se tamanho(um) == 0 entao
+      se tamanho(bytes_l) == 0 entao
+        retornar nulo
+      fim
+      retornar _texto_de_bytes(bytes_l)
+    fim
+    declarar b = um[0]
+    se b == 10 entao
+      retornar _texto_de_bytes(bytes_l)
+    fim
+    bytes_l.colocar(b)
+  fim
+fim
+
+funcao _sem_cr(s)
+  se tamanho(s) > 0 e subtexto(s, tamanho(s) - 1, tamanho(s)) == "\r" entao
+    retornar subtexto(s, 0, tamanho(s) - 1)
+  fim
+  retornar s
+fim
+
+funcao _ler_mensagem()
+  declarar tam = -1
+  declarar cab = _ler_linha_bytes()
+  se cab == nulo entao
+    retornar nulo
+  fim
+  cab = _sem_cr(cab)
+  enquanto cab != "" faca
+    declarar dois_pontos = encontrar(cab, ":")
+    se dois_pontos > 0 e subtexto(cab, 0, dois_pontos) == "Content-Length" entao
+      declarar valor_txt = subtexto(cab, dois_pontos + 1, tamanho(cab))
+      declarar vi = 0
+      enquanto vi < tamanho(valor_txt) e valor_txt[vi] == " " faca
+        vi = vi + 1
+      fim
+      tentar
+        tam = inteiro(subtexto(valor_txt, vi, tamanho(valor_txt)))
+      capturar erro_tam
+        tam = -1
+      fim
+    fim
+    cab = _ler_linha_bytes()
+    se cab == nulo entao
+      retornar nulo
+    fim
+    cab = _sem_cr(cab)
+  fim
+  se tam < 0 entao
+    retornar nulo
+  fim
+  retornar _texto_de_bytes(entrada_bytes(tam))
+fim
+
+funcao _enviar(obj)
+  declarar corpo = Json.texto_de(obj)
+  escrever("Content-Length: " + texto(tamanho(_utf8_bytes(corpo))) + "\r\n\r\n" + corpo)
+fim
+
+funcao _responder(id, resultado)
+  _enviar({jsonrpc: "2.0", id: id, result: resultado})
+fim
+
+funcao _diagnosticos_de(texto_doc)
+  declarar diags = []
+  tentar
+    analisar(_utf8_bytes(texto_doc))
+  capturar erro
+    declarar msgbruta = erro.mensagem
+    declarar sep1 = encontrar(msgbruta, ":")
+    declarar lin_d = 1
+    declarar col_d = 1
+    declarar msg_d = msgbruta
+    se sep1 > 0 entao
+      declarar resto_d = subtexto(msgbruta, sep1 + 1, tamanho(msgbruta))
+      declarar sep2 = encontrar(resto_d, ":")
+      se sep2 > 0 entao
+        tentar
+          lin_d = inteiro(subtexto(msgbruta, 0, sep1))
+          col_d = inteiro(subtexto(resto_d, 0, sep2))
+          msg_d = subtexto(resto_d, sep2 + 1, tamanho(resto_d))
+        capturar erro2
+          lin_d = 1
+          col_d = 1
+        fim
+      fim
+    fim
+    diags.colocar({range: {start: {line: lin_d - 1, character: col_d - 1}, end: {line: lin_d - 1, character: col_d}}, severity: 1, source: "nebula-lsp-neb", message: msg_d})
+  fim
+  retornar diags
+fim
+
+funcao _publicar(uri)
+  declarar texto_doc = ""
+  se contem(chaves(docs_lsp), uri) entao
+    texto_doc = docs_lsp[uri]
+  fim
+  _enviar({jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: {uri: uri, diagnostics: _diagnosticos_de(texto_doc)}})
+fim
+
+funcao principal()
+  declarar ativo = verdadeiro
+  enquanto ativo faca
+    declarar bruto = _ler_mensagem()
+    se bruto == nulo entao
+      ativo = falso
+    senao
+      declarar req = Json.analisar(bruto)
+      declarar metodo = req.method
+      declarar eh_req = contem(chaves(req), "id")
+      se metodo == "initialize" entao
+        _responder(req.id, {capabilities: {textDocumentSync: 1, hoverProvider: verdadeiro, completionProvider: {triggerCharacters: ["."]}}, serverInfo: {name: "nebula-lsp-neb", version: "0.1.0"}})
+      senao se metodo == "initialized" entao
+      senao se metodo == "shutdown" entao
+        _responder(req.id, nulo)
+      senao se metodo == "exit" entao
+        sair(0)
+      senao se metodo == "textDocument/didOpen" entao
+        declarar doc_o = req.params.textDocument
+        docs_lsp[doc_o.uri] = doc_o.text
+        _publicar(doc_o.uri)
+      senao se metodo == "textDocument/didChange" entao
+        declarar doc_c = req.params.textDocument
+        declarar mudancas = req.params.contentChanges
+        docs_lsp[doc_c.uri] = mudancas[tamanho(mudancas) - 1].text
+        _publicar(doc_c.uri)
+      senao se metodo == "textDocument/didClose" entao
+        declarar uri_f = req.params.textDocument.uri
+        se contem(chaves(docs_lsp), uri_f) entao
+          apagar(docs_lsp, uri_f)
+        fim
+        _enviar({jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: {uri: uri_f, diagnostics: []}})
+      senao se metodo == "textDocument/hover" entao
+        _responder(req.id, nulo)
+      senao se metodo == "textDocument/completion" entao
+        _responder(req.id, {isIncomplete: falso, items: []})
+      senao se eh_req entao
+        _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32601, message: "metodo nao suportado: " + metodo}})
+      fim
+    fim
+  fim
+fim

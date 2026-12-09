@@ -60,6 +60,7 @@ pub fn native_specs() -> &'static [NativeSpec] {
         NativeSpec { name: "str", signature: "str(valor) -> texto", doc: "Alias de texto()." },
         NativeSpec { name: "mostrar", signature: "mostrar(valores...)", doc: "Igual a falar()." },
         NativeSpec { name: "entrada", signature: "entrada() -> texto?", doc: "Lê uma linha do stdin (sem a quebra); nulo no fim da entrada (EOF)." },
+        NativeSpec { name: "entrada_bytes", signature: "entrada_bytes(n) -> lista", doc: "Lê até n bytes do stdin como lista de inteiros 0..255 (menos no EOF)." },
         NativeSpec { name: "faixa", signature: "faixa(fim) | faixa(inicio, fim, passo) -> lista", doc: "Lista de inteiros em faixa (com passo opcional)." },
         NativeSpec { name: "ler_arquivo", signature: "ler_arquivo(caminho) -> texto", doc: "Lê o arquivo inteiro como texto. Erro de Arquivo se falhar." },
         NativeSpec { name: "escrever_arquivo", signature: "escrever_arquivo(caminho, texto) -> nulo", doc: "Escreve (sobrescreve) o arquivo com o texto." },
@@ -216,6 +217,24 @@ pub fn install_builtins_into(g: &Env) {
             if n == 0 { return Ok(Value::Null); }
             if s.ends_with('\n') { s.pop(); if s.ends_with('\r') { s.pop(); } }
             Ok(Value::Str(s))
+        })));
+        g.define("entrada_bytes", Value::Native(Rc::new(|args| {
+            use std::io::{Read, Write};
+            std::io::stdout().flush().ok();
+            let n = as_int(args.get(0)).unwrap_or(0);
+            if n <= 0 { return Ok(Value::List(Rc::new(RefCell::new(Vec::new())))); }
+            let mut buf = vec![0u8; n as usize];
+            let mut got = 0usize;
+            let mut stdin = std::io::stdin();
+            while got < buf.len() {
+                match stdin.read(&mut buf[got..]) {
+                    Ok(0) => break,
+                    Ok(k) => got += k,
+                    Err(e) => return Err(NativeError::Msg(e.to_string())),
+                }
+            }
+            buf.truncate(got);
+            Ok(Value::List(Rc::new(RefCell::new(buf.into_iter().map(|b| Value::Int(b as i64)).collect()))))
         })));
         g.define("faixa", Value::Native(Rc::new(|args| {
             let (start,end,step) = match args.len() {

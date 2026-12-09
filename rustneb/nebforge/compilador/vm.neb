@@ -1448,6 +1448,7 @@ funcao importar_globais_builtin(g)
   g.vars["str"] = texto_vm_1
   g.vars["mostrar"] = imprimir_vm_4
   g.vars["entrada"] = entrada
+  g.vars["entrada_bytes"] = entrada_bytes
   g.vars["faixa"] = faixa
   g.vars["ler_arquivo"] = ler_arquivo
   g.vars["escrever_arquivo"] = escrever_arquivo

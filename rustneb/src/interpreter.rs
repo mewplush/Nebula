@@ -584,7 +584,10 @@ impl Interpreter {
 
 pub fn locate_module(current_file: &str, module: &str) -> Option<(String, String)> {
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-    if let Some(parent) = std::path::Path::new(current_file).parent() { dirs.push(parent.to_path_buf()); }
+    if let Some(parent) = std::path::Path::new(current_file).parent() {
+        dirs.push(parent.to_path_buf());
+        if let Some(grand) = parent.parent() { dirs.push(grand.to_path_buf()); }
+    }
     dirs.push(std::path::PathBuf::from("."));
     if let Ok(val) = std::env::var("NEB_STDLIB") {
         for d in std::env::split_paths(&val) { dirs.push(d); }
@@ -592,7 +595,16 @@ pub fn locate_module(current_file: &str, module: &str) -> Option<(String, String
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() { dirs.push(dir.join("stdlib")); }
     }
+    // Subpastas de organizacao do nebforge (compilador/nativo/ferramentas)
+    // tambem sao procuradas em cada base (espelhado em nebforge/loader.neb).
+    let mut expandidos: Vec<std::path::PathBuf> = Vec::new();
     for base in &dirs {
+        expandidos.push(base.clone());
+        for sub in ["compilador", "nativo", "ferramentas"] {
+            expandidos.push(base.join(sub));
+        }
+    }
+    for base in &expandidos {
         for ext in ["neb", "modneb"] {
             let cand = base.join(format!("{}.{}", module, ext));
             if cand.exists() {
