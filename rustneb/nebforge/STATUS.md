@@ -97,8 +97,13 @@
   `BUILTINS.md` por `scripts/gen_lsp_builtins.py`
   (`nebforge/lsp_builtins.neb`). `neb lsp --nebula` sobe o servidor
   Nebula pelo CLI (extensão: `nebula.serverArgs = ["lsp", "--nebula"]`).
-  O LSP Rust segue como primário até a fase C (lint NEB0xx +
-  codeAction) e D (formatting).
+  Fase C (lint NEB001–NEB502 completo, config `.neblint`, supressão
+  `# neb-ignore`, codeAction quickfix/organizeImports) e formatting
+  (porte de `nebrt/fmt.rs`) concluídas e conferidas diferencialmente
+  (12/12 probes de lint idênticos; formatting idêntico em 8/8
+  arquivos; codeAction idêntico). Extensão 1.0.10 instalada com o
+  LSP Nebula como padrão. Validação em corpus (144 arquivos de
+  `tests/` + `stdlib/`) em andamento no harness diferencial.
 - **Reorganização**: `compilador/` (front+VM), `nativo/` (emissores
   x86-64/PE/ELF/Mach-O + runtime), `ferramentas/` (dumpários/util);
   loaders (Rust, VM, lint) buscam `<modulo>` nessas subpastas.
