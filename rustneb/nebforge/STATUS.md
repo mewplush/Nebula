@@ -168,9 +168,15 @@ Correções que fecharam as divergências:
   na primeira inserção via `_rt_eh_texto` da chave
   (`_rt_dict_guardar`); textos do blob (offsets não alinhados) são
   reconhecidos.
+- **Pausa ao sair sob duplo-clique (PE)**: o entry detecta o pai
+  Explorer via Toolhelp32 (`CreateToolhelp32Snapshot`) e, nesse caso,
+  imprime `Pressione ESC para sair...` e aguarda ESC/ENTER (EOF não
+  trava) antes do `ExitProcess` — sem isso, programas de console
+  gerados pelo NebForge fecham a janela no duplo-clique antes de
+  serem lidos. Do terminal, o comportamento é o normal (sem pausa).
 
 Bootstrap verde após cada lote; hash do ponto fixo
-`B85CA8CA…` (10/dez/2026). Substituição do S0 pelo S3 verificada
+`388715C0…` (10/dez/2026). Substituição do S0 pelo S3 verificada
 (mesmo hash partindo do artefato S3) e geração nativa autônoma pelo
 S3 — ver `BOOTSTRAP.md`.
 
