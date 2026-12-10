@@ -128,11 +128,13 @@ classe GeradorNativo
   declarar retornam_bool = {}
   declarar retornam_lista = {}
   declarar retornam_nulo = {}
+  declarar retornam_lt = {}
   declarar defaults_por_func = {}
   declarar globais_nulos = {}
   declarar globais_conststr = {}
   declarar globais_dict = {}
   declarar globais_lista = {}
+  declarar globais_dv = {}
   declarar usa_runtime: booleano = falso
 
   construtor(esse)
@@ -249,6 +251,12 @@ classe GeradorNativo
     declarar slt = {}
     declarar vc = {}
     declarar svc = {}
+    declarar dv = {}
+    declarar sdv = {}
+    declarar ir = {}
+    declarar sir = {}
+    declarar schaves = {}
+    declarar slista_txt = {}
     se contem(esse.ids_param_xmm, fi) entao
       sfl["0"] = verdadeiro
     fim
@@ -300,6 +308,31 @@ classe GeradorNativo
         para cada ins em bl.instrs faca
           se ins.t == "MakeDict" entao
             dc[texto(ins.dst)] = verdadeiro
+            declarar tipo_dv = ""
+            para cada par_dv em ins.pairs faca
+              declarar tv_dv = ""
+              se contem(chaves(cs), texto(par_dv[1])) ou contem(chaves(tr), texto(par_dv[1])) entao
+                tv_dv = "texto"
+              senao se contem(chaves(bv), texto(par_dv[1])) entao
+                tv_dv = "bool"
+              senao se contem(chaves(nl), texto(par_dv[1])) entao
+                tv_dv = "nulo"
+              senao se contem(chaves(lr), texto(par_dv[1])) entao
+                tv_dv = "lista"
+              senao se contem(chaves(dc), texto(par_dv[1])) entao
+                tv_dv = "dict"
+              senao se contem(chaves(fl), texto(par_dv[1])) entao
+                tv_dv = "real"
+              fim
+              se tipo_dv == "" entao
+                tipo_dv = tv_dv
+              senao se tipo_dv != tv_dv entao
+                tipo_dv = "misto"
+              fim
+            fim
+            se tipo_dv != "" e tipo_dv != "misto" entao
+              dv[texto(ins.dst)] = tipo_dv
+            fim
           senao se ins.t == "PushHandler" entao
             tr[texto(ins.err_reg)] = verdadeiro
           senao se ins.t == "MakeList" entao
@@ -320,12 +353,25 @@ classe GeradorNativo
             se contem(chaves(cs), texto(ins.target)) ou contem(chaves(tr), texto(ins.target)) ou contem(chaves(lt), texto(ins.target)) entao
               tr[texto(ins.dst)] = verdadeiro
             fim
+          senao se ins.t == "IterInit" entao
+            se contem(chaves(dc), texto(ins.src)) entao
+              schaves[texto(ins.items_slot)] = verdadeiro
+            senao se contem(chaves(lt), texto(ins.src)) entao
+              slista_txt[texto(ins.items_slot)] = verdadeiro
+            fim
+          senao se ins.t == "IterAdvance" entao
+            se contem(chaves(schaves), texto(ins.items_slot)) ou contem(chaves(slista_txt), texto(ins.items_slot)) entao
+              tr[texto(ins.dst)] = verdadeiro
+              str_slot[texto(ins.item_slot)] = verdadeiro
+            fim
           senao se ins.t == "MakeFunc" entao
             se tamanho(ins.capture_srcs) == 0 entao
               rf[texto(ins.dst)] = ins.func
             fim
           senao se ins.t == "ConstFloat" entao
             fl[texto(ins.dst)] = verdadeiro
+          senao se ins.t == "ConstInt" entao
+            ir[texto(ins.dst)] = verdadeiro
           senao se ins.t == "ConstBool" entao
             bv[texto(ins.dst)] = verdadeiro
           senao se ins.t == "ConstNull" entao
@@ -335,6 +381,11 @@ classe GeradorNativo
           senao se ins.t == "Binary" entao
             se contem(chaves(fl), texto(ins.l)) ou contem(chaves(fl), texto(ins.r)) entao
               fl[texto(ins.dst)] = verdadeiro
+            fim
+            se ins.op == "/" e contem(chaves(ir), texto(ins.l)) e contem(chaves(ir), texto(ins.r)) entao
+              fl[texto(ins.dst)] = verdadeiro
+            senao se (ins.op == "+" ou ins.op == "-" ou ins.op == "*" ou ins.op == "%") e contem(chaves(ir), texto(ins.l)) e contem(chaves(ir), texto(ins.r)) entao
+              ir[texto(ins.dst)] = verdadeiro
             fim
             se ins.op == "==" ou ins.op == "!=" ou ins.op == "<" ou ins.op == ">" ou ins.op == "<=" ou ins.op == ">=" entao
               bv[texto(ins.dst)] = verdadeiro
@@ -346,6 +397,9 @@ classe GeradorNativo
           senao se ins.t == "Unary" entao
             se contem(chaves(fl), texto(ins.src)) entao
               fl[texto(ins.dst)] = verdadeiro
+            fim
+            se ins.op == "neg" e contem(chaves(ir), texto(ins.src)) entao
+              ir[texto(ins.dst)] = verdadeiro
             fim
             se ins.op == "nao" e contem(chaves(bv), texto(ins.src)) entao
               bv[texto(ins.dst)] = verdadeiro
@@ -369,7 +423,23 @@ classe GeradorNativo
             se fid_vc >= 0 e contem(chaves(esse.retornam_nulo), texto(fid_vc)) entao
               nl[texto(ins.dst)] = verdadeiro
             fim
+            se fid_vc >= 0 e contem(chaves(esse.retornam_lt), texto(fid_vc)) entao
+              lt[texto(ins.dst)] = verdadeiro
+            fim
           senao se ins.t == "MemberGet" entao
+            se contem(chaves(dc), texto(ins.target)) e contem(chaves(dv), texto(ins.target)) entao
+              se dv[texto(ins.target)] == "texto" entao
+                tr[texto(ins.dst)] = verdadeiro
+              senao se dv[texto(ins.target)] == "bool" entao
+                bv[texto(ins.dst)] = verdadeiro
+              senao se dv[texto(ins.target)] == "nulo" entao
+                nl[texto(ins.dst)] = verdadeiro
+              senao se dv[texto(ins.target)] == "lista" entao
+                lr[texto(ins.dst)] = verdadeiro
+              senao se dv[texto(ins.target)] == "dict" entao
+                dc[texto(ins.dst)] = verdadeiro
+              fim
+            fim
             se contem(chaves(dc), texto(ins.target)) entao
               declarar nomert_vc = ""
               se ins.name == "chaves" entao
@@ -412,6 +482,12 @@ classe GeradorNativo
             se contem(chaves(vc), texto(ins.src)) entao
               vc[texto(ins.dst)] = vc[texto(ins.src)]
             fim
+            se contem(chaves(dv), texto(ins.src)) entao
+              dv[texto(ins.dst)] = dv[texto(ins.src)]
+            fim
+            se contem(chaves(ir), texto(ins.src)) entao
+              ir[texto(ins.dst)] = verdadeiro
+            fim
             se contem(chaves(nl), texto(ins.src)) entao
               nl[texto(ins.dst)] = verdadeiro
             fim
@@ -446,6 +522,12 @@ classe GeradorNativo
             se contem(chaves(svc), texto(ins.slot)) entao
               vc[texto(ins.dst)] = svc[texto(ins.slot)]
             fim
+            se contem(chaves(sdv), texto(ins.slot)) entao
+              dv[texto(ins.dst)] = sdv[texto(ins.slot)]
+            fim
+            se contem(chaves(sir), texto(ins.slot)) entao
+              ir[texto(ins.dst)] = verdadeiro
+            fim
             se contem(chaves(snl), texto(ins.slot)) entao
               nl[texto(ins.dst)] = verdadeiro
             fim
@@ -470,6 +552,9 @@ classe GeradorNativo
             fim
             se contem(chaves(esse.globais_lista), ins.name) entao
               lr[texto(ins.dst)] = verdadeiro
+            fim
+            se contem(chaves(esse.globais_dv), ins.name) entao
+              dv[texto(ins.dst)] = esse.globais_dv[ins.name]
             fim
           senao se ins.t == "DeclLocal" ou ins.t == "StoreLocal" entao
             se contem(chaves(rf), texto(ins.src)) entao
@@ -496,6 +581,12 @@ classe GeradorNativo
             se contem(chaves(vc), texto(ins.src)) entao
               svc[texto(ins.slot)] = vc[texto(ins.src)]
             fim
+            se contem(chaves(dv), texto(ins.src)) entao
+              sdv[texto(ins.slot)] = dv[texto(ins.src)]
+            fim
+            se contem(chaves(ir), texto(ins.src)) entao
+              sir[texto(ins.slot)] = verdadeiro
+            fim
             se contem(chaves(nl), texto(ins.src)) entao
               snl[texto(ins.slot)] = verdadeiro
             fim
@@ -510,7 +601,7 @@ classe GeradorNativo
         fim
       fim
     fim
-    retornar {regfunc: rf, slotfunc: sf, conststr: cs, regbuiltin: rb, flutuantes: fl, dicionarios: dc, textoregs: tr, listaregs: lr, nullregs: nl, boolregs: bv, itemtexto: lt}
+    retornar {regfunc: rf, slotfunc: sf, conststr: cs, regbuiltin: rb, flutuantes: fl, dicionarios: dc, textoregs: tr, listaregs: lr, nullregs: nl, boolregs: bv, itemtexto: lt, intregs: ir, dv: dv}
   fim
 
   funcao registrar_texto usando (esse, s: texto) -> nulo
@@ -581,6 +672,7 @@ classe GeradorNativo
     esse.globais_conststr = {}
     esse.globais_dict = {}
     esse.globais_lista = {}
+    esse.globais_dv = {}
     declarar votos_globais = {}
     declarar fig = 0
     enquanto fig < tamanho(esse.funcs) faca
@@ -600,13 +692,17 @@ classe GeradorNativo
             senao se contem(chaves(ang.listaregs), texto(ing.src)) entao
               tipo_g = "lista"
             fim
+            declarar dv_g = ""
+            se contem(chaves(ang.dv), texto(ing.src)) entao
+              dv_g = ang.dv[texto(ing.src)]
+            fim
             se contem(chaves(votos_globais), ing.name) entao
               declarar vg_ant = votos_globais[ing.name]
-              se vg_ant[0] != tipo_g ou (tipo_g == "texto" e vg_ant[1] != valor_g) entao
-                votos_globais[ing.name] = ["misto", ""]
+              se vg_ant[0] != tipo_g ou (tipo_g == "texto" e vg_ant[1] != valor_g) ou vg_ant[2] != dv_g entao
+                votos_globais[ing.name] = ["misto", "", ""]
               fim
             senao
-              votos_globais[ing.name] = [tipo_g, valor_g]
+              votos_globais[ing.name] = [tipo_g, valor_g, dv_g]
             fim
           fim
         fim
@@ -623,6 +719,9 @@ classe GeradorNativo
         esse.globais_dict[nome_g] = verdadeiro
       senao se vg_fim[0] == "lista" entao
         esse.globais_lista[nome_g] = verdadeiro
+      fim
+      se vg_fim[2] != "" entao
+        esse.globais_dv[nome_g] = vg_fim[2]
       fim
     fim
     declarar novos_ret = {}
@@ -705,6 +804,10 @@ classe GeradorNativo
       fi6 = fi6 + 1
     fim
     esse.retornam_nulo = novos_nulo
+    esse.retornam_lt = {}
+    se contem(chaves(esse.rt_ids), "_rt_dict_chaves") entao
+      esse.retornam_lt[texto(esse.rt_ids["_rt_dict_chaves"])] = verdadeiro
+    fim
   fim
 
   funcao preparar usando (esse, modulo: dicionário) -> nulo
@@ -873,6 +976,7 @@ classe GeradorNativo
     esse.retornam_bool = {}
     esse.retornam_lista = {}
     esse.retornam_nulo = {}
+    esse.retornam_lt = {}
     esse.globais_nulos = {}
     esse.globais_conststr = {}
     esse.globais_dict = {}
@@ -1018,6 +1122,13 @@ classe GeradorNativo
     fim
     se (op == "+" ou op == "-" ou op == "*" ou op == "/" ou op == "%") e (contem(chaves(analise.conststr), texto(ins.l)) ou contem(chaves(analise.textoregs), texto(ins.l)) ou contem(chaves(analise.dicionarios), texto(ins.l)) ou contem(chaves(analise.listaregs), texto(ins.l)) ou contem(chaves(analise.conststr), texto(ins.r)) ou contem(chaves(analise.textoregs), texto(ins.r)) ou contem(chaves(analise.dicionarios), texto(ins.r)) ou contem(chaves(analise.listaregs), texto(ins.r))) entao
       esse.erro("operacao aritmetica em texto/lista/dicionario")
+    fim
+    se op == "/" e contem(chaves(analise.intregs), texto(ins.l)) e contem(chaves(analise.intregs), texto(ins.r)) entao
+      esse.enc.cvtsi2sd_casa(0, esse.disp_reg(ins.l))
+      esse.enc.cvtsi2sd_casa(1, esse.disp_reg(ins.r))
+      esse.enc.opsd(94, 0, 1)
+      esse.enc.guardar_movsd_casa(esse.disp_reg(dst), 0)
+      retornar
     fim
     se contem(chaves(analise.flutuantes), texto(ins.l)) ou contem(chaves(analise.flutuantes), texto(ins.r)) entao
       se contem(chaves(analise.flutuantes), texto(ins.l)) entao
@@ -1389,6 +1500,18 @@ classe GeradorNativo
         declarar pct2 = esse.enc.call_rel32()
         esse.patches_chamada.colocar([pct2, esse.id_rt_escrever_texto])
       fim
+    senao se contem(chaves(analise.itemtexto), texto(a0)) entao
+      se nao esse.usa_runtime entao
+        esse.erro("falar(lista de texto) requer runtime.neb")
+      fim
+      declarar flag_lt = 0
+      se nome == "falar" entao
+        flag_lt = 1
+      fim
+      esse.carregar_reg(a0, RCX)
+      esse.enc.mov_ri32(RDX, flag_lt)
+      declarar plt1 = esse.enc.call_rel32()
+      esse.patches_chamada.colocar([plt1, esse.rt_ids["_rt_imprimir_lista_texto"]])
     senao se contem(chaves(analise.listaregs), texto(a0)) entao
       se nao esse.usa_runtime entao
         esse.erro("falar(lista) requer runtime.neb")

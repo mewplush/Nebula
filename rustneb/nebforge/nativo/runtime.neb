@@ -29,7 +29,7 @@ funcao _rt_imprimir_inteiro(v, quebra)
     primeiro = falso
     pos = pos - 1
     buf[pos] = 48 + (x % 10)
-    x = x / 10
+    x = inteiro(x / 10)
   fim
   se sinal == 1 entao
     pos = pos - 1
@@ -218,6 +218,24 @@ funcao _rt_imprimir_lista(v, quebra)
   fim
 fim
 
+funcao _rt_imprimir_lista_texto(v, quebra)
+  escrever("[")
+  declarar i = 0
+  enquanto i < tamanho(v) faca
+    se i > 0 entao
+      escrever(", ")
+    fim
+    escrever("\"")
+    _rt_escrever_texto(v[i])
+    escrever("\"")
+    i = i + 1
+  fim
+  escrever("]")
+  se quebra == 1 entao
+    falar("")
+  fim
+fim
+
 funcao _rt_imprimir_dict(d, quebra)
   escrever("{")
   declarar par = d[0]
@@ -335,15 +353,31 @@ funcao _rt_imprimir_float(x, quebra)
     escrever("-")
   fim
   _rt_imprimir_inteiro(parte, 0)
-  escrever(".")
   declarar fr = a - parte
+  declarar digs = [0, 0, 0, 0, 0, 0]
   declarar casas = 0
   enquanto casas < 6 faca
     fr = fr * 10
     declarar dig = inteiro(fr)
-    _rt_imprimir_inteiro(dig, 0)
+    digs[casas] = dig
     fr = fr - dig
     casas = casas + 1
+  fim
+  declarar ult_nonzero = -1
+  declarar ci2 = 0
+  enquanto ci2 < 6 faca
+    se digs[ci2] != 0 entao
+      ult_nonzero = ci2
+    fim
+    ci2 = ci2 + 1
+  fim
+  se ult_nonzero >= 0 entao
+    escrever(".")
+    declarar cj = 0
+    enquanto cj <= ult_nonzero faca
+      _rt_imprimir_inteiro(digs[cj], 0)
+      cj = cj + 1
+    fim
   fim
   se quebra == 1 entao
     falar("")
