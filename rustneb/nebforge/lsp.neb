@@ -1210,6 +1210,17 @@ funcao _indice_publico(analise_mod)
   retornar simbolos
 fim
 
+funcao _analisar_modulo_cached(path_m, texto_m, vistos_m)
+  se contem(chaves(cache_modulos_lsp), path_m) e cache_modulos_lsp[path_m].source == texto_m entao
+    retornar cache_modulos_lsp[path_m].analise
+  fim
+  declarar an_m = _analisar_texto(path_m, texto_m, vistos_m)
+  se an_m != nulo entao
+    cache_modulos_lsp[path_m] = {source: texto_m, analise: an_m}
+  fim
+  retornar an_m
+fim
+
 funcao _analisar_texto(caminho, texto_doc, vistos)
   declarar stmts = nulo
   tentar
@@ -1234,7 +1245,7 @@ funcao _analisar_texto(caminho, texto_doc, vistos)
     vistos[mod_nome] = verdadeiro
     declarar loc = _localizar_modulo(mod_nome, caminho)
     se loc != nulo entao
-      declarar analise_mod = _analisar_texto(loc.path, loc.texto, vistos)
+      declarar analise_mod = _analisar_modulo_cached(loc.path, loc.texto, vistos)
       se analise_mod != nulo entao
         analise.modules[mod_nome] = {path: loc.path, symbols: _indice_publico(analise_mod), analysis: analise_mod}
       fim
@@ -6039,6 +6050,10 @@ funcao principal()
         se contem(chaves(analises_lsp), doc_o.uri) entao
           apagar(analises_lsp, doc_o.uri)
         fim
+        declarar path_o_inv = _uri_path(doc_o.uri)
+        se contem(chaves(cache_modulos_lsp), path_o_inv) entao
+          apagar(cache_modulos_lsp, path_o_inv)
+        fim
         _publicar(doc_o.uri)
       senao se metodo == "textDocument/didChange" entao
         declarar doc_c = req.params.textDocument
@@ -6046,6 +6061,10 @@ funcao principal()
         docs_lsp[doc_c.uri] = mudancas[tamanho(mudancas) - 1].text
         se contem(chaves(analises_lsp), doc_c.uri) entao
           apagar(analises_lsp, doc_c.uri)
+        fim
+        declarar path_c_inv = _uri_path(doc_c.uri)
+        se contem(chaves(cache_modulos_lsp), path_c_inv) entao
+          apagar(cache_modulos_lsp, path_c_inv)
         fim
         _publicar(doc_c.uri)
       senao se metodo == "textDocument/didSave" entao
