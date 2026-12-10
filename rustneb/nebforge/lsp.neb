@@ -6048,6 +6048,15 @@ funcao principal()
           apagar(analises_lsp, doc_c.uri)
         fim
         _publicar(doc_c.uri)
+      senao se metodo == "textDocument/didSave" entao
+        declarar doc_sv = req.params.textDocument
+        se contem(chaves(req.params), "text") entao
+          declarar tipo_txt_sv = tipo(req.params.text)
+          se tipo_txt_sv == "texto" ou tipo_txt_sv == "string" entao
+            docs_lsp[doc_sv.uri] = req.params.text
+          fim
+        fim
+        _publicar(doc_sv.uri)
       senao se metodo == "textDocument/didClose" entao
         declarar uri_f = req.params.textDocument.uri
         se contem(chaves(docs_lsp), uri_f) entao
