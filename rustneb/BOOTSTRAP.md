@@ -120,6 +120,12 @@ payloads devem continuar idênticos (o stub variará, o bytecode não).
 ## Limitações
 
 - O `.exe` final usa o stub `neb.exe`; sem ele, o payload não roda.
+- Cópias de distribuição das fontes (`target/release/nebforge/` e a
+  pasta `nebforge/` ao lado do `neb.exe` instalado) **sombreiam** as
+  do repositório na delegação `--backend *-nebforge` do CLI (ele
+  procura ao lado do executável primeiro). Após mudar qualquer fonte
+  em `nebforge/`, ressincronize as duas cópias — senão o CLI compila
+  com o código velho silenciosamente.
 - `--build-native` do nebforge emite payload v2 (bytecode), não a
   seção nativa v3 (Cranelift) do S0 — ver `nebforge/STATUS.md`.
 - Verificado em Windows x86_64. Os caminhos Unix (`.sh`, executável
