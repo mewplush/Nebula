@@ -799,6 +799,8 @@ funcao _stmt_fim(no)
       declarar cb = nulo
       se tipo(caso_sw) == "dicionário" e contem(chaves(caso_sw), "corpo") entao
         cb = caso_sw.corpo
+      senao se tipo(caso_sw) == "lista" e tamanho(caso_sw) == 2 entao
+        cb = caso_sw[1]
       fim
       se cb != nulo entao
         declarar ce = _fim_corpo(cb, no.l)
@@ -4156,6 +4158,9 @@ funcao _visitar_stmt(no_vs, esc_vs)
           _visitar_expr(caso_vs.valor, esc_vs)
         fim
         _visitar_lista(caso_vs.corpo, esc_vs)
+      senao se tipo(caso_vs) == "lista" e tamanho(caso_vs) == 2 entao
+        _visitar_expr(caso_vs[0], esc_vs)
+        _visitar_lista(caso_vs[1], esc_vs)
       senao se tipo(caso_vs) == "lista" entao
         _visitar_lista(caso_vs, esc_vs)
       fim
@@ -4617,6 +4622,494 @@ funcao _diag_menor(a_d, b_d)
     retornar a_d.col < b_d.col
   fim
   retornar a_d.code < b_d.code
+fim
+
+# ---------- formatador (porte de nebrt/src/fmt.rs) ----------
+
+funcao _pad_fmt(n)
+  declarar s = ""
+  declarar i = 0
+  enquanto i < n faca
+    s = s + "  "
+    i = i + 1
+  fim
+  retornar s
+fim
+
+funcao _fmt_programa(stmts_f)
+  se tamanho(stmts_f) == 0 entao
+    retornar ""
+  fim
+  retornar _fmt_stmts_fmt(stmts_f, 0) + "\n"
+fim
+
+funcao _fmt_stmts_fmt(lista_f, indent_f)
+  declarar partes_f = []
+  declarar i_f = 0
+  enquanto i_f < tamanho(lista_f) faca
+    declarar fold_f = _fmt_fold_desempacotar(lista_f, i_f, indent_f)
+    se fold_f != nulo entao
+      partes_f.colocar(fold_f.texto)
+      i_f = i_f + fold_f.consumidos
+      continuar
+    fim
+    partes_f.colocar(_fmt_stmt_fmt(lista_f[i_f], indent_f))
+    i_f = i_f + 1
+  fim
+  retornar partes_f.juntar("\n")
+fim
+
+funcao _alvo_desempacotar(no_a, indent_a)
+  se tipo(no_a) != "dicionário" ou nao contem(chaves(no_a), "t") entao
+    retornar nulo
+  fim
+  se no_a.t == "decl" entao
+    declarar s_a = no_a.nome
+    se no_a.tipo != nulo entao
+      s_a = s_a + ": " + no_a.tipo
+    fim
+    retornar {alvo: s_a, valor: no_a.valor}
+  senao se no_a.t == "assign" entao
+    retornar {alvo: no_a.nome, valor: no_a.valor}
+  senao se no_a.t == "memberassign" entao
+    retornar {alvo: _fmt_prec_fmt(no_a.alvo, 9, indent_a).texto + "." + no_a.nome, valor: no_a.valor}
+  senao se no_a.t == "indexassign" entao
+    retornar {alvo: _fmt_prec_fmt(no_a.alvo, 9, indent_a).texto + "[" + _fmt_expr_fmt(no_a.indice, indent_a) + "]", valor: no_a.valor}
+  fim
+  retornar nulo
+fim
+
+funcao _fmt_fold_desempacotar(lista_d, i_d, indent_d)
+  declarar no_d = lista_d[i_d]
+  se tipo(no_d) != "dicionário" ou nao contem(chaves(no_d), "t") ou no_d.t != "decl" entao
+    retornar nulo
+  fim
+  se no_d.tipo != nulo ou no_d.eh_const == verdadeiro ou nao _comeca_com(no_d.nome, "_tupla_desempacotar_") entao
+    retornar nulo
+  fim
+  declarar tmp_d = no_d.nome
+  declarar alvos_d = []
+  declarar k_d = 0
+  declarar j_d = i_d + 1
+  enquanto j_d < tamanho(lista_d) faca
+    declarar info_d = _alvo_desempacotar(lista_d[j_d], indent_d)
+    se info_d == nulo entao
+      quebrar
+    fim
+    declarar val_d = info_d.valor
+    declarar ok_d = tipo(val_d) == "dicionário" e contem(chaves(val_d), "t") e val_d.t == "index" e tipo(val_d.alvo) == "dicionário" e val_d.alvo.t == "var" e val_d.alvo.nome == tmp_d e tipo(val_d.indice) == "dicionário" e val_d.indice.t == "int" e val_d.indice.v == k_d
+    se nao ok_d entao
+      quebrar
+    fim
+    alvos_d.colocar(info_d.alvo)
+    k_d = k_d + 1
+    j_d = j_d + 1
+  fim
+  se tamanho(alvos_d) >= 2 entao
+    retornar {texto: _pad_fmt(indent_d) + alvos_d.juntar(", ") + " = " + _fmt_expr_fmt(no_d.valor, indent_d), consumidos: j_d - i_d}
+  fim
+  retornar nulo
+fim
+
+funcao _fmt_params_fmt(no_p)
+  declarar partes_p = []
+  declarar i_p = 0
+  enquanto i_p < tamanho(no_p.params) faca
+    declarar s_p = no_p.params[i_p]
+    se i_p < tamanho(no_p.tipos) e no_p.tipos[i_p] != nulo entao
+      s_p = s_p + ": " + no_p.tipos[i_p]
+    fim
+    se i_p < tamanho(no_p.padroes) e no_p.padroes[i_p] != nulo entao
+      s_p = s_p + " = " + _fmt_expr_fmt(no_p.padroes[i_p], 0)
+    fim
+    partes_p.colocar(s_p)
+    i_p = i_p + 1
+  fim
+  retornar partes_p.juntar(", ")
+fim
+
+funcao _fmt_se_fmt(no_s, indent_s, prefixo_s)
+  declarar saida_s = _pad_fmt(indent_s) + prefixo_s + " " + _fmt_expr_fmt(no_s.cond, indent_s) + " então\n"
+  saida_s = saida_s + _fmt_stmts_fmt(no_s.bloco_entao, indent_s + 1)
+  se tamanho(no_s.bloco_senao) == 1 e tipo(no_s.bloco_senao[0]) == "dicionário" e contem(chaves(no_s.bloco_senao[0]), "t") e no_s.bloco_senao[0].t == "if" entao
+    saida_s = saida_s + "\n" + _fmt_se_fmt(no_s.bloco_senao[0], indent_s, "senão se")
+    retornar saida_s
+  fim
+  se tamanho(no_s.bloco_senao) > 0 entao
+    saida_s = saida_s + "\n" + _pad_fmt(indent_s) + "senão\n" + _fmt_stmts_fmt(no_s.bloco_senao, indent_s + 1)
+  fim
+  saida_s = saida_s + "\n" + _pad_fmt(indent_s) + "fim"
+  retornar saida_s
+fim
+
+funcao _fmt_stmt_fmt(no_f, indent_f)
+  declarar p_f = _pad_fmt(indent_f)
+  se tipo(no_f) != "dicionário" ou nao contem(chaves(no_f), "t") entao
+    retornar p_f
+  fim
+  declarar t_f = texto(no_f.t)
+  se t_f == "expr" entao
+    retornar p_f + _fmt_expr_fmt(no_f.expr, indent_f)
+  senao se t_f == "decl" entao
+    declarar s_f = p_f + "declarar "
+    se no_f.eh_const == verdadeiro entao
+      s_f = s_f + "constante "
+    fim
+    s_f = s_f + no_f.nome
+    se no_f.tipo != nulo entao
+      s_f = s_f + ": " + no_f.tipo
+    fim
+    s_f = s_f + " = " + _fmt_expr_fmt(no_f.valor, indent_f)
+    retornar s_f
+  senao se t_f == "assign" entao
+    retornar p_f + no_f.nome + " = " + _fmt_expr_fmt(no_f.valor, indent_f)
+  senao se t_f == "memberassign" entao
+    retornar p_f + _fmt_prec_fmt(no_f.alvo, 9, indent_f).texto + "." + no_f.nome + " = " + _fmt_expr_fmt(no_f.valor, indent_f)
+  senao se t_f == "indexassign" entao
+    retornar p_f + _fmt_prec_fmt(no_f.alvo, 9, indent_f).texto + "[" + _fmt_expr_fmt(no_f.indice, indent_f) + "] = " + _fmt_expr_fmt(no_f.valor, indent_f)
+  senao se t_f == "if" entao
+    retornar _fmt_se_fmt(no_f, indent_f, "se")
+  senao se t_f == "while" entao
+    retornar p_f + "enquanto " + _fmt_expr_fmt(no_f.cond, indent_f) + " faça\n" + _fmt_stmts_fmt(no_f.corpo, indent_f + 1) + "\n" + p_f + "fim"
+  senao se t_f == "func" entao
+    declarar cabeca_f = ""
+    se no_f.nome == "construtor" entao
+      cabeca_f = "construtor(" + _fmt_params_fmt(no_f) + ")"
+    senao
+      cabeca_f = "função " + no_f.nome + "(" + _fmt_params_fmt(no_f) + ")"
+    fim
+    declarar s_f2 = p_f + cabeca_f
+    se no_f.tiporet != nulo entao
+      s_f2 = s_f2 + " -> " + no_f.tiporet
+    fim
+    s_f2 = s_f2 + "\n" + _fmt_stmts_fmt(no_f.corpo, indent_f + 1) + "\n" + p_f + "fim"
+    retornar s_f2
+  senao se t_f == "return" entao
+    se contem(chaves(no_f), "valor") e no_f.valor != nulo entao
+      retornar p_f + "retornar " + _fmt_expr_fmt(no_f.valor, indent_f)
+    fim
+    retornar p_f + "retornar"
+  senao se t_f == "block" entao
+    retornar _fmt_stmts_fmt(no_f.corpo, indent_f)
+  senao se t_f == "class" entao
+    declarar s_c = p_f + "classe " + no_f.nome
+    se no_f.pai != nulo entao
+      s_c = s_c + " extende " + no_f.pai
+    fim
+    s_c = s_c + "\n"
+    declarar partes_c = []
+    para cada m_c em no_f.metodos faca
+      partes_c.colocar(_fmt_stmt_fmt(m_c, indent_f + 1))
+    fim
+    s_c = s_c + partes_c.juntar("\n") + "\n" + p_f + "fim"
+    retornar s_c
+  senao se t_f == "enum" entao
+    declarar s_e = p_f + "enum " + no_f.nome + "\n"
+    para cada v_e em no_f.variantes faca
+      s_e = s_e + _pad_fmt(indent_f + 1) + v_e + "\n"
+    fim
+    retornar s_e + p_f + "fim"
+  senao se t_f == "for" entao
+    retornar p_f + "para cada " + no_f.var + " em " + _fmt_expr_fmt(no_f.iter, indent_f) + " faça\n" + _fmt_stmts_fmt(no_f.corpo, indent_f + 1) + "\n" + p_f + "fim"
+  senao se t_f == "forrange" entao
+    declarar s_fr = p_f + "caminhando " + no_f.var + " de " + _fmt_expr_fmt(no_f.inicio, indent_f) + " até " + _fmt_expr_fmt(no_f.fim, indent_f)
+    se no_f.passo != nulo entao
+      s_fr = s_fr + " mudando " + _fmt_expr_fmt(no_f.passo, indent_f)
+    fim
+    retornar s_fr + " faça\n" + _fmt_stmts_fmt(no_f.corpo, indent_f + 1) + "\n" + p_f + "fim"
+  senao se t_f == "import" entao
+    se no_f.apelido != nulo entao
+      retornar p_f + "importar " + no_f.modulo + " como " + no_f.apelido
+    senao se tamanho(no_f.nomes) == 0 entao
+      retornar p_f + "importar " + no_f.modulo
+    senao
+      retornar p_f + "de " + no_f.modulo + " importar " + no_f.nomes.juntar(", ")
+    fim
+  senao se t_f == "conferir" entao
+    declarar cond_cf = no_f.cond
+    declarar msg_cf = no_f.msg
+    se tipo(cond_cf) == "dicionário" e cond_cf.t == "list" e tamanho(cond_cf.itens) >= 1 entao
+      se tamanho(cond_cf.itens) >= 2 e msg_cf == nulo entao
+        msg_cf = cond_cf.itens[1]
+      fim
+      cond_cf = cond_cf.itens[0]
+    fim
+    declarar s_cf = p_f + "conferir " + _fmt_expr_fmt(cond_cf, indent_f)
+    se no_f.nome != nulo entao
+      s_cf = s_cf + " usando " + _fmt_expr_fmt(no_f.nome, indent_f)
+    fim
+    se msg_cf != nulo entao
+      s_cf = s_cf + " detalhes " + _fmt_expr_fmt(msg_cf, indent_f)
+    fim
+    retornar s_cf
+  senao se t_f == "raise" entao
+    se tipo(no_f.nome) == "dicionário" e no_f.nome.t == "str" e no_f.nome.v == "Erro" entao
+      retornar p_f + "levantar " + _fmt_expr_fmt(no_f.dets, indent_f)
+    fim
+    retornar p_f + "levantar " + _fmt_expr_fmt(no_f.nome, indent_f) + ", " + _fmt_expr_fmt(no_f.dets, indent_f)
+  senao se t_f == "try" entao
+    declarar s_t = p_f + "tentar\n" + _fmt_stmts_fmt(no_f.corpo, indent_f + 1)
+    s_t = s_t + "\n" + p_f + "capturar"
+    se no_f.erro != nulo entao
+      s_t = s_t + " " + texto(no_f.erro)
+    fim
+    s_t = s_t + "\n" + _fmt_stmts_fmt(no_f.bloco_capturar, indent_f + 1) + "\n" + p_f + "fim"
+    retornar s_t
+  senao se t_f == "switch" entao
+    declarar s_sw = p_f + "comparar " + _fmt_expr_fmt(no_f.expr, indent_f) + "\n"
+    declarar blocos_sw = []
+    para cada caso_sw2 em no_f.casos faca
+      se tipo(caso_sw2) == "dicionário" e contem(chaves(caso_sw2), "corpo") entao
+        declarar b_sw = _pad_fmt(indent_f + 1) + "caso " + _fmt_expr_fmt(caso_sw2.valor, indent_f + 1) + " então\n" + _fmt_stmts_fmt(caso_sw2.corpo, indent_f + 2)
+        blocos_sw.colocar(b_sw)
+      senao se tipo(caso_sw2) == "lista" e tamanho(caso_sw2) == 2 entao
+        declarar b_sw2 = _pad_fmt(indent_f + 1) + "caso " + _fmt_expr_fmt(caso_sw2[0], indent_f + 1) + " então\n" + _fmt_stmts_fmt(caso_sw2[1], indent_f + 2)
+        blocos_sw.colocar(b_sw2)
+      fim
+    fim
+    se no_f.padrao != nulo entao
+      blocos_sw.colocar(_pad_fmt(indent_f + 1) + "senão\n" + _fmt_stmts_fmt(no_f.padrao, indent_f + 2))
+    fim
+    retornar s_sw + blocos_sw.juntar("\n") + "\n" + p_f + "fim"
+  senao se t_f == "break" entao
+    retornar p_f + "quebrar"
+  senao se t_f == "continue" entao
+    retornar p_f + "continuar"
+  senao se t_f == "error" entao
+    retornar p_f + "# erro de sintaxe"
+  fim
+  retornar p_f
+fim
+
+funcao _prec_op_fmt(op_f)
+  se op_f == "ou" entao
+    retornar 1
+  senao se op_f == "e" entao
+    retornar 2
+  senao se op_f == "==" ou op_f == "!=" entao
+    retornar 3
+  senao se op_f == "<" ou op_f == ">" ou op_f == "<=" ou op_f == ">=" ou op_f == "em" entao
+    retornar 4
+  senao se op_f == "+" ou op_f == "-" entao
+    retornar 5
+  senao se op_f == "*" ou op_f == "/" ou op_f == "%" entao
+    retornar 6
+  senao se op_f == "^" entao
+    retornar 7
+  fim
+  retornar 9
+fim
+
+funcao _texto_citado(s_q)
+  declarar saida_q = "\""
+  para cada c_q em s_q faca
+    se c_q == "\\" entao
+      saida_q = saida_q + "\\\\"
+    senao se c_q == "\"" entao
+      saida_q = saida_q + "\\\""
+    senao se c_q == "\n" entao
+      saida_q = saida_q + "\\n"
+    senao se c_q == "\t" entao
+      saida_q = saida_q + "\\t"
+    senao se c_q == "\r" entao
+      saida_q = saida_q + "\\r"
+    senao se c_q == "$" entao
+      saida_q = saida_q + "\\$"
+    senao
+      saida_q = saida_q + c_q
+    fim
+  fim
+  retornar saida_q + "\""
+fim
+
+funcao _fmt_float_fmt(v_f)
+  declarar s_f = texto(v_f)
+  se _contem_txt(s_f, ".") ou _contem_txt(s_f, "e") ou _contem_txt(s_f, "inf") ou _contem_txt(s_f, "NaN") entao
+    retornar s_f
+  fim
+  retornar s_f + ".0"
+fim
+
+funcao _eh_chave_simples(s_k)
+  se tamanho(s_k) == 0 ou nao _eh_letra_id(s_k[0]) entao
+    retornar falso
+  fim
+  declarar i_k = 0
+  enquanto i_k < tamanho(s_k) faca
+    se nao _eh_id(s_k[i_k]) entao
+      retornar falso
+    fim
+    i_k = i_k + 1
+  fim
+  retornar nao _contem_lista(["se", "então", "entao", "senão", "senao", "fim", "declarar", "função", "funcao", "retornar", "enquanto", "para", "classe", "construtor", "verdadeiro", "falso", "nulo", "e", "ou", "não", "nao", "em", "de", "como", "importar", "tentar", "capturar", "comparar", "caso", "super", "conferir", "levantar", "caminhando", "quebrar", "parar", "continuar"], s_k)
+fim
+
+funcao _fmt_expr_fmt(no_e, indent_e)
+  retornar _fmt_prec_fmt(no_e, 0, indent_e).texto
+fim
+
+funcao _fmt_prec_fmt(no_e, ctx_e, indent_e)
+  declarar s_e = ""
+  declarar prec_e = 9
+  se tipo(no_e) != "dicionário" ou nao contem(chaves(no_e), "t") entao
+    retornar {texto: "nulo", prec: 9}
+  fim
+  declarar t_e = texto(no_e.t)
+  se t_e == "int" entao
+    s_e = texto(no_e.v)
+  senao se t_e == "float" entao
+    s_e = _fmt_float_fmt(no_e.v)
+  senao se t_e == "str" entao
+    s_e = _texto_citado(no_e.v)
+  senao se t_e == "bool" entao
+    se no_e.v entao
+      s_e = "verdadeiro"
+    senao
+      s_e = "falso"
+    fim
+  senao se t_e == "nulo" entao
+    s_e = "nulo"
+  senao se t_e == "var" entao
+    s_e = no_e.nome
+  senao se t_e == "super" entao
+    s_e = "super"
+  senao se t_e == "error" entao
+    s_e = "nulo"
+  senao se t_e == "un" entao
+    prec_e = 8
+    se no_e.op == "neg" entao
+      s_e = "-" + _fmt_prec_fmt(no_e.expr, 8, indent_e).texto
+    senao
+      s_e = "não " + _fmt_prec_fmt(no_e.expr, 8, indent_e).texto
+    fim
+  senao se t_e == "bin" entao
+    declarar p_e = _prec_op_fmt(texto(no_e.op))
+    prec_e = p_e
+    declarar lc_e = p_e
+    declarar rc_e = p_e + 1
+    se texto(no_e.op) == "^" entao
+      lc_e = p_e + 1
+      rc_e = p_e
+    fim
+    s_e = _fmt_prec_fmt(no_e.esq, lc_e, indent_e).texto + " " + texto(no_e.op) + " " + _fmt_prec_fmt(no_e.dir, rc_e, indent_e).texto
+  senao se t_e == "assign" entao
+    prec_e = 0
+    s_e = no_e.nome + " = " + _fmt_expr_fmt(no_e.valor, indent_e)
+  senao se t_e == "call" entao
+    prec_e = 9
+    declarar args_e = []
+    para cada arg_e em no_e.args faca
+      args_e.colocar(_fmt_expr_fmt(arg_e, indent_e))
+    fim
+    s_e = _fmt_prec_fmt(no_e.f, 9, indent_e).texto + "(" + args_e.juntar(", ") + ")"
+  senao se t_e == "list" entao
+    prec_e = 9
+    declarar itens_e = []
+    para cada item_e2 em no_e.itens faca
+      itens_e.colocar(_fmt_expr_fmt(item_e2, indent_e))
+    fim
+    s_e = "[" + itens_e.juntar(", ") + "]"
+  senao se t_e == "dict" entao
+    prec_e = 9
+    declarar pares_e = []
+    para cada par_e em no_e.pares faca
+      declarar chave_e = par_e[0]
+      declarar ks_e = ""
+      se tipo(chave_e) == "dicionário" e chave_e.t == "str" e _eh_chave_simples(chave_e.v) entao
+        ks_e = chave_e.v
+      senao
+        ks_e = _fmt_expr_fmt(chave_e, indent_e)
+      fim
+      pares_e.colocar(ks_e + ": " + _fmt_expr_fmt(par_e[1], indent_e))
+    fim
+    s_e = "{" + pares_e.juntar(", ") + "}"
+  senao se t_e == "index" entao
+    prec_e = 9
+    s_e = _fmt_prec_fmt(no_e.alvo, 9, indent_e).texto + "[" + _fmt_expr_fmt(no_e.indice, indent_e) + "]"
+  senao se t_e == "member" entao
+    prec_e = 9
+    s_e = _fmt_prec_fmt(no_e.alvo, 9, indent_e).texto + "." + no_e.nome
+  senao se t_e == "lambda" entao
+    prec_e = 9
+    declarar cabeca_e = "(" + _fmt_params_fmt(no_e) + ") => "
+    se no_e.is_expr == verdadeiro entao
+      declarar corpo_e = no_e.corpo
+      se tipo(corpo_e) == "dicionário" e contem(chaves(corpo_e), "t") e corpo_e.t == "return" entao
+        declarar rv_e = corpo_e.valor
+        se rv_e == nulo ou (tipo(rv_e) == "dicionário" e rv_e.t == "nulo") entao
+          s_e = cabeca_e + "nulo"
+        senao
+          s_e = cabeca_e + _fmt_expr_fmt(rv_e, indent_e)
+        fim
+      senao se tipo(corpo_e) == "dicionário" e contem(chaves(corpo_e), "t") e corpo_e.t == "block" e tamanho(corpo_e.corpo) == 1 e corpo_e.corpo[0].t == "return" entao
+        declarar rv_e_b = corpo_e.corpo[0].valor
+        se rv_e_b == nulo ou (tipo(rv_e_b) == "dicionário" e rv_e_b.t == "nulo") entao
+          s_e = cabeca_e + "nulo"
+        senao
+          s_e = cabeca_e + _fmt_expr_fmt(rv_e_b, indent_e)
+        fim
+      senao
+        s_e = cabeca_e + _fmt_stmt_fmt(corpo_e, indent_e)
+      fim
+    senao
+      declarar corpo_e2 = no_e.corpo
+      se tipo(corpo_e2) == "dicionário" e contem(chaves(corpo_e2), "t") e corpo_e2.t == "block" entao
+        s_e = cabeca_e + "{\n" + _fmt_stmts_fmt(corpo_e2.corpo, indent_e + 1) + "\n" + _pad_fmt(indent_e) + "}"
+      senao se tipo(corpo_e2) == "dicionário" e contem(chaves(corpo_e2), "t") e corpo_e2.t == "return" entao
+        declarar rv_e2 = corpo_e2.valor
+        se rv_e2 == nulo ou (tipo(rv_e2) == "dicionário" e rv_e2.t == "nulo") entao
+          s_e = cabeca_e + "nulo"
+        senao
+          s_e = cabeca_e + _fmt_expr_fmt(rv_e2, indent_e)
+        fim
+      senao
+        s_e = cabeca_e + _fmt_stmt_fmt(corpo_e2, indent_e)
+      fim
+    fim
+  senao se t_e == "ifexpr" entao
+    prec_e = 9
+    declarar ent_e = nulo
+    declarar sen_e = nulo
+    se contem(chaves(no_e), "entao_expr") entao
+      ent_e = no_e.entao_expr
+      sen_e = no_e.senao_expr
+    senao se contem(chaves(no_e), "entao") entao
+      ent_e = no_e.entao
+      sen_e = no_e.senao
+    fim
+    s_e = "(se " + _fmt_expr_fmt(no_e.cond, indent_e) + " então " + _fmt_expr_fmt(ent_e, indent_e) + " senão " + _fmt_expr_fmt(sen_e, indent_e) + ")"
+  senao
+    s_e = "nulo"
+  fim
+  se prec_e < ctx_e entao
+    retornar {texto: "(" + s_e + ")", prec: prec_e}
+  fim
+  retornar {texto: s_e, prec: prec_e}
+fim
+
+funcao _formatar(req)
+  declarar uri_fmt = req.params.textDocument.uri
+  declarar texto_fmt = ""
+  se contem(chaves(docs_lsp), uri_fmt) entao
+    texto_fmt = docs_lsp[uri_fmt]
+  fim
+  declarar stmts_fmt = nulo
+  tentar
+    stmts_fmt = analisar(_utf8_bytes(texto_fmt))
+  capturar erro_fmt
+    retornar []
+  fim
+  declarar formatado = _fmt_programa(stmts_fmt)
+  se formatado == texto_fmt entao
+    retornar []
+  fim
+  declarar linhas_fmt = dividir(texto_fmt, "\n")
+  declarar ultima_linha_fmt = tamanho(linhas_fmt) - 1
+  declarar ult_txt_fmt = ""
+  se ultima_linha_fmt >= 0 entao
+    ult_txt_fmt = _sem_cr(linhas_fmt[ultima_linha_fmt])
+  fim
+  retornar [{range: {start: {line: 0, character: 0}, end: {line: ultima_linha_fmt, character: tamanho(ult_txt_fmt)}}, newText: formatado}]
 fim
 
 # ---------- diagnosticos (sintaxe + lint, fase C) ----------
@@ -5534,7 +6027,7 @@ funcao principal()
         declarar metodo = req.method
         declarar eh_req = contem(chaves(req), "id")
         se metodo == "initialize" entao
-        _responder(req.id, {capabilities: {textDocumentSync: {openClose: verdadeiro, change: 1, save: {includeText: falso}}, documentSymbolProvider: verdadeiro, hoverProvider: verdadeiro, definitionProvider: verdadeiro, completionProvider: {triggerCharacters: [".", "(", ","], resolveProvider: falso}, referencesProvider: verdadeiro, renameProvider: {prepareProvider: verdadeiro}, signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: []}, documentHighlightProvider: verdadeiro, foldingRangeProvider: verdadeiro, workspaceSymbolProvider: verdadeiro, codeActionProvider: {codeActionKinds: ["quickfix", "source.organizeImports"]}, semanticTokensProvider: {legend: {tokenTypes: ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], tokenModifiers: []}, range: falso, full: verdadeiro}}, serverInfo: {name: "nebula-lsp", version: "0.1.0"}})
+        _responder(req.id, {capabilities: {textDocumentSync: {openClose: verdadeiro, change: 1, save: {includeText: falso}}, documentSymbolProvider: verdadeiro, hoverProvider: verdadeiro, definitionProvider: verdadeiro, completionProvider: {triggerCharacters: [".", "(", ","], resolveProvider: falso}, referencesProvider: verdadeiro, renameProvider: {prepareProvider: verdadeiro}, signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: []}, documentHighlightProvider: verdadeiro, foldingRangeProvider: verdadeiro, workspaceSymbolProvider: verdadeiro, codeActionProvider: {codeActionKinds: ["quickfix", "source.organizeImports"]}, documentFormattingProvider: verdadeiro, semanticTokensProvider: {legend: {tokenTypes: ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], tokenModifiers: []}, range: falso, full: verdadeiro}}, serverInfo: {name: "nebula-lsp", version: "0.1.0"}})
       senao se metodo == "initialized" entao
       senao se metodo == "shutdown" entao
         _responder(req.id, nulo)
@@ -5596,6 +6089,8 @@ funcao principal()
         _responder(req.id, _tokens_semanticos(req))
       senao se metodo == "textDocument/codeAction" entao
         _responder(req.id, _code_action(req))
+      senao se metodo == "textDocument/formatting" entao
+        _responder(req.id, _formatar(req))
       senao se eh_req entao
         _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32601, message: "metodo nao suportado: " + metodo}})
         fim
