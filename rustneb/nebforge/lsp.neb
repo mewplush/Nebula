@@ -1,8 +1,9 @@
-# LSP em Nebula (Stage 13.0, esqueleto): servidor JSON-RPC sobre stdio
-# escrito na propria linguagem, reusando parser/resolver do nebforge.
-# Fase A: initialize/shutdown, didOpen/didChange/didClose com
-# diagnosticos de sintaxe. Hover/completude/lint sao fases seguintes
-# (roteiro em ../docs/LSP_NEBULA.md).
+# LSP em Nebula (Stage 13): servidor JSON-RPC sobre stdio escrito na
+# propria linguagem, reusando parser/resolver do nebforge.
+# Fase B: modelo de simbolos/escopos (porte de nebanalysis/walk.rs),
+# hover/definition/completion com escopo/imports/builtins, outline,
+# signatureHelp, folding, references/highlight/rename, workspaceSymbol
+# e semanticTokens. Lint (NEB0xx) e codeAction sao a fase C.
 # Uso: neb run nebforge/lsp.neb   (cliente fala LSP via stdio)
 # Framing usa entrada_bytes (leitura exata): entrada() por linha
 # travaria, pois o corpo LSP nao termina necessariamente em \n.
@@ -10,9 +11,32 @@
 de parser importar analisar
 de resolver importar resolver_programa
 de json importar Json
+de lsp_builtins importar BUILTINS_LSP, NOMES_BUILTIN_LSP
 
 declarar docs_lsp = {}
 declarar docs_ast_lsp = {}
+declarar analises_lsp = {}
+declarar ultimo_bom_lsp = {}
+declarar cache_modulos_lsp = {}
+
+declarar LIST_MEMBERS_LSP = ["tamanho", "colocar", "adicionar", "empurrar", "ordenar", "inverter", "fatiar", "estourar", "pop", "inserir", "remover", "procurar", "contem", "juntar", "mapear", "filtrar"]
+declarar STRING_MEMBERS_LSP = ["tamanho", "maiusculo", "minusculo", "limpar", "dividir", "picotar", "substituir", "começa_com", "comeca_com", "termina_com", "encontrar", "subtexto", "fatiar", "repetir"]
+declarar DICT_MEMBERS_LSP = ["tamanho", "chaves", "valores", "tem", "apagar", "remover", "limpar"]
+declarar KEYWORDS_LSP = ["declarar", "constante", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca", "para", "cada", "em", "função", "funcao", "estático", "estatico", "construtor", "retornar", "classe", "extende", "enum", "verdadeiro", "falso", "nulo", "não", "nao", "e", "ou", "importar", "de", "como", "usando", "tentar", "capturar", "caso", "comparar", "outro", "caminhando", "até", "ate", "mudando", "conferir", "levantar", "detalhes", "continuar", "parar", "quebrar", "super", "esse", "igual", "mas"]
+declarar SNIPPETS_LSP = [
+  {label: "se … fim", trigger: "se", body: "se ${1:condição} então\n\t$0\nfim"},
+  {label: "se … senão … fim", trigger: "se", body: "se ${1:condição} então\n\t$2\nsenão\n\t$0\nfim"},
+  {label: "enquanto … fim", trigger: "enquanto", body: "enquanto ${1:condição} faça\n\t$0\nfim"},
+  {label: "para cada … em … fim", trigger: "para", body: "para cada ${1:item} em ${2:itens} faça\n\t$0\nfim"},
+  {label: "caminhando … de … até … fim", trigger: "caminhando", body: "caminhando ${1:i} de ${2:0} até ${3:10} faça\n\t$0\nfim"},
+  {label: "função … fim", trigger: "função", body: "função ${1:nome} usando (${2})\n\t$0\nfim"},
+  {label: "função … => …", trigger: "função", body: "função ${1:nome} usando (${2}) => ${0:valor}"},
+  {label: "classe … fim", trigger: "classe", body: "classe ${1:Nome}\n\tconstrutor(esse${2})\n\t\t$0\n\tfim\nfim"},
+  {label: "tentar … capturar … fim", trigger: "tentar", body: "tentar\n\t$1\ncapturar ${2:erro}\n\t$0\nfim"},
+  {label: "de … importar …", trigger: "de", body: "de ${1:módulo} importar ${2:nome}"}
+]
+
+# ---------- utilidades de texto/posicao ----------
 
 funcao _utf8_bytes(s)
   declarar out = []
@@ -62,7 +86,105 @@ funcao _texto_de_bytes(bytes_l)
   retornar out
 fim
 
-# Le uma linha de header (ate \n), byte a byte; nulo no EOF imediato.
+funcao _utf16_len(s)
+  declarar total = 0
+  para cada c em s faca
+    se codigo_char(c) > 65535 entao
+      total = total + 2
+    senao
+      total = total + 1
+    fim
+  fim
+  retornar total
+fim
+
+# LSP character (unidades UTF-16) -> coluna em codepoints (0-based).
+funcao _cp_de_utf16(linha_txt, ch)
+  declarar resto = ch
+  declarar i = 0
+  enquanto i < tamanho(linha_txt) e resto > 0 faca
+    declarar u = 1
+    se codigo_char(linha_txt[i]) > 65535 entao
+      u = 2
+    fim
+    se resto < u entao
+      quebrar
+    fim
+    resto = resto - u
+    i = i + 1
+  fim
+  retornar i
+fim
+
+# (linha 1-based, col 1-based em codepoints) -> posicao LSP (linha/ch 0-based utf16).
+funcao _pos_lsp(linhas, linha1, col1)
+  declarar li = linha1 - 1
+  se li < 0 entao
+    li = 0
+  fim
+  se li >= tamanho(linhas) entao
+    retornar {line: li, character: 0}
+  fim
+  declarar txt = linhas[li]
+  declarar limite_c = col1 - 1
+  se limite_c > tamanho(txt) entao
+    limite_c = tamanho(txt)
+  fim
+  se limite_c < 0 entao
+    limite_c = 0
+  fim
+  retornar {line: li, character: _utf16_len(subtexto(txt, 0, limite_c))}
+fim
+
+funcao _eh_id(c)
+  se c == "_" entao
+    retornar verdadeiro
+  fim
+  declarar cp = codigo_char(c)
+  retornar (cp >= 48 e cp <= 57) ou (cp >= 65 e cp <= 90) ou (cp >= 97 e cp <= 122) ou cp >= 128
+fim
+
+funcao _eh_letra_id(c)
+  se c == "_" entao
+    retornar verdadeiro
+  fim
+  declarar cp = codigo_char(c)
+  retornar (cp >= 65 e cp <= 90) ou (cp >= 97 e cp <= 122) ou cp >= 128
+fim
+
+funcao _aparar(s)
+  declarar a = 0
+  enquanto a < tamanho(s) e (s[a] == " " ou s[a] == "\t" ou s[a] == "\r" ou s[a] == "\n") faca
+    a = a + 1
+  fim
+  declarar b = tamanho(s)
+  enquanto b > a e (s[b - 1] == " " ou s[b - 1] == "\t" ou s[b - 1] == "\r" ou s[b - 1] == "\n") faca
+    b = b - 1
+  fim
+  retornar subtexto(s, a, b)
+fim
+
+funcao _sem_cr(s)
+  se tamanho(s) > 0 e subtexto(s, tamanho(s) - 1, tamanho(s)) == "\r" entao
+    retornar subtexto(s, 0, tamanho(s) - 1)
+  fim
+  retornar s
+fim
+
+funcao _contem_txt(s, sub)
+  retornar encontrar(s, sub) >= 0
+fim
+
+funcao _comeca_com(s, pref)
+  retornar tamanho(s) >= tamanho(pref) e subtexto(s, 0, tamanho(pref)) == pref
+fim
+
+funcao _termina_com(s, suf)
+  retornar tamanho(s) >= tamanho(suf) e subtexto(s, tamanho(s) - tamanho(suf), tamanho(s)) == suf
+fim
+
+# ---------- framing JSON-RPC ----------
+
 funcao _ler_linha_bytes()
   declarar bytes_l = []
   enquanto verdadeiro faca
@@ -79,13 +201,6 @@ funcao _ler_linha_bytes()
     fim
     bytes_l.colocar(b)
   fim
-fim
-
-funcao _sem_cr(s)
-  se tamanho(s) > 0 e subtexto(s, tamanho(s) - 1, tamanho(s)) == "\r" entao
-    retornar subtexto(s, 0, tamanho(s) - 1)
-  fim
-  retornar s
 fim
 
 funcao _ler_mensagem()
@@ -130,6 +245,2368 @@ funcao _responder(id, resultado)
   _enviar({jsonrpc: "2.0", id: id, result: resultado})
 fim
 
+# ---------- caminhos / uris / modulos ----------
+
+funcao _uri_path(uri)
+  declarar s = uri
+  se _comeca_com(s, "file://") entao
+    s = subtexto(s, 7, tamanho(s))
+  fim
+  s = substituir(s, "%3A", ":")
+  s = substituir(s, "%3a", ":")
+  s = substituir(s, "%20", " ")
+  s = substituir(s, "%5C", "\\")
+  s = substituir(s, "%5c", "\\")
+  # file:///C:/... -> a barra inicial antes da letra da unidade sai
+  se tamanho(s) >= 3 e s[0] == "/" e _eh_letra_id(s[1]) e s[2] == ":" entao
+    s = subtexto(s, 1, tamanho(s))
+  fim
+  retornar substituir(s, "\\", "/")
+fim
+
+funcao _path_uri(caminho)
+  declarar s = substituir(caminho, "\\", "/")
+  declarar host = ""
+  se _comeca_com(s, "\\\\") entao
+    host = "//"
+    s = subtexto(s, 2, tamanho(s))
+  fim
+  se tamanho(s) >= 2 e s[1] == ":" e _eh_letra_id(s[0]) entao
+    retornar "file://" + host + "/" + substituir(s, " ", "%20")
+  fim
+  retornar "file://" + host + s
+fim
+
+funcao _dir_de(caminho)
+  declarar s = substituir(caminho, "\\", "/")
+  declarar i = tamanho(s) - 1
+  enquanto i >= 0 faca
+    se s[i] == "/" entao
+      se i == 0 entao
+        retornar "/"
+      fim
+      retornar subtexto(s, 0, i)
+    fim
+    i = i - 1
+  fim
+  retornar ""
+fim
+
+funcao _juntar_caminho(base, resto)
+  se base == "" entao
+    retornar resto
+  fim
+  se _termina_com(base, "/") entao
+    retornar base + resto
+  fim
+  retornar base + "/" + resto
+fim
+
+funcao _dirs_busca(caminho_atual)
+  declarar dirs = []
+  declarar pai = _dir_de(caminho_atual)
+  se pai != "" entao
+    dirs.colocar(pai)
+    declarar avo = _dir_de(pai)
+    se avo != "" e avo != pai entao
+      dirs.colocar(avo)
+    fim
+  fim
+  dirs.colocar(".")
+  tentar
+    declarar env_p = variavel_ambiente("NEB_STDLIB")
+    se tipo(env_p) == "texto" e env_p != "" entao
+      para cada parte em dividir(env_p, ";") faca
+        se parte != "" entao
+          dirs.colocar(parte)
+        fim
+      fim
+    fim
+  capturar erro_env
+  fim
+  declarar args0 = argumentos()
+  se tamanho(args0) > 0 e tipo(args0[0]) == "texto" e args0[0] != "" entao
+    declarar d_exe = _dir_de(substituir(args0[0], "\\", "/"))
+    se d_exe != "" entao
+      dirs.colocar(d_exe + "/stdlib")
+    fim
+  fim
+  dirs.colocar("stdlib")
+  declarar expandidos = []
+  para cada base em dirs faca
+    expandidos.colocar(base)
+    expandidos.colocar(base + "/compilador")
+    expandidos.colocar(base + "/nativo")
+    expandidos.colocar(base + "/ferramentas")
+  fim
+  retornar expandidos
+fim
+
+funcao _texto_do_caminho(path)
+  # overlay (documentos abertos) tem prioridade sobre o disco
+  para cada uri em chaves(docs_lsp) faca
+    se _uri_path(uri) == path entao
+      retornar docs_lsp[uri]
+    fim
+  fim
+  tentar
+    se arquivo_existe(path) entao
+      retornar _texto_de_bytes(ler_bytes(path))
+    fim
+  capturar erro_leitura
+  fim
+  retornar nulo
+fim
+
+funcao _localizar_modulo(nome_mod, caminho_atual)
+  para cada base em _dirs_busca(caminho_atual) faca
+    para cada ext em ["neb", "modneb"] faca
+      declarar cand = _juntar_caminho(base, nome_mod + "." + ext)
+      declarar txt_cand = _texto_do_caminho(cand)
+      se txt_cand != nulo entao
+        retornar {path: cand, texto: txt_cand}
+      fim
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _modulos_disponiveis(caminho_atual)
+  declarar out = []
+  declarar vistos = {}
+  para cada base em _dirs_busca(caminho_atual) faca
+    tentar
+      para cada entrada em listar_diretorio(base) faca
+        declarar nome_arq = entrada
+        declarar dot = nulo
+        declarar i = tamanho(nome_arq) - 1
+        enquanto i >= 0 faca
+          se nome_arq[i] == "." entao
+            dot = i
+            i = -1
+          senao
+            i = i - 1
+          fim
+        fim
+        se dot != nulo e dot > 0 entao
+          declarar ext = subtexto(nome_arq, dot + 1, tamanho(nome_arq))
+          se ext == "neb" ou ext == "modneb" entao
+            declarar stem = subtexto(nome_arq, 0, dot)
+            se nao contem(chaves(vistos), stem) entao
+              vistos[stem] = verdadeiro
+              out.colocar({nome: stem, path: _juntar_caminho(base, nome_arq)})
+            fim
+          fim
+        fim
+      fim
+    capturar erro_listar
+    fim
+  fim
+  # documentos abertos nos diretorios de busca (overlay)
+  declarar dirs_lista = _dirs_busca(caminho_atual)
+  para cada uri em chaves(docs_lsp) faca
+    declarar pth = _uri_path(uri)
+    declarar d_pth = _dir_de(pth)
+    declarar nos_dirs = falso
+    para cada dd em dirs_lista faca
+      se substituir(dd, "\\", "/") == d_pth entao
+        nos_dirs = verdadeiro
+      fim
+    fim
+    se nos_dirs entao
+      declarar arquivo_p = subtexto(pth, tamanho(d_pth) + 1, tamanho(pth))
+      declarar dotp = encontrar(arquivo_p, ".")
+      se dotp > 0 entao
+        declarar stem_p = subtexto(arquivo_p, 0, dotp)
+        se nao contem(chaves(vistos), stem_p) entao
+          vistos[stem_p] = verdadeiro
+          out.colocar({nome: stem_p, path: pth})
+        fim
+      fim
+    fim
+  fim
+  retornar out
+fim
+
+# ---------- construcao da analise (porte de nebanalysis/walk.rs) ----------
+
+declarar _B = nulo
+
+funcao _doc_acima(linhas, linha_def)
+  declarar partes = []
+  declarar idx = linha_def - 2
+  enquanto idx >= 0 e idx < tamanho(linhas) faca
+    declarar t = _aparar_esq(linhas[idx])
+    se tamanho(t) == 0 ou t[0] != "#" entao
+      quebrar
+    fim
+    partes.colocar(_aparar_esq(subtexto(t, 1, tamanho(t))))
+    idx = idx - 1
+  fim
+  se tamanho(partes) == 0 entao
+    retornar nulo
+  fim
+  declarar rev = []
+  declarar i = tamanho(partes) - 1
+  enquanto i >= 0 faca
+    rev.colocar(partes[i])
+    i = i - 1
+  fim
+  declarar txt = _aparar(rev.juntar("\n"))
+  se txt == "" entao
+    retornar nulo
+  fim
+  retornar txt
+fim
+
+funcao _aparar_esq(s)
+  declarar a = 0
+  enquanto a < tamanho(s) e (s[a] == " " ou s[a] == "\t" ou s[a] == "\r") faca
+    a = a + 1
+  fim
+  retornar subtexto(s, a, tamanho(s))
+fim
+
+funcao _nome_col(linhas, linha, nome, col)
+  se linha < 1 ou linha > tamanho(linhas) entao
+    retornar col
+  fim
+  declarar txt = linhas[linha - 1]
+  declarar desde = col - 1
+  se desde < 0 entao
+    desde = 0
+  fim
+  declarar i = desde
+  enquanto i + tamanho(nome) <= tamanho(txt) faca
+    se subtexto(txt, i, i + tamanho(nome)) == nome entao
+      declarar antes_ok = i == 0 ou nao _eh_id(txt[i - 1])
+      declarar depois_ok = i + tamanho(nome) >= tamanho(txt) ou nao _eh_id(txt[i + tamanho(nome)])
+      se antes_ok e depois_ok entao
+        retornar i + 1
+      fim
+    fim
+    i = i + 1
+  fim
+  retornar col
+fim
+
+funcao _tipo_literal(no)
+  se tipo(no) != "dicionário" ou nao contem(chaves(no), "t") entao
+    retornar nulo
+  fim
+  se no.t == "int" entao
+    retornar "inteiro"
+  senao se no.t == "float" entao
+    retornar "real"
+  senao se no.t == "str" entao
+    retornar "texto"
+  senao se no.t == "bool" entao
+    retornar "booleano"
+  senao se no.t == "nulo" entao
+    retornar "nulo"
+  senao se no.t == "list" entao
+    retornar "lista"
+  senao se no.t == "dict" entao
+    retornar "dicionário"
+  senao se no.t == "lambda" entao
+    retornar "função"
+  fim
+  retornar nulo
+fim
+
+funcao _dividir_topo(s)
+  declarar partes = []
+  declarar atual = ""
+  declarar prof = 0
+  declarar i = 0
+  enquanto i < tamanho(s) faca
+    declarar c = s[i]
+    se c == "[" entao
+      prof = prof + 1
+      atual = atual + c
+    senao se c == "]" entao
+      prof = prof - 1
+      atual = atual + c
+    senao se c == "," e prof == 0 entao
+      partes.colocar(_aparar(atual))
+      atual = ""
+    senao
+      atual = atual + c
+    fim
+    i = i + 1
+  fim
+  se _aparar(atual) != "" entao
+    partes.colocar(_aparar(atual))
+  fim
+  retornar partes
+fim
+
+funcao _elemento_de_indice(tipo_c, k)
+  declarar t = _aparar(tipo_c)
+  se _termina_com(t, "?") entao
+    t = subtexto(t, 0, tamanho(t) - 1)
+    t = _aparar(t)
+  fim
+  se t == "texto" entao
+    retornar "texto"
+  fim
+  declarar eh_lista = _comeca_com(t, "lista[")
+  declarar eh_tupla = _comeca_com(t, "tupla[")
+  se nao eh_lista e nao eh_tupla entao
+    retornar nulo
+  fim
+  se nao _termina_com(t, "]") entao
+    retornar nulo
+  fim
+  declarar dentro = subtexto(t, 6, tamanho(t) - 1)
+  declarar partes = _dividir_topo(dentro)
+  se eh_lista entao
+    se tamanho(partes) > 0 entao
+      retornar partes[0]
+    fim
+    retornar nulo
+  fim
+  se k == nulo ou k < 0 ou k >= tamanho(partes) entao
+    retornar nulo
+  fim
+  retornar partes[k]
+fim
+
+funcao _sim(novo_nome, kind_s, l_s, c_s, esc_id)
+  retornar {nome: novo_nome, kind: kind_s, ty: nulo, anotacao: nulo, params: [], tipos_param: [], tem_padrao: [], padroes_txt: [], doc: nulo, tiporet: nulo, dono_classe: nulo, info_classe: nulo, l: l_s, c: c_s, escopo: esc_id}
+fim
+
+funcao _add_sim(esc_id, sym)
+  _B.scopes[esc_id].simbolos.colocar(sym)
+  _B.defs.colocar(sym)
+fim
+
+funcao _add_ref(nome_r, l_r, c_r)
+  se nao contem(chaves(_B.refs), nome_r) entao
+    _B.refs[nome_r] = []
+  fim
+  _B.refs[nome_r].colocar({line: l_r, col: c_r, name: nome_r})
+fim
+
+funcao _novo_escopo(kind_e, nome_e, l_e, c_e, pai_e)
+  declarar id_e = tamanho(_B.scopes)
+  _B.scopes.colocar({id: id_e, kind: kind_e, nome: nome_e, l1: l_e, l2: 999999999, c1: c_e, c2: 999999999, pai: pai_e, simbolos: []})
+  retornar id_e
+fim
+
+funcao _fechar_escopo(id_e, fim_linha)
+  se _B.scopes[id_e].l2 == 999999999 entao
+    _B.scopes[id_e].l2 = fim_linha
+  fim
+  se _B.scopes[id_e].c2 == 999999999 entao
+    _B.scopes[id_e].c2 = 999999999
+  fim
+fim
+
+funcao _lookup(nome_l, esc_id)
+  declarar cur = esc_id
+  enquanto cur >= 0 e cur < tamanho(_B.scopes) faca
+    para cada s em _B.scopes[cur].simbolos faca
+      se s.nome == nome_l entao
+        retornar s
+      fim
+    fim
+    cur = _B.scopes[cur].pai
+  fim
+  retornar nulo
+fim
+
+funcao _candidata_classe(t)
+  declarar primeira = _dividir_uniao(t)[0]
+  declarar u = _aparar(primeira)
+  se _termina_com(u, "?") entao
+    u = _aparar(subtexto(u, 0, tamanho(u) - 1))
+  fim
+  declarar ix = encontrar(u, "[")
+  se ix >= 0 entao
+    u = subtexto(u, 0, ix)
+  fim
+  retornar _aparar(u)
+fim
+
+funcao _dividir_uniao(t)
+  declarar partes = _dividir_topo_uniao(t)
+  retornar partes
+fim
+
+funcao _dividir_topo_uniao(s)
+  declarar partes = []
+  declarar atual = ""
+  declarar prof = 0
+  declarar i = 0
+  enquanto i < tamanho(s) faca
+    declarar c = s[i]
+    se c == "[" entao
+      prof = prof + 1
+      atual = atual + c
+      i = i + 1
+    senao se c == "]" entao
+      prof = prof - 1
+      atual = atual + c
+      i = i + 1
+    senao se prof == 0 e i + 4 < tamanho(s) e subtexto(s, i, i + 5) == " ou " entao
+      partes.colocar(atual)
+      atual = ""
+      i = i + 5
+    senao
+      atual = atual + c
+      i = i + 1
+    fim
+  fim
+  partes.colocar(atual)
+  retornar partes
+fim
+
+funcao _inferir_tipo(no, esc_id)
+  declarar tl = _tipo_literal(no)
+  se tl != nulo entao
+    retornar tl
+  fim
+  se tipo(no) != "dicionário" ou nao contem(chaves(no), "t") entao
+    retornar nulo
+  fim
+  se no.t == "call" entao
+    declarar f = no.f
+    se tipo(f) == "dicionário" e f.t == "var" entao
+      se contem(chaves(_B.classes), f.nome) entao
+        retornar f.nome
+      fim
+      declarar s = _lookup(f.nome, esc_id)
+      se s != nulo entao
+        se s.kind == "import" ou s.kind == "classe" entao
+          retornar f.nome
+        senao se s.kind == "funcao" ou s.kind == "metodo" entao
+          retornar s.tiporet
+        fim
+      fim
+    senao se tipo(f) == "dicionário" e f.t == "member" e tipo(f.alvo) == "dicionário" e f.alvo.t == "var" entao
+      declarar s2 = _lookup(f.alvo.nome, esc_id)
+      se s2 != nulo e s2.ty != nulo e _comeca_com(s2.ty, "modulo ") entao
+        retornar f.nome
+      fim
+    fim
+  senao se no.t == "var" entao
+    declarar sv = _lookup(no.nome, esc_id)
+    se sv != nulo entao
+      se sv.ty != nulo entao
+        retornar sv.ty
+      fim
+      retornar sv.anotacao
+    fim
+  senao se no.t == "index" entao
+    declarar tt = nulo
+    se tipo(no.alvo) == "dicionário" e no.alvo.t == "var" entao
+      declarar stt = _lookup(no.alvo.nome, esc_id)
+      se stt != nulo entao
+        tt = stt.ty
+        se tt == nulo entao
+          tt = stt.anotacao
+        fim
+      fim
+    senao
+      tt = _inferir_tipo(no.alvo, esc_id)
+    fim
+    se tt == nulo entao
+      retornar nulo
+    fim
+    declarar kk = nulo
+    se tipo(no.indice) == "dicionário" e no.indice.t == "int" entao
+      kk = no.indice.v
+    fim
+    retornar _elemento_de_indice(tt, kk)
+  fim
+  retornar nulo
+fim
+
+funcao _padrao_txt(no)
+  se no == nulo ou tipo(no) != "dicionário" entao
+    retornar "…"
+  fim
+  se no.t == "int" entao
+    retornar texto(no.v)
+  senao se no.t == "float" entao
+    retornar texto(no.v)
+  senao se no.t == "str" entao
+    retornar "\"" + substituir(substituir(no.v, "\\", "\\\\"), "\"", "\\\"") + "\""
+  senao se no.t == "bool" entao
+    se no.v entao
+      retornar "verdadeiro"
+    fim
+    retornar "falso"
+  senao se no.t == "nulo" entao
+    retornar "nulo"
+  senao se no.t == "var" entao
+    retornar no.nome
+  senao se no.t == "member" entao
+    retornar _padrao_txt(no.alvo) + "." + no.nome
+  senao se (no.t == "list" ou no.t == "lista") e contem(chaves(no), "itens") entao
+    declarar partes = []
+    para cada it em no.itens faca
+      partes.colocar(_padrao_txt(it))
+    fim
+    retornar "[" + partes.juntar(", ") + "]"
+  senao se no.t == "un" e no.op == "-" e contem(chaves(no), "acao") entao
+    retornar "-" + _padrao_txt(no.acao)
+  fim
+  retornar "…"
+fim
+
+funcao _fim_corpo(lista_stmts, fallback)
+  se tamanho(lista_stmts) == 0 entao
+    retornar fallback
+  fim
+  declarar ult = _stmt_fim(lista_stmts[tamanho(lista_stmts) - 1])
+  se ult < fallback entao
+    retornar fallback
+  fim
+  retornar ult
+fim
+
+funcao _stmt_fim(no)
+  se tipo(no) != "dicionário" ou nao contem(chaves(no), "t") entao
+    retornar 1
+  fim
+  declarar t = texto(no.t)
+  se t == "expr" entao
+    retornar _expr_linha(no.expr)
+  senao se t == "if" entao
+    declarar a = _fim_corpo(no.bloco_entao, no.l)
+    declarar b = _fim_corpo(no.bloco_senao, no.l)
+    se b > a entao
+      retornar b
+    fim
+    retornar a
+  senao se t == "while" ou t == "for" ou t == "forrange" entao
+    retornar _fim_corpo(no.corpo, no.l)
+  senao se t == "func" entao
+    retornar _fim_corpo(no.corpo, no.l)
+  senao se t == "class" entao
+    retornar _fim_corpo(no.metodos, no.l)
+  senao se t == "try" entao
+    declarar a2 = _fim_corpo(no.corpo, no.l)
+    declarar b2 = _fim_corpo(no.bloco_capturar, no.l)
+    se b2 > a2 entao
+      retornar b2
+    fim
+    retornar a2
+  senao se t == "switch" entao
+    declarar fim_s = no.l
+    para cada caso_sw em no.casos faca
+      declarar cb = nulo
+      se tipo(caso_sw) == "dicionário" e contem(chaves(caso_sw), "corpo") entao
+        cb = caso_sw.corpo
+      fim
+      se cb != nulo entao
+        declarar ce = _fim_corpo(cb, no.l)
+        se ce > fim_s entao
+          fim_s = ce
+        fim
+      fim
+    fim
+    se no.padrao != nulo entao
+      declarar pe = _fim_corpo(no.padrao, no.l)
+      se pe > fim_s entao
+        fim_s = pe
+      fim
+    fim
+    retornar fim_s
+  senao se t == "block" entao
+    se tamanho(no.corpo) == 0 entao
+      retornar no.l
+    fim
+    retornar _stmt_fim(no.corpo[tamanho(no.corpo) - 1])
+  fim
+  retornar no.l
+fim
+
+funcao _expr_linha(no)
+  se tipo(no) == "dicionário" e contem(chaves(no), "l") entao
+    retornar no.l
+  fim
+  retornar 1
+fim
+
+funcao _outline_add(nome_o, kind_o, l_o, c_o, prof_o)
+  _B.outline.colocar({name: nome_o, kind: kind_o, line: l_o, col: c_o, depth: prof_o})
+fim
+
+funcao _andar_stmts(lista_stmts, esc_id, prof)
+  para cada st em lista_stmts faca
+    _andar_stmt(st, esc_id, prof)
+  fim
+fim
+
+funcao _andar_generico(no, esc_id)
+  se tipo(no) == "dicionário" entao
+    para cada v em valores(no) faca
+      _andar_generico(v, esc_id)
+    fim
+  senao se tipo(no) == "lista" entao
+    para cada item_g em no faca
+      _andar_generico(item_g, esc_id)
+    fim
+  fim
+fim
+
+funcao _andar_stmt(no, esc_id, prof)
+  se tipo(no) != "dicionário" ou nao contem(chaves(no), "t") entao
+    retornar
+  fim
+  declarar t = texto(no.t)
+  se t == "decl" entao
+    _andar_expr(no.valor, esc_id)
+    declarar kind_d = "variavel"
+    se no.eh_const entao
+      kind_d = "constante"
+    fim
+    declarar inferido = _inferir_tipo(no.valor, esc_id)
+    declarar npos_c = _nome_col(_B.linhas, no.l, no.nome, no.c)
+    declarar sym_d = _sim(no.nome, kind_d, no.l, npos_c, esc_id)
+    sym_d.ty = no.tipo
+    se sym_d.ty == nulo entao
+      sym_d.ty = inferido
+    fim
+    sym_d.anotacao = no.tipo
+    declarar doc_d = _doc_acima(_B.linhas, no.l)
+    sym_d.doc = doc_d
+    se _B.cur_class != nulo entao
+      sym_d.dono_classe = _B.cur_class
+    fim
+    _add_sim(esc_id, sym_d)
+    se _B.scopes[esc_id].kind == "classe" e _B.cur_class != nulo entao
+      declarar t_attr = no.tipo
+      se t_attr == nulo entao
+        t_attr = inferido
+      fim
+      declarar ci_d = _B.classes[_B.cur_class]
+      se nao _contem_lista(ci_d.atributos, no.nome) entao
+        ci_d.atributos.colocar(no.nome)
+      fim
+      se t_attr != nulo entao
+        ci_d.tipos_attr[no.nome] = t_attr
+      fim
+    fim
+    _outline_add(no.nome, kind_d, no.l, npos_c, prof)
+  senao se t == "func" entao
+    declarar eh_metodo = _B.cur_class != nulo
+    declarar kind_f = "funcao"
+    se eh_metodo entao
+      kind_f = "metodo"
+    fim
+    declarar npos_f = _nome_col(_B.linhas, no.l, no.nome, no.c)
+    declarar retorno_inferido = no.tiporet
+    se retorno_inferido == nulo e tamanho(no.corpo) == 1 e no.corpo[0].t == "return" e tipo(no.corpo[0].valor) == "dicionário" e no.corpo[0].valor.t == "call" e tipo(no.corpo[0].valor.f) == "dicionário" e no.corpo[0].valor.f.t == "var" entao
+      declarar cn_ret = no.corpo[0].valor.f.nome
+      se contem(chaves(_B.classes), cn_ret) entao
+        retorno_inferido = cn_ret
+      senao
+        declarar s_ret = _lookup(cn_ret, esc_id)
+        se s_ret != nulo e (s_ret.kind == "import" ou s_ret.kind == "classe") entao
+          retorno_inferido = cn_ret
+        fim
+      fim
+    fim
+    declarar sym_f = _sim(no.nome, kind_f, no.l, npos_f, esc_id)
+    sym_f.params = fatiar(no.params, 0)
+    sym_f.tipos_param = fatiar(no.tipos, 0)
+    declarar i_f = 0
+    enquanto i_f < tamanho(no.params) faca
+      se i_f < tamanho(no.padroes) e no.padroes[i_f] != nulo entao
+        sym_f.tem_padrao.colocar(verdadeiro)
+        sym_f.padroes_txt.colocar(_padrao_txt(no.padroes[i_f]))
+      senao
+        sym_f.tem_padrao.colocar(falso)
+        sym_f.padroes_txt.colocar(nulo)
+      fim
+      i_f = i_f + 1
+    fim
+    declarar doc_f = _doc_acima(_B.linhas, no.l)
+    sym_f.doc = doc_f
+    sym_f.tiporet = retorno_inferido
+    se eh_metodo entao
+      sym_f.dono_classe = _B.cur_class
+    fim
+    _add_sim(esc_id, sym_f)
+    _outline_add(no.nome, kind_f, no.l, npos_f, prof)
+    se eh_metodo e _B.cur_class != nulo e contem(chaves(_B.classes), _B.cur_class) entao
+      _B.classes[_B.cur_class].metodos[no.nome] = sym_f
+    fim
+    declarar fesc = _novo_escopo("funcao", no.nome, no.l, no.c, esc_id)
+    declarar i_p = 0
+    enquanto i_p < tamanho(no.params) faca
+      declarar pty = nulo
+      se i_p < tamanho(no.tipos) entao
+        pty = no.tipos[i_p]
+      fim
+      declarar ty_ef = pty
+      se pty != nulo e _comeca_com(pty, "...") entao
+        declarar elem_v = subtexto(pty, 3, tamanho(pty))
+        se elem_v == "qualquer" entao
+          ty_ef = "lista"
+        senao
+          ty_ef = "lista[" + elem_v + "]"
+        fim
+      fim
+      declarar pcol = _nome_col(_B.linhas, no.l, no.params[i_p], no.c)
+      declarar psym = _sim(no.params[i_p], "parametro", no.l, pcol, fesc)
+      psym.ty = ty_ef
+      psym.anotacao = pty
+      _B.scopes[fesc].simbolos.colocar(psym)
+      i_p = i_p + 1
+    fim
+    se eh_metodo e (tamanho(no.params) == 0 ou no.params[0] != "esse") e _B.cur_class != nulo entao
+      declarar esym = _sim("esse", "parametro", no.l, no.c, fesc)
+      esym.ty = _B.cur_class
+      _B.scopes[fesc].simbolos.colocar(esym)
+    fim
+    _andar_stmts(no.corpo, fesc, prof + 1)
+    _fechar_escopo(fesc, _fim_corpo(no.corpo, no.l))
+  senao se t == "class" entao
+    declarar ci_c = {nome: no.nome, pai: no.pai, metodos: {}, atributos: [], tipos_attr: {}}
+    _B.classes[no.nome] = ci_c
+    declarar npos_c2 = _nome_col(_B.linhas, no.l, no.nome, no.c)
+    declarar sym_c = _sim(no.nome, "classe", no.l, npos_c2, esc_id)
+    declarar doc_c = _doc_acima(_B.linhas, no.l)
+    sym_c.doc = doc_c
+    sym_c.info_classe = ci_c
+    _add_sim(esc_id, sym_c)
+    _outline_add(no.nome, "classe", no.l, npos_c2, prof)
+    declarar salva_classe = _B.cur_class
+    _B.cur_class = no.nome
+    declarar cesc = _novo_escopo("classe", no.nome, no.l, no.c, esc_id)
+    _andar_stmts(no.metodos, cesc, prof + 1)
+    _fechar_escopo(cesc, _fim_corpo(no.metodos, no.l))
+    _B.cur_class = salva_classe
+  senao se t == "enum" entao
+    declarar npos_e = _nome_col(_B.linhas, no.l, no.nome, no.c)
+    declarar sym_e = _sim(no.nome, "enum", no.l, npos_e, esc_id)
+    declarar doc_e = _doc_acima(_B.linhas, no.l)
+    sym_e.doc = doc_e
+    _add_sim(esc_id, sym_e)
+    _outline_add(no.nome, "enum", no.l, npos_e, prof)
+  senao se t == "import" entao
+    se tamanho(no.nomes) == 0 e no.apelido == nulo entao
+      declarar sym_bare = _sim(no.modulo, "import", no.l, no.c, esc_id)
+      sym_bare.ty = "modulo " + no.modulo
+      _add_sim(esc_id, sym_bare)
+    fim
+    se no.apelido != nulo entao
+      declarar sym_al = _sim(no.apelido, "import", no.l, no.c, esc_id)
+      sym_al.ty = "modulo " + no.modulo
+      _add_sim(esc_id, sym_al)
+    fim
+    para cada nm_imp em no.nomes faca
+      declarar sym_i = _sim(nm_imp, "import", no.l, no.c, esc_id)
+      _add_sim(esc_id, sym_i)
+    fim
+  senao se t == "expr" entao
+    _andar_expr(no.expr, esc_id)
+  senao se t == "assign" entao
+    _andar_expr(no.valor, esc_id)
+    _add_ref(no.nome, no.l, no.c)
+    se _lookup(no.nome, esc_id) == nulo entao
+      declarar ty_a = _inferir_tipo(no.valor, esc_id)
+      declarar npos_a = _nome_col(_B.linhas, no.l, no.nome, no.c)
+      declarar sym_a = _sim(no.nome, "variavel", no.l, npos_a, esc_id)
+      sym_a.ty = ty_a
+      declarar doc_a = _doc_acima(_B.linhas, no.l)
+      sym_a.doc = doc_a
+      se _B.cur_class != nulo entao
+        sym_a.dono_classe = _B.cur_class
+      fim
+      _add_sim(esc_id, sym_a)
+    fim
+  senao se t == "memberassign" entao
+    _andar_expr(no.alvo, esc_id)
+    _andar_expr(no.valor, esc_id)
+    se tipo(no.alvo) == "dicionário" e no.alvo.t == "var" e no.alvo.nome == "esse" e _B.cur_class != nulo e contem(chaves(_B.classes), _B.cur_class) entao
+      declarar t_attr2 = _inferir_tipo(no.valor, esc_id)
+      declarar ci_m = _B.classes[_B.cur_class]
+      se nao _contem_lista(ci_m.atributos, no.nome) entao
+        ci_m.atributos.colocar(no.nome)
+      fim
+      se t_attr2 != nulo entao
+        declarar atual_preciso = falso
+        se contem(chaves(ci_m.tipos_attr), no.nome) e _contem_txt(ci_m.tipos_attr[no.nome], "[") entao
+          atual_preciso = verdadeiro
+        fim
+        se nao atual_preciso ou _contem_txt(t_attr2, "[") entao
+          ci_m.tipos_attr[no.nome] = t_attr2
+        fim
+      fim
+    fim
+  senao se t == "indexassign" entao
+    _andar_expr(no.alvo, esc_id)
+    _andar_expr(no.indice, esc_id)
+    _andar_expr(no.valor, esc_id)
+  senao se t == "if" entao
+    _andar_expr(no.cond, esc_id)
+    _andar_stmts(no.bloco_entao, esc_id, prof)
+    _andar_stmts(no.bloco_senao, esc_id, prof)
+  senao se t == "while" entao
+    _andar_expr(no.cond, esc_id)
+    _andar_stmts(no.corpo, esc_id, prof)
+  senao se t == "for" entao
+    _andar_expr(no.iter, esc_id)
+    declarar iter_ty = nulo
+    se tipo(no.iter) == "dicionário" e no.iter.t == "var" entao
+      declarar s_it = _lookup(no.iter.nome, esc_id)
+      se s_it != nulo entao
+        iter_ty = s_it.ty
+        se iter_ty == nulo entao
+          iter_ty = s_it.anotacao
+        fim
+      fim
+    senao se tipo(no.iter) == "dicionário" e no.iter.t == "member" e tipo(no.iter.alvo) == "dicionário" e no.iter.alvo.t == "var" e no.iter.alvo.nome == "esse" e _B.cur_class != nulo e contem(chaves(_B.classes), _B.cur_class) e contem(chaves(_B.classes[_B.cur_class].tipos_attr), no.iter.nome) entao
+      iter_ty = _B.classes[_B.cur_class].tipos_attr[no.iter.nome]
+    senao
+      iter_ty = _inferir_tipo(no.iter, esc_id)
+    fim
+    declarar elem_ty = nulo
+    se iter_ty != nulo entao
+      declarar tt2 = _aparar(iter_ty)
+      se _termina_com(tt2, "?") entao
+        tt2 = _aparar(subtexto(tt2, 0, tamanho(tt2) - 1))
+      fim
+      se _comeca_com(tt2, "lista[") e _termina_com(tt2, "]") entao
+        declarar partes_l = _dividir_topo(subtexto(tt2, 6, tamanho(tt2) - 1))
+        se tamanho(partes_l) > 0 entao
+          elem_ty = partes_l[0]
+        fim
+      senao se tt2 == "texto" entao
+        elem_ty = "texto"
+      fim
+    fim
+    declarar npos_for = _nome_col(_B.linhas, no.l, no.var, no.c)
+    declarar sym_for = _sim(no.var, "variavel", no.l, npos_for, esc_id)
+    sym_for.ty = elem_ty
+    se _B.cur_class != nulo entao
+      sym_for.dono_classe = _B.cur_class
+    fim
+    _add_sim(esc_id, sym_for)
+    _andar_stmts(no.corpo, esc_id, prof)
+  senao se t == "return" entao
+    se contem(chaves(no), "valor") e no.valor != nulo entao
+      _andar_expr(no.valor, esc_id)
+    fim
+  senao se t == "try" entao
+    _andar_stmts(no.corpo, esc_id, prof)
+    _andar_stmts(no.bloco_capturar, esc_id, prof)
+  senao se t == "switch" entao
+    _andar_expr(no.expr, esc_id)
+    para cada caso2 em no.casos faca
+      se tipo(caso2) == "dicionário" entao
+        se contem(chaves(caso2), "valor") e caso2.valor != nulo entao
+          _andar_expr(caso2.valor, esc_id)
+        fim
+        se contem(chaves(caso2), "corpo") entao
+          _andar_stmts(caso2.corpo, esc_id, prof)
+        fim
+      senao se tipo(caso2) == "lista" entao
+        _andar_stmts(caso2, esc_id, prof)
+      fim
+    fim
+    se no.padrao != nulo entao
+      _andar_stmts(no.padrao, esc_id, prof)
+    fim
+  senao se t == "block" entao
+    _andar_stmts(no.corpo, esc_id, prof)
+  senao se t == "break" ou t == "continue" ou t == "error" entao
+  senao
+    _andar_generico(no, esc_id)
+  fim
+fim
+
+funcao _contem_lista(lista_c, valor_c)
+  para cada item_c em lista_c faca
+    se item_c == valor_c entao
+      retornar verdadeiro
+    fim
+  fim
+  retornar falso
+fim
+
+funcao _andar_expr(no, esc_id)
+  se tipo(no) == "lista" entao
+    para cada item_e em no faca
+      _andar_expr(item_e, esc_id)
+    fim
+    retornar
+  fim
+  se tipo(no) != "dicionário" ou nao contem(chaves(no), "t") entao
+    retornar
+  fim
+  declarar t = texto(no.t)
+  se t == "var" entao
+    _add_ref(no.nome, no.l, no.c)
+  senao se t == "lambda" entao
+    declarar lesc = _novo_escopo("funcao", "<lambda>", no.l, no.c, esc_id)
+    declarar i_l = 0
+    enquanto i_l < tamanho(no.params) faca
+      declarar pty_l = nulo
+      se i_l < tamanho(no.tipos) entao
+        pty_l = no.tipos[i_l]
+      fim
+      declarar psym_l = _sim(no.params[i_l], "parametro", no.l, no.c, lesc)
+      psym_l.ty = pty_l
+      psym_l.anotacao = pty_l
+      _B.scopes[lesc].simbolos.colocar(psym_l)
+      i_l = i_l + 1
+    fim
+    se tipo(no.corpo) == "dicionário" e no.corpo.t == "block" entao
+      _andar_stmts(no.corpo.corpo, lesc, 1)
+    senao se tipo(no.corpo) == "dicionário" e contem(chaves(no.corpo), "t") entao
+      _andar_stmt(no.corpo, lesc, 1)
+    fim
+    _fechar_escopo(lesc, no.l)
+  senao se t == "func" ou t == "class" ou t == "decl" ou t == "assign" ou t == "memberassign" ou t == "indexassign" ou t == "if" ou t == "while" ou t == "for" ou t == "try" ou t == "switch" ou t == "return" ou t == "import" ou t == "enum" ou t == "expr" ou t == "block" entao
+    _andar_stmt(no, esc_id, 0)
+  senao
+    para cada v_e em valores(no) faca
+      se tipo(v_e) == "dicionário" ou tipo(v_e) == "lista" entao
+        _andar_expr(v_e, esc_id)
+      fim
+    fim
+  fim
+fim
+
+funcao _coletar_imports(no, acc)
+  se tipo(no) == "dicionário" entao
+    se contem(chaves(no), "t") e no.t == "import" entao
+      se nao _contem_lista(acc, no.modulo) entao
+        acc.colocar(no.modulo)
+      fim
+    fim
+    para cada v_i em valores(no) faca
+      _coletar_imports(v_i, acc)
+    fim
+  senao se tipo(no) == "lista" entao
+    para cada item_i em no faca
+      _coletar_imports(item_i, acc)
+    fim
+  fim
+fim
+
+funcao _indice_publico(analise_mod)
+  declarar simbolos = {}
+  para cada sym_p em analise_mod.defs faca
+    se sym_p.kind == "modulo" ou sym_p.kind == "metodo" ou sym_p.kind == "parametro" entao
+      continuar
+    fim
+    se sym_p.escopo != 0 entao
+      continuar
+    fim
+    se _comeca_com(sym_p.nome, "_") entao
+      continuar
+    fim
+    simbolos[sym_p.nome] = sym_p
+  fim
+  retornar simbolos
+fim
+
+funcao _analisar_texto(caminho, texto_doc, vistos)
+  declarar stmts = nulo
+  tentar
+    stmts = analisar(_utf8_bytes(texto_doc))
+  capturar erro_parse
+    retornar nulo
+  fim
+  declarar linhas_a = dividir(texto_doc, "\n")
+  declarar salva_B = _B
+  _B = {linhas: linhas_a, scopes: [], defs: [], outline: [], refs: {}, classes: {}, cur_class: nulo}
+  _B.scopes.colocar({id: 0, kind: "modulo", nome: caminho, l1: 1, l2: tamanho(linhas_a), c1: 1, c2: 999999999, pai: -1, simbolos: []})
+  _andar_stmts(stmts, 0, 0)
+  declarar analise = {file: caminho, source: texto_doc, lines: linhas_a, scopes: _B.scopes, defs: _B.defs, outline: _B.outline, refs: _B.refs, classes: _B.classes, modules: {}, stmts: stmts}
+  _B = salva_B
+  # modulos importados (recursivo, cycle-safe por nome)
+  declarar nomes_imp = []
+  _coletar_imports(stmts, nomes_imp)
+  para cada mod_nome em nomes_imp faca
+    se contem(chaves(vistos), mod_nome) entao
+      continuar
+    fim
+    vistos[mod_nome] = verdadeiro
+    declarar loc = _localizar_modulo(mod_nome, caminho)
+    se loc != nulo entao
+      declarar analise_mod = _analisar_texto(loc.path, loc.texto, vistos)
+      se analise_mod != nulo entao
+        analise.modules[mod_nome] = {path: loc.path, symbols: _indice_publico(analise_mod), analysis: analise_mod}
+      fim
+    fim
+  fim
+  _fix_imported_call_types(analise)
+  retornar analise
+fim
+
+funcao _fix_imported_call_types(analise)
+  para cada sym_x em analise.defs faca
+    se sym_x.anotacao != nulo entao
+      continuar
+    fim
+    se sym_x.kind != "variavel" e sym_x.kind != "constante" entao
+      continuar
+    fim
+    se sym_x.ty == nulo entao
+      continuar
+    fim
+    para cada mod_x em valores(analise.modules) faca
+      se contem(chaves(mod_x.symbols), sym_x.ty) entao
+        declarar ms_x = mod_x.symbols[sym_x.ty]
+        se ms_x.kind == "funcao" ou ms_x.kind == "metodo" entao
+          sym_x.ty = ms_x.tiporet
+        fim
+      fim
+    fim
+  fim
+fim
+
+funcao _analisar_uri(uri)
+  se nao contem(chaves(docs_lsp), uri) entao
+    retornar nulo
+  fim
+  se contem(chaves(analises_lsp), uri) e analises_lsp[uri].source == docs_lsp[uri] entao
+    retornar analises_lsp[uri]
+  fim
+  declarar caminho = _uri_path(uri)
+  declarar analise = _analisar_texto(caminho, docs_lsp[uri], {})
+  se analise != nulo entao
+    analises_lsp[uri] = analise
+    ultimo_bom_lsp[uri] = analise
+    retornar analise
+  fim
+  # Recuperacao: o parser Nebula nao tem recovery por comando — corta
+  # linhas do fim ate parsear (o cursor costuma estar no fim ao digitar).
+  declarar linhas_rec = dividir(docs_lsp[uri], "\n")
+  declarar tent_rec = 0
+  enquanto tamanho(linhas_rec) > 0 e tent_rec < 200 faca
+    estourar(linhas_rec)
+    tent_rec = tent_rec + 1
+    declarar an_rec = _analisar_texto(caminho, linhas_rec.juntar("\n"), {})
+    se an_rec != nulo entao
+      retornar an_rec
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _scope_at(analise, linha1, col1)
+  declarar melhor = nulo
+  para cada sc em analise.scopes faca
+    se linha1 < sc.l1 ou linha1 > sc.l2 entao
+      continuar
+    fim
+    se linha1 == sc.l1 e col1 < sc.c1 entao
+      continuar
+    fim
+    se linha1 == sc.l2 e col1 > sc.c2 entao
+      continuar
+    fim
+    se melhor == nulo entao
+      melhor = sc
+    senao
+      declarar span_novo = sc.l2 - sc.l1
+      declarar span_velho = melhor.l2 - melhor.l1
+      se span_novo < span_velho ou (span_novo == span_velho e sc.id > melhor.id) entao
+        melhor = sc
+      fim
+    fim
+  fim
+  retornar melhor
+fim
+
+funcao _escopo_por_id(analise, id_e)
+  para cada sc em analise.scopes faca
+    se sc.id == id_e entao
+      retornar sc
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _lookup_analise(analise, nome_l, escopo)
+  declarar sc = escopo
+  enquanto sc != nulo faca
+    para cada s em sc.simbolos faca
+      se s.nome == nome_l entao
+        retornar s
+      fim
+    fim
+    se sc.pai >= 0 entao
+      sc = _escopo_por_id(analise, sc.pai)
+    senao
+      sc = nulo
+    fim
+  fim
+  para cada s_def em analise.defs faca
+    se s_def.nome == nome_l e (s_def.kind == "classe" ou s_def.kind == "import" ou s_def.kind == "modulo") entao
+      retornar s_def
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _classe_de_metodo(analise, escopo)
+  declarar sc = escopo
+  enquanto sc != nulo faca
+    se sc.kind == "funcao" e sc.pai >= 0 entao
+      para cada s_mtd em analise.defs faca
+        se s_mtd.kind == "metodo" e s_mtd.escopo == sc.pai e s_mtd.nome == sc.nome entao
+          retornar s_mtd.dono_classe
+        fim
+      fim
+    fim
+    se sc.pai >= 0 entao
+      sc = _escopo_por_id(analise, sc.pai)
+    senao
+      sc = nulo
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _achar_classe(analise, nome_c)
+  para cada s_c em analise.defs faca
+    se s_c.nome == nome_c e s_c.kind == "classe" entao
+      retornar s_c
+    fim
+  fim
+  para cada mod_c em valores(analise.modules) faca
+    se contem(chaves(mod_c.symbols), nome_c) entao
+      declarar s_mc = mod_c.symbols[nome_c]
+      se s_mc.kind == "classe" entao
+        retornar s_mc
+      fim
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _tipo_campo(analise, nome_classe, campo)
+  declarar cur_c = _achar_classe(analise, nome_classe)
+  declarar guard = 0
+  enquanto cur_c != nulo e guard < 64 faca
+    guard = guard + 1
+    declarar ci_f = cur_c.info_classe
+    se ci_f == nulo entao
+      retornar nulo
+    fim
+    se contem(chaves(ci_f.tipos_attr), campo) entao
+      retornar _candidata_classe(ci_f.tipos_attr[campo])
+    fim
+    se ci_f.pai == nulo entao
+      retornar nulo
+    fim
+    cur_c = _achar_classe(analise, ci_f.pai)
+  fim
+  retornar nulo
+fim
+
+# ---------- descricao de simbolos (porte de server.rs) ----------
+
+funcao _sufixo_padrao(sym, i)
+  se i < tamanho(sym.tem_padrao) e sym.tem_padrao[i] entao
+    declarar txt_p = nulo
+    se i < tamanho(sym.padroes_txt) entao
+      txt_p = sym.padroes_txt[i]
+    fim
+    se txt_p == nulo entao
+      retornar " = …"
+    fim
+    retornar " = " + txt_p
+  fim
+  retornar ""
+fim
+
+funcao _params_descricao(sym)
+  declarar partes = []
+  declarar i = 0
+  enquanto i < tamanho(sym.params) faca
+    declarar t = sym.params[i]
+    declarar ty_p = nulo
+    se i < tamanho(sym.tipos_param) entao
+      ty_p = sym.tipos_param[i]
+    fim
+    se ty_p != nulo entao
+      se _comeca_com(ty_p, "...") entao
+        t = "..." + t + ": " + subtexto(ty_p, 3, tamanho(ty_p))
+      senao
+        t = t + ": " + ty_p
+      fim
+    fim
+    t = t + _sufixo_padrao(sym, i)
+    partes.colocar(t)
+    i = i + 1
+  fim
+  se sym.kind == "metodo" e tamanho(partes) > 0 e partes[0] == "esse" entao
+    declarar sem_esse = []
+    declarar j = 1
+    enquanto j < tamanho(partes) faca
+      sem_esse.colocar(partes[j])
+      j = j + 1
+    fim
+    partes = sem_esse
+  fim
+  retornar partes
+fim
+
+funcao _assinatura(sym)
+  declarar ret = ""
+  se sym.tiporet != nulo entao
+    ret = " -> " + sym.tiporet
+  fim
+  retornar "(" + _params_descricao(sym).juntar(", ") + ")" + ret
+fim
+
+funcao _descrever_base(sym)
+  se sym.kind == "funcao" ou sym.kind == "metodo" entao
+    declarar prefixo = "função"
+    se sym.kind == "metodo" entao
+      prefixo = "método"
+    fim
+    declarar ret2 = ""
+    se sym.tiporet != nulo entao
+      ret2 = " -> " + sym.tiporet
+    fim
+    retornar "```nebula\n" + prefixo + " " + sym.nome + "(" + _params_descricao(sym).juntar(", ") + ")" + ret2 + "\n```"
+  senao se sym.kind == "classe" entao
+    declarar cabeca = "classe " + sym.nome
+    declarar corpo_c = ""
+    se sym.info_classe != nulo entao
+      declarar ci_h = sym.info_classe
+      se ci_h.pai != nulo entao
+        cabeca = cabeca + " extende " + ci_h.pai
+      fim
+      declarar ctor_h = nulo
+      se contem(chaves(ci_h.metodos), "construtor") entao
+        ctor_h = ci_h.metodos["construtor"]
+      senao se contem(chaves(ci_h.metodos), "principal") entao
+        ctor_h = ci_h.metodos["principal"]
+      fim
+      se ctor_h != nulo entao
+        corpo_c = corpo_c + "\n\nConstrutor: `construtor" + _assinatura(ctor_h) + "`"
+      fim
+      se tamanho(chaves(ci_h.metodos)) > 0 entao
+        declarar nomes_m = chaves(ci_h.metodos)
+        ordenar(nomes_m)
+        declarar partes_m = []
+        para cada nm_m em nomes_m faca
+          partes_m.colocar("`" + nm_m + "`")
+        fim
+        corpo_c = corpo_c + "\n\nMétodos: " + partes_m.juntar(", ")
+      fim
+      se tamanho(ci_h.atributos) > 0 entao
+        declarar attrs_s = fatiar(ci_h.atributos, 0)
+        ordenar(attrs_s)
+        declarar partes_a = []
+        para cada at_a em attrs_s faca
+          partes_a.colocar("`" + at_a + "`")
+        fim
+        corpo_c = corpo_c + "\n\nAtributos: " + partes_a.juntar(", ")
+      fim
+    fim
+    retornar "```nebula\n" + cabeca + "\n```" + corpo_c
+  senao se sym.kind == "modulo" ou sym.kind == "import" entao
+    retornar "```nebula\nmódulo " + sym.nome + "\n```"
+  senao
+    declarar declarado = sym.anotacao
+    se declarado == nulo entao
+      declarado = sym.ty
+    fim
+    declarar kind_v = "declarar"
+    se sym.kind == "parametro" entao
+      kind_v = "parâmetro"
+    senao se sym.kind == "constante" entao
+      kind_v = "declarar constante"
+    fim
+    declarar saida_v = "```nebula\n" + kind_v + " " + sym.nome
+    se declarado != nulo entao
+      saida_v = saida_v + ": " + declarado
+    fim
+    retornar saida_v + "\n```"
+  fim
+fim
+
+funcao _descrever(sym)
+  declarar base = _descrever_base(sym)
+  se sym.doc != nulo e _aparar(sym.doc) != "" entao
+    retornar base + "\n\n" + _aparar(sym.doc)
+  fim
+  retornar base
+fim
+
+funcao _kind_lsp(kind_s)
+  se kind_s == "classe" ou kind_s == "enum" entao
+    retornar 5
+  senao se kind_s == "metodo" entao
+    retornar 6
+  senao se kind_s == "funcao" entao
+    retornar 12
+  senao se kind_s == "variavel" ou kind_s == "parametro" entao
+    retornar 13
+  senao se kind_s == "constante" entao
+    retornar 14
+  senao se kind_s == "campo" entao
+    retornar 8
+  fim
+  retornar 9
+fim
+
+funcao _kind_completion(kind_s)
+  se kind_s == "metodo" entao
+    retornar 2
+  senao se kind_s == "funcao" entao
+    retornar 3
+  senao se kind_s == "campo" entao
+    retornar 5
+  senao se kind_s == "variavel" ou kind_s == "parametro" entao
+    retornar 6
+  senao se kind_s == "classe" ou kind_s == "enum" entao
+    retornar 7
+  senao se kind_s == "constante" entao
+    retornar 21
+  fim
+  retornar 9
+fim
+
+funcao _item(rotulo, kind_i, detalhe, doc_i, sort_i, inserir, snippet_i, filtro)
+  declarar o = {label: rotulo, kind: kind_i, sortText: sort_i + rotulo}
+  se detalhe != "" e detalhe != nulo entao
+    o.detail = detalhe
+  fim
+  se doc_i != nulo entao
+    o.documentation = {kind: "markdown", value: doc_i}
+  fim
+  se inserir != nulo entao
+    o.insertText = inserir
+    se snippet_i entao
+      o.insertTextFormat = 2
+    fim
+  fim
+  se filtro != nulo entao
+    o.filterText = filtro
+  fim
+  retornar o
+fim
+
+funcao _md_membro_builtin(nome_tipo, membro)
+  declarar lista_m = nulo
+  declarar rotulo_m = ""
+  se nome_tipo == "lista" entao
+    lista_m = LIST_MEMBERS_LSP
+    rotulo_m = "lista"
+  senao se nome_tipo == "texto" ou nome_tipo == "string" entao
+    lista_m = STRING_MEMBERS_LSP
+    rotulo_m = "texto"
+  senao se nome_tipo == "dicionário" entao
+    lista_m = DICT_MEMBERS_LSP
+    rotulo_m = "dicionário"
+  senao
+    retornar nulo
+  fim
+  se _contem_lista(lista_m, membro) entao
+    retornar "```nebula\nmétodo " + membro + " de " + rotulo_m + "\n```"
+  fim
+  retornar nulo
+fim
+
+funcao _md_membro(analise, linha1, col1, cadeia, membro)
+  se tamanho(cadeia) == 0 entao
+    retornar nulo
+  fim
+  declarar escopo = _scope_at(analise, linha1, col1)
+  declarar primeiro = cadeia[0]
+  declarar nome_classe = ""
+  se primeiro == "esse" entao
+    declarar dono_e = _classe_de_metodo(analise, escopo)
+    se dono_e == nulo entao
+      retornar nulo
+    fim
+    nome_classe = dono_e
+  senao
+    declarar sym_primeiro = _lookup_analise(analise, primeiro, escopo)
+    se sym_primeiro == nulo entao
+      retornar nulo
+    fim
+    se sym_primeiro.kind == "classe" entao
+      nome_classe = primeiro
+    senao se sym_primeiro.kind == "import" entao
+      declarar achou_imp = nulo
+      para cada mod_i em valores(analise.modules) faca
+        se contem(chaves(mod_i.symbols), primeiro) entao
+          declarar ms_i = mod_i.symbols[primeiro]
+          se ms_i.kind == "classe" entao
+            achou_imp = primeiro
+          fim
+        fim
+      fim
+      se achou_imp == nulo entao
+        retornar nulo
+      fim
+      nome_classe = achou_imp
+    senao
+      declarar ty_p1 = sym_primeiro.ty
+      se ty_p1 == nulo entao
+        ty_p1 = sym_primeiro.anotacao
+      fim
+      se ty_p1 == nulo entao
+        retornar nulo
+      fim
+      nome_classe = _candidata_classe(ty_p1)
+    fim
+  fim
+  declarar idx_seg = 1
+  enquanto idx_seg < tamanho(cadeia) faca
+    declarar prox_c = _tipo_campo(analise, nome_classe, cadeia[idx_seg])
+    se prox_c == nulo entao
+      retornar nulo
+    fim
+    nome_classe = prox_c
+    idx_seg = idx_seg + 1
+  fim
+  declarar cur_sym = _achar_classe(analise, nome_classe)
+  se cur_sym == nulo entao
+    retornar _md_membro_builtin(nome_classe, membro)
+  fim
+  declarar guard_m = 0
+  enquanto cur_sym != nulo e guard_m < 64 faca
+    guard_m = guard_m + 1
+    declarar ci_cur = cur_sym.info_classe
+    se ci_cur == nulo entao
+      retornar nulo
+    fim
+    se contem(chaves(ci_cur.metodos), membro) entao
+      retornar _descrever(ci_cur.metodos[membro])
+    fim
+    se _contem_lista(ci_cur.atributos, membro) entao
+      retornar "```nebula\natributo " + membro + " de " + cur_sym.nome + "\n```"
+    fim
+    se ci_cur.pai == nulo entao
+      retornar nulo
+    fim
+    cur_sym = _achar_classe(analise, ci_cur.pai)
+  fim
+  retornar nulo
+fim
+
+funcao _itens_membros_builtin(grupo)
+  declarar itens = []
+  se grupo == "list" entao
+    para cada n_b em LIST_MEMBERS_LSP faca
+      itens.colocar(_item(n_b, 2, "lista", nulo, "2", nulo, falso, nulo))
+    fim
+  senao se grupo == "string" entao
+    para cada n_b2 em STRING_MEMBERS_LSP faca
+      itens.colocar(_item(n_b2, 2, "string", nulo, "2", nulo, falso, nulo))
+    fim
+  senao se grupo == "dict" entao
+    para cada n_b3 em DICT_MEMBERS_LSP faca
+      itens.colocar(_item(n_b3, 2, "dicionário", nulo, "2", nulo, falso, nulo))
+    fim
+  senao
+    itens.colocar(_item("tamanho", 2, "qualquer valor", nulo, "3", nulo, falso, nulo))
+    para cada n_b4 em LIST_MEMBERS_LSP faca
+      itens.colocar(_item(n_b4, 2, "lista", nulo, "2", nulo, falso, nulo))
+    fim
+    para cada n_b5 em STRING_MEMBERS_LSP faca
+      itens.colocar(_item(n_b5, 2, "string", nulo, "2", nulo, falso, nulo))
+    fim
+    para cada n_b6 em DICT_MEMBERS_LSP faca
+      itens.colocar(_item(n_b6, 2, "dicionário", nulo, "2", nulo, falso, nulo))
+    fim
+  fim
+  retornar itens
+fim
+
+funcao _itens_membros_classe(analise, class_sym, pular_ctor, incluir_privados)
+  declarar itens = []
+  declarar vistos_m = {}
+  declarar cur_sym = class_sym
+  declarar primeiro_nivel = verdadeiro
+  declarar guard_c = 0
+  enquanto cur_sym != nulo e guard_c < 64 faca
+    guard_c = guard_c + 1
+    declarar ci_c2 = cur_sym.info_classe
+    se ci_c2 != nulo entao
+      declarar origem = ""
+      se nao primeiro_nivel entao
+        origem = "herdado de " + cur_sym.nome
+      fim
+      declarar sort_c = "1"
+      se nao primeiro_nivel entao
+        sort_c = "2"
+      fim
+      para cada nome_mtd em chaves(ci_c2.metodos) faca
+        se contem(chaves(vistos_m), nome_mtd) entao
+          continuar
+        fim
+        se pular_ctor e (nome_mtd == "principal" ou nome_mtd == "construtor") entao
+          continuar
+        fim
+        se nao incluir_privados e _comeca_com(nome_mtd, "_") entao
+          continuar
+        fim
+        vistos_m[nome_mtd] = verdadeiro
+        declarar msym_c = ci_c2.metodos[nome_mtd]
+        declarar det_c = _assinatura(msym_c)
+        se origem != "" entao
+          det_c = det_c + "  (" + origem + ")"
+        fim
+        itens.colocar(_item(nome_mtd, 2, det_c, _descrever(msym_c), sort_c, nulo, falso, nulo))
+      fim
+      para cada attr_c em ci_c2.atributos faca
+        se nao incluir_privados e _comeca_com(attr_c, "_") entao
+          continuar
+        fim
+        se nao contem(chaves(vistos_m), attr_c) entao
+          vistos_m[attr_c] = verdadeiro
+          declarar det_attr = "atributo"
+          se origem != "" entao
+            det_attr = origem
+          fim
+          itens.colocar(_item(attr_c, 5, det_attr, nulo, sort_c, nulo, falso, nulo))
+        fim
+      fim
+      se ci_c2.pai == nulo entao
+        cur_sym = nulo
+      senao
+        cur_sym = _achar_classe(analise, ci_c2.pai)
+      fim
+    senao
+      cur_sym = nulo
+    fim
+    primeiro_nivel = falso
+  fim
+  retornar itens
+fim
+
+funcao _resolver_cadeia_chamada(analise, escopo, cadeia)
+  se tamanho(cadeia) == 0 entao
+    retornar nulo
+  fim
+  declarar primeiro_c = cadeia[0]
+  declarar nome_atual = ""
+  se primeiro_c == "esse" entao
+    declarar dono_c = _classe_de_metodo(analise, escopo)
+    se dono_c == nulo entao
+      retornar nulo
+    fim
+    nome_atual = dono_c
+  senao
+    declarar sym_c0 = _lookup_analise(analise, primeiro_c, escopo)
+    se sym_c0 != nulo entao
+      se sym_c0.kind == "classe" entao
+        nome_atual = sym_c0.nome
+      senao
+        declarar ty_c0 = sym_c0.ty
+        se ty_c0 == nulo entao
+          ty_c0 = sym_c0.anotacao
+        fim
+        se ty_c0 == nulo entao
+          retornar nulo
+        fim
+        nome_atual = _candidata_classe(ty_c0)
+      fim
+    senao
+      nome_atual = primeiro_c
+    fim
+  fim
+  declarar idx_c = 1
+  enquanto idx_c < tamanho(cadeia) faca
+    declarar seg_c = cadeia[idx_c]
+    declarar eh_chamada = _contem_txt(seg_c, "(")
+    declarar nome_seg = _aparar(subtexto(seg_c, 0, _indice_ou_fim(seg_c, "(")))
+    se nome_seg == "" entao
+      retornar nulo
+    fim
+    se nao eh_chamada entao
+      retornar nulo
+    fim
+    declarar achado_m = nulo
+    declarar cur_cc = _achar_classe(analise, nome_atual)
+    declarar guard_cc = 0
+    enquanto cur_cc != nulo e guard_cc < 64 e achado_m == nulo faca
+      guard_cc = guard_cc + 1
+      declarar ci_cc = cur_cc.info_classe
+      se ci_cc == nulo entao
+        cur_cc = nulo
+      senao se contem(chaves(ci_cc.metodos), nome_seg) entao
+        achado_m = ci_cc.metodos[nome_seg]
+      senao se ci_cc.pai != nulo entao
+        cur_cc = _achar_classe(analise, ci_cc.pai)
+      senao
+        cur_cc = nulo
+      fim
+    fim
+    se achado_m == nulo entao
+      retornar nulo
+    fim
+    se achado_m.tiporet != nulo entao
+      nome_atual = _candidata_classe(achado_m.tiporet)
+    senao se nome_seg == "construtor" ou nome_seg == "principal" entao
+      nome_atual = nome_atual
+    senao
+      retornar nulo
+    fim
+    idx_c = idx_c + 1
+  fim
+  retornar nome_atual
+fim
+
+funcao _indice_ou_fim(s, sub)
+  declarar i = encontrar(s, sub)
+  se i < 0 entao
+    retornar tamanho(s)
+  fim
+  retornar i
+fim
+
+funcao _itens_campo(analise, nome_classe, campo)
+  declarar ft = _tipo_campo(analise, nome_classe, campo)
+  se ft == nulo entao
+    retornar nulo
+  fim
+  declarar csym_f = _achar_classe(analise, ft)
+  se csym_f != nulo entao
+    retornar _itens_membros_classe(analise, csym_f, verdadeiro, falso)
+  fim
+  se ft == "lista" entao
+    retornar _itens_membros_builtin("list")
+  senao se ft == "texto" ou ft == "string" entao
+    retornar _itens_membros_builtin("string")
+  senao se ft == "dicionário" entao
+    retornar _itens_membros_builtin("dict")
+  fim
+  retornar nulo
+fim
+
+funcao _itens_membros(analise, cadeia, escopo)
+  se tamanho(cadeia) == 0 entao
+    retornar []
+  fim
+  se tamanho(cadeia) > 1 entao
+    declarar tem_chamada = falso
+    declarar idx_t = 1
+    enquanto idx_t < tamanho(cadeia) faca
+      se _contem_txt(cadeia[idx_t], "(") entao
+        tem_chamada = verdadeiro
+      fim
+      idx_t = idx_t + 1
+    fim
+    se tem_chamada entao
+      declarar tipo_final = _resolver_cadeia_chamada(analise, escopo, cadeia)
+      se tipo_final != nulo entao
+        se tipo_final == "lista" entao
+          retornar _itens_membros_builtin("list")
+        senao se tipo_final == "texto" ou tipo_final == "string" entao
+          retornar _itens_membros_builtin("string")
+        senao se tipo_final == "dicionário" entao
+          retornar _itens_membros_builtin("dict")
+        senao se tipo_final == "inteiro" ou tipo_final == "real" ou tipo_final == "número" ou tipo_final == "numero" ou tipo_final == "booleano" ou tipo_final == "nulo" entao
+          retornar []
+        senao
+          declarar csym_t = _achar_classe(analise, tipo_final)
+          se csym_t != nulo entao
+            retornar _itens_membros_classe(analise, csym_t, verdadeiro, falso)
+          fim
+        fim
+      fim
+      retornar _itens_membros_builtin(nulo)
+    fim
+  fim
+  declarar primeiro_m = cadeia[0]
+  se tamanho(primeiro_m) > 0 e primeiro_m[0] >= "0" e primeiro_m[0] <= "9" entao
+    retornar []
+  fim
+  se primeiro_m == "super" e tamanho(cadeia) == 1 entao
+    se escopo != nulo e escopo.kind == "funcao" entao
+      declarar dono_sup = _classe_de_metodo(analise, escopo)
+      se dono_sup != nulo entao
+        declarar csym_sup = _achar_classe(analise, dono_sup)
+        se csym_sup != nulo e csym_sup.info_classe != nulo e csym_sup.info_classe.pai != nulo entao
+          declarar psym_sup = _achar_classe(analise, csym_sup.info_classe.pai)
+          se psym_sup != nulo entao
+            retornar _itens_membros_classe(analise, psym_sup, verdadeiro, verdadeiro)
+          fim
+        fim
+      fim
+    fim
+    retornar []
+  fim
+  declarar sym_m = _lookup_analise(analise, primeiro_m, escopo)
+  se sym_m == nulo entao
+    se _contem_lista(NOMES_BUILTIN_LSP, primeiro_m) entao
+      retornar _itens_membros_builtin(nulo)
+    fim
+    retornar []
+  fim
+  se sym_m.kind == "import" ou sym_m.kind == "modulo" entao
+    declarar modname = nulo
+    se sym_m.ty != nulo e _comeca_com(sym_m.ty, "modulo ") entao
+      modname = subtexto(sym_m.ty, 7, tamanho(sym_m.ty))
+    fim
+    se modname != nulo entao
+      se contem(chaves(analise.modules), modname) entao
+        declarar idx_mod = analise.modules[modname]
+        se tamanho(cadeia) == 1 entao
+          declarar itens_mod = []
+          para cada nome_ms em chaves(idx_mod.symbols) faca
+            declarar msym_m = idx_mod.symbols[nome_ms]
+            declarar det_ms = _assinatura(msym_m)
+            se msym_m.kind == "classe" entao
+              det_ms = "classe"
+            fim
+            itens_mod.colocar(_item(nome_ms, _kind_completion(msym_m.kind), det_ms, _descrever(msym_m), "2", nulo, falso, nulo))
+          fim
+          retornar itens_mod
+        fim
+        se tamanho(cadeia) >= 2 e contem(chaves(idx_mod.symbols), cadeia[1]) entao
+          declarar membro_mod = idx_mod.symbols[cadeia[1]]
+          se membro_mod.kind == "classe" e tamanho(cadeia) == 2 entao
+            retornar _itens_membros_classe(analise, membro_mod, verdadeiro, falso)
+          fim
+        fim
+      fim
+      retornar []
+    senao
+      para cada mod_i2 em valores(analise.modules) faca
+        se contem(chaves(mod_i2.symbols), sym_m.nome) entao
+          declarar msym_i2 = mod_i2.symbols[sym_m.nome]
+          se msym_i2.kind == "classe" e tamanho(cadeia) == 1 entao
+            retornar _itens_membros_classe(analise, msym_i2, verdadeiro, falso)
+          fim
+          retornar []
+        fim
+      fim
+      retornar []
+    fim
+  senao se sym_m.kind == "classe" entao
+    se tamanho(cadeia) == 1 entao
+      retornar _itens_membros_classe(analise, sym_m, verdadeiro, falso)
+    fim
+    retornar []
+  senao
+    se tamanho(cadeia) == 2 entao
+      declarar base_ty = nulo
+      se primeiro_m == "esse" entao
+        base_ty = _classe_de_metodo(analise, escopo)
+      senao
+        declarar ty_b = sym_m.ty
+        se ty_b == nulo entao
+          ty_b = sym_m.anotacao
+        fim
+        se ty_b != nulo entao
+          base_ty = _candidata_classe(ty_b)
+        fim
+      fim
+      se base_ty != nulo entao
+        declarar itens_campo = _itens_campo(analise, base_ty, cadeia[1])
+        se itens_campo != nulo entao
+          retornar itens_campo
+        fim
+      fim
+      retornar []
+    fim
+    se tamanho(cadeia) > 1 entao
+      retornar []
+    fim
+    se primeiro_m == "esse" entao
+      declarar dono_esse = _classe_de_metodo(analise, escopo)
+      se dono_esse != nulo entao
+        declarar csym_esse = _achar_classe(analise, dono_esse)
+        se csym_esse != nulo entao
+          retornar _itens_membros_classe(analise, csym_esse, falso, verdadeiro)
+        fim
+      fim
+      retornar []
+    fim
+    declarar ty_m2 = sym_m.ty
+    se ty_m2 == nulo entao
+      ty_m2 = sym_m.anotacao
+    fim
+    se ty_m2 == nulo entao
+      retornar _itens_membros_builtin(nulo)
+    fim
+    declarar cand_m = _candidata_classe(ty_m2)
+    se cand_m == "lista" entao
+      retornar _itens_membros_builtin("list")
+    senao se cand_m == "texto" ou cand_m == "string" entao
+      retornar _itens_membros_builtin("string")
+    senao se cand_m == "dicionário" entao
+      retornar _itens_membros_builtin("dict")
+    senao
+      declarar csym_m2 = _achar_classe(analise, cand_m)
+      se csym_m2 != nulo entao
+        retornar _itens_membros_classe(analise, csym_m2, verdadeiro, falso)
+      fim
+      retornar _itens_membros_builtin(nulo)
+    fim
+  fim
+fim
+
+# ---------- completion / hover / definicao ----------
+
+funcao _item_classe(nome_c, sort_c)
+  retornar _item(nome_c, 7, "classe", nulo, sort_c, nulo, falso, nulo)
+fim
+
+funcao _classes_visiveis(analise, escopo)
+  declarar out = []
+  declarar sc = escopo
+  enquanto sc != nulo faca
+    para cada s_v em sc.simbolos faca
+      se s_v.kind == "classe" e nao _contem_lista(out, s_v.nome) entao
+        out.colocar(s_v.nome)
+      senao se s_v.kind == "import" e nao _contem_lista(out, s_v.nome) entao
+        para cada mod_v em valores(analise.modules) faca
+          se contem(chaves(mod_v.symbols), s_v.nome) e mod_v.symbols[s_v.nome].kind == "classe" entao
+            out.colocar(s_v.nome)
+          fim
+        fim
+      fim
+    fim
+    se sc.pai >= 0 entao
+      sc = _escopo_por_id(analise, sc.pai)
+    senao
+      sc = nulo
+    fim
+  fim
+  retornar out
+fim
+
+funcao _estado_lexico(prefixo)
+  declarar pilha = []
+  declarar i = 0
+  enquanto i < tamanho(prefixo) faca
+    declarar c = prefixo[i]
+    declarar topo = nulo
+    se tamanho(pilha) > 0 entao
+      topo = pilha[tamanho(pilha) - 1]
+    fim
+    se topo == "s" entao
+      se c == "\\" entao
+        i = i + 2
+        continuar
+      senao se c == "\"" entao
+        estourar(pilha)
+      senao se c == "$" e i + 1 < tamanho(prefixo) e prefixo[i + 1] == "{" entao
+        pilha.colocar("e")
+        i = i + 2
+        continuar
+      fim
+    senao
+      se c == "\"" entao
+        pilha.colocar("s")
+      senao se c == "#" e topo == nulo entao
+        retornar "comment"
+      senao se c == "}" e topo == "e" entao
+        estourar(pilha)
+      fim
+    fim
+    i = i + 1
+  fim
+  se tamanho(pilha) > 0 e pilha[tamanho(pilha) - 1] == "s" entao
+    retornar "string"
+  fim
+  retornar "code"
+fim
+
+funcao _achar_palavra(s, palavra)
+  declarar i = 0
+  enquanto i + tamanho(palavra) <= tamanho(s) faca
+    se subtexto(s, i, i + tamanho(palavra)) == palavra entao
+      declarar antes_ok = i == 0 ou nao _eh_id(s[i - 1])
+      declarar depois_ok = i + tamanho(palavra) >= tamanho(s) ou nao _eh_id(s[i + tamanho(palavra)])
+      se antes_ok e depois_ok entao
+        retornar i
+      fim
+    fim
+    i = i + 1
+  fim
+  retornar -1
+fim
+
+funcao _palavra_antes(texto_linha, col_cp)
+  declarar at = col_cp
+  se at > tamanho(texto_linha) entao
+    at = tamanho(texto_linha)
+  fim
+  declarar ini = at
+  enquanto ini > 0 e _eh_id(texto_linha[ini - 1]) faca
+    ini = ini - 1
+  fim
+  declarar fim_p = at
+  enquanto fim_p < tamanho(texto_linha) e _eh_id(texto_linha[fim_p]) faca
+    fim_p = fim_p + 1
+  fim
+  se fim_p <= ini entao
+    retornar {palavra: "", inicio: ini}
+  fim
+  retornar {palavra: subtexto(texto_linha, ini, fim_p), inicio: ini}
+fim
+
+funcao _itens_completar(analise, linha_txt, col_cp, linha1, disponiveis)
+  declarar prefixo = subtexto(linha_txt, 0, col_cp)
+  se _estado_lexico(prefixo) != "code" entao
+    retornar []
+  fim
+  declarar escopo = _scope_at(analise, linha1, col_cp + 1)
+  declarar trimmed = _aparar_esq(prefixo)
+  # contexto de import (forma invertida `de <modulo> importar ...`)
+  se trimmed == "de" ou _comeca_com(trimmed, "de ") entao
+    declarar depois_de = _aparar_esq(subtexto(trimmed, 2, tamanho(trimmed)))
+    declarar imp_pos = _achar_palavra(depois_de, "importar")
+    se imp_pos >= 0 entao
+      declarar palavra_mod = _aparar(subtexto(depois_de, 0, imp_pos))
+      declarar itens_imp = []
+      se contem(chaves(analise.modules), palavra_mod) entao
+        declarar idx_imp = analise.modules[palavra_mod]
+        para cada nome_imp2 em chaves(idx_imp.symbols) faca
+          declarar sym_imp2 = idx_imp.symbols[nome_imp2]
+          itens_imp.colocar(_item(nome_imp2, _kind_completion(sym_imp2.kind), "", _descrever(sym_imp2), "1", nulo, falso, nulo))
+        fim
+      fim
+      retornar itens_imp
+    fim
+    declarar itens_mods = []
+    declarar vistos_mods = {}
+    para cada disp_m em disponiveis faca
+      se nao contem(chaves(vistos_mods), disp_m.nome) entao
+        vistos_mods[disp_m.nome] = verdadeiro
+        itens_mods.colocar(_item(disp_m.nome, 9, "módulo (" + disp_m.path + ")", nulo, "1", nulo, falso, nulo))
+      fim
+    fim
+    para cada nome_mod2 em chaves(analise.modules) faca
+      se nao contem(chaves(vistos_mods), nome_mod2) entao
+        vistos_mods[nome_mod2] = verdadeiro
+        itens_mods.colocar(_item(nome_mod2, 9, "módulo (" + analise.modules[nome_mod2].path + ")", nulo, "1", nulo, falso, nulo))
+      fim
+    fim
+    retornar itens_mods
+  fim
+  se _comeca_com(trimmed, "importar") entao
+    declarar depois_imp = subtexto(trimmed, 8, tamanho(trimmed))
+    declarar itens_imps = []
+    declarar vistos_imps = {}
+    para cada disp_i em disponiveis faca
+      se nao contem(chaves(vistos_imps), disp_i.nome) entao
+        vistos_imps[disp_i.nome] = verdadeiro
+        itens_imps.colocar(_item(disp_i.nome, 9, "módulo (" + disp_i.path + ")", nulo, "1", nulo, falso, nulo))
+      fim
+    fim
+    para cada nome_mod3 em chaves(analise.modules) faca
+      se nao contem(chaves(vistos_imps), nome_mod3) entao
+        vistos_imps[nome_mod3] = verdadeiro
+        itens_imps.colocar(_item(nome_mod3, 9, "módulo (" + analise.modules[nome_mod3].path + ")", nulo, "1", nulo, falso, nulo))
+      fim
+    fim
+    declarar de_pos2 = _achar_palavra(depois_imp, "de")
+    se de_pos2 >= 0 entao
+      declarar palavra_mod2 = _aparar(subtexto(depois_imp, de_pos2 + 2, tamanho(depois_imp)))
+      se contem(chaves(analise.modules), palavra_mod2) entao
+        declarar idx_imp2 = analise.modules[palavra_mod2]
+        para cada nome_imp3 em chaves(idx_imp2.symbols) faca
+          se nao contem(chaves(vistos_imps), nome_imp3) entao
+            vistos_imps[nome_imp3] = verdadeiro
+            declarar sym_imp3 = idx_imp2.symbols[nome_imp3]
+            itens_imps.colocar(_item(nome_imp3, _kind_completion(sym_imp3.kind), "", _descrever(sym_imp3), "1", nulo, falso, nulo))
+          fim
+        fim
+      fim
+    fim
+    retornar itens_imps
+  fim
+  # contextos de tipo
+  declarar em_anotacao = falso
+  declarar ult2p = -1
+  declarar ii_col = 0
+  enquanto ii_col < tamanho(prefixo) faca
+    se prefixo[ii_col] == ":" entao
+      ult2p = ii_col
+    fim
+    ii_col = ii_col + 1
+  fim
+  se ult2p >= 0 entao
+    declarar depois_col = subtexto(prefixo, ult2p + 1, tamanho(prefixo))
+    se nao _contem_txt(depois_col, ")") e nao _contem_txt(depois_col, "(") e nao _contem_txt(depois_col, "=>") entao
+      em_anotacao = verdadeiro
+    fim
+  fim
+  declarar tipo_ctx = em_anotacao e (_comeca_com(_aparar_esq(prefixo), "declarar") ou _contem_txt(prefixo, "usando (") ou _contem_txt(prefixo, "("))
+  declarar seta_pos = -1
+  declarar j_seta = 0
+  enquanto j_seta + 1 < tamanho(prefixo) faca
+    se prefixo[j_seta] == "-" e prefixo[j_seta + 1] == ">" entao
+      seta_pos = j_seta
+    fim
+    j_seta = j_seta + 1
+  fim
+  declarar seta_ctx = falso
+  se _termina_com(_aparar(prefixo), "->") entao
+    seta_ctx = verdadeiro
+  senao se seta_pos >= 0 entao
+    se nao _contem_txt(subtexto(prefixo, seta_pos, tamanho(prefixo)), "=>") entao
+      seta_ctx = verdadeiro
+    fim
+  fim
+  declarar extende_ctx = _achar_palavra(prefixo, "extende") >= 0
+  se tipo_ctx ou seta_ctx ou extende_ctx entao
+    declarar palavra_ctx = _palavra_antes(prefixo, tamanho(prefixo)).palavra
+    se _contem_txt(palavra_ctx, ".") entao
+      declarar ponto_p = tamanho(palavra_ctx) - 1
+      enquanto ponto_p >= 0 e palavra_ctx[ponto_p] != "." faca
+        ponto_p = ponto_p - 1
+      fim
+      declarar nome_mod_ctx = subtexto(palavra_ctx, 0, ponto_p)
+      se contem(chaves(analise.modules), nome_mod_ctx) entao
+        declarar itens_tmod = []
+        para cada nome_tmod em chaves(analise.modules[nome_mod_ctx].symbols) faca
+          declarar sym_tmod = analise.modules[nome_mod_ctx].symbols[nome_tmod]
+          se sym_tmod.kind == "classe" entao
+            itens_tmod.colocar(_item_classe(nome_tmod, "1"))
+          fim
+        fim
+        retornar itens_tmod
+      fim
+      retornar []
+    fim
+    se extende_ctx e nao tipo_ctx e nao seta_ctx entao
+      declarar itens_ext = []
+      para cada nome_ext em _classes_visiveis(analise, escopo) faca
+        itens_ext.colocar(_item_classe(nome_ext, "1"))
+      fim
+      retornar itens_ext
+    fim
+    declarar itens_tipo = []
+    para cada tn_tipo em ["número", "inteiro", "real", "texto", "string", "booleano", "nulo", "lista", "dicionário", "qualquer", "função", "classe"] faca
+      itens_tipo.colocar(_item(tn_tipo, 22, "tipo", nulo, "3", nulo, falso, nulo))
+    fim
+    para cada nome_clvis em _classes_visiveis(analise, escopo) faca
+      itens_tipo.colocar(_item_classe(nome_clvis, "1"))
+    fim
+    para cada nome_mod4 em chaves(analise.modules) faca
+      declarar idx_mod4 = analise.modules[nome_mod4]
+      para cada nome_cl4 em chaves(idx_mod4.symbols) faca
+        declarar sym_cl4 = idx_mod4.symbols[nome_cl4]
+        se sym_cl4.kind == "classe" entao
+          declarar rotulo_cl4 = nome_mod4 + "." + nome_cl4
+          itens_tipo.colocar(_item(rotulo_cl4, 7, "classe do módulo " + nome_mod4, nulo, "2", nulo, falso, rotulo_cl4))
+        fim
+      fim
+    fim
+    retornar itens_tipo
+  fim
+  # ponto de definicao: nada
+  para cada cabeca_def em ["função ", "funcao ", "classe "] faca
+    declarar idx_cab = encontrar(prefixo, cabeca_def)
+    se idx_cab >= 0 entao
+      declarar depois_cab = subtexto(prefixo, idx_cab + tamanho(cabeca_def), tamanho(prefixo))
+      declarar so_id = verdadeiro
+      declarar ii_cab = 0
+      enquanto ii_cab < tamanho(depois_cab) faca
+        se nao _eh_id(depois_cab[ii_cab]) entao
+          so_id = falso
+        fim
+        ii_cab = ii_cab + 1
+      fim
+      se so_id e nao _contem_txt(depois_cab, "(") e nao _contem_txt(depois_cab, " ") entao
+        retornar []
+      fim
+    fim
+  fim
+  se _contem_txt(prefixo, "para cada") entao
+    declarar pos_pc = encontrar(prefixo, "para cada")
+    declarar depois_pc = subtexto(prefixo, pos_pc + 9, tamanho(prefixo))
+    declarar so_id2 = verdadeiro
+    declarar ii_pc = 0
+    enquanto ii_pc < tamanho(depois_pc) faca
+      se nao _eh_id(depois_pc[ii_pc]) e depois_pc[ii_pc] != " " entao
+        so_id2 = falso
+      fim
+      ii_pc = ii_pc + 1
+    fim
+    se so_id2 e nao _contem_txt(depois_pc, " em ") entao
+      retornar []
+    fim
+  fim
+  declarar trimmed2 = _aparar_esq(prefixo)
+  se _comeca_com(trimmed2, "declarar") entao
+    declarar depois_decl = _aparar_esq(subtexto(trimmed2, 8, tamanho(trimmed2)))
+    declarar so_id3 = verdadeiro
+    declarar ii_d = 0
+    enquanto ii_d < tamanho(depois_decl) faca
+      se nao _eh_id(depois_decl[ii_d]) e depois_decl[ii_d] != " " entao
+        so_id3 = falso
+      fim
+      ii_d = ii_d + 1
+    fim
+    se so_id3 entao
+      declarar palavra_decl = _palavra_antes(depois_decl, tamanho(depois_decl)).palavra
+      se palavra_decl == "" ou _comeca_com("constante", palavra_decl) entao
+        retornar [_item("constante", 14, "declarar constante", nulo, "1", nulo, falso, nulo)]
+      fim
+      retornar []
+    fim
+  fim
+  # cadeia com ponto (balanceando parenteses)
+  declarar ponto_u = -1
+  declarar ii_ponto = 0
+  enquanto ii_ponto < tamanho(prefixo) faca
+    se prefixo[ii_ponto] == "." entao
+      ponto_u = ii_ponto
+    fim
+    ii_ponto = ii_ponto + 1
+  fim
+  se ponto_u >= 0 entao
+    declarar antes_ponto = subtexto(prefixo, 0, ponto_u)
+    declarar inicio_c = tamanho(antes_ponto)
+    enquanto inicio_c > 0 e antes_ponto[inicio_c - 1] == " " faca
+      inicio_c = inicio_c - 1
+    fim
+    declarar prof_p = 0
+    enquanto inicio_c > 0 faca
+      declarar ch_p = antes_ponto[inicio_c - 1]
+      se ch_p == ")" entao
+        prof_p = prof_p + 1
+        inicio_c = inicio_c - 1
+      senao se ch_p == "(" entao
+        se prof_p == 0 entao
+          quebrar
+        fim
+        prof_p = prof_p - 1
+        inicio_c = inicio_c - 1
+      senao se prof_p > 0 entao
+        inicio_c = inicio_c - 1
+      senao se _eh_id(ch_p) ou ch_p == "." entao
+        inicio_c = inicio_c - 1
+      senao se ch_p == " " entao
+        declarar jj_p = inicio_c - 1
+        enquanto jj_p > 0 e antes_ponto[jj_p - 1] == " " faca
+          jj_p = jj_p - 1
+        fim
+        se jj_p > 0 e antes_ponto[jj_p - 1] == "." entao
+          inicio_c = jj_p
+        senao
+          quebrar
+        fim
+      senao
+        quebrar
+      fim
+    fim
+    declarar cauda_p = subtexto(antes_ponto, inicio_c, tamanho(antes_ponto))
+    declarar cadeia_p = []
+    declarar atual_p = ""
+    declarar prof2_p = 0
+    declarar ii_cp = 0
+    enquanto ii_cp < tamanho(cauda_p) faca
+      declarar ch_cp = cauda_p[ii_cp]
+      se ch_cp == "(" entao
+        prof2_p = prof2_p + 1
+        atual_p = atual_p + ch_cp
+      senao se ch_cp == ")" entao
+        prof2_p = prof2_p - 1
+        atual_p = atual_p + ch_cp
+      senao se ch_cp == "." e prof2_p == 0 entao
+        cadeia_p.colocar(_aparar(atual_p))
+        atual_p = ""
+      senao
+        atual_p = atual_p + ch_cp
+      fim
+      ii_cp = ii_cp + 1
+    fim
+    cadeia_p.colocar(_aparar(atual_p))
+    declarar cadeia_limpa = []
+    para cada seg_p em cadeia_p faca
+      se seg_p != "" entao
+        cadeia_limpa.colocar(seg_p)
+      fim
+    fim
+    se tamanho(cadeia_limpa) > 0 entao
+      declarar ultimo_p = cadeia_limpa[tamanho(cadeia_limpa) - 1]
+      declarar nome_ults = _aparar(subtexto(ultimo_p, 0, _indice_ou_fim(ultimo_p, "(")))
+      declarar id_ok = nome_ults != ""
+      declarar ii_nome = 0
+      enquanto ii_nome < tamanho(nome_ults) faca
+        se nao _eh_id(nome_ults[ii_nome]) entao
+          id_ok = falso
+        fim
+        ii_nome = ii_nome + 1
+      fim
+      se id_ok entao
+        retornar _itens_membros(analise, cadeia_limpa, escopo)
+      fim
+    fim
+  fim
+  # geral: cadeia de escopos + builtins + keywords + snippets
+  declarar itens_g = []
+  declarar vistos_g = {}
+  declarar sc_g = escopo
+  declarar prof_g = 0
+  enquanto sc_g != nulo faca
+    para cada sym_g em sc_g.simbolos faca
+      se nao contem(chaves(vistos_g), sym_g.nome) entao
+        vistos_g[sym_g.nome] = verdadeiro
+        declarar det_g = ""
+        declarar doc_g = nulo
+        se sym_g.kind == "funcao" ou sym_g.kind == "metodo" entao
+          det_g = _assinatura(sym_g)
+          doc_g = _descrever(sym_g)
+        senao se sym_g.kind == "classe" ou sym_g.kind == "enum" entao
+          det_g = "classe"
+          doc_g = _descrever(sym_g)
+        senao se sym_g.kind == "import" ou sym_g.kind == "modulo" entao
+          det_g = "módulo"
+        senao
+          det_g = sym_g.ty
+          se det_g == nulo entao
+            det_g = sym_g.anotacao
+          fim
+          se det_g == nulo entao
+            det_g = ""
+          fim
+        fim
+        itens_g.colocar(_item(sym_g.nome, _kind_completion(sym_g.kind), det_g, doc_g, texto(prof_g), nulo, falso, nulo))
+      fim
+    fim
+    se sc_g.pai >= 0 entao
+      sc_g = _escopo_por_id(analise, sc_g.pai)
+    senao
+      sc_g = nulo
+    fim
+    prof_g = prof_g + 1
+  fim
+  para cada nome_b em NOMES_BUILTIN_LSP faca
+    se nao contem(chaves(vistos_g), nome_b) entao
+      vistos_g[nome_b] = verdadeiro
+      se contem(chaves(BUILTINS_LSP), nome_b) entao
+        declarar spec_b = BUILTINS_LSP[nome_b]
+        itens_g.colocar(_item(nome_b, 3, spec_b.sig, spec_b.doc, "5", nulo, falso, nulo))
+      senao
+        itens_g.colocar(_item(nome_b, 3, "nativo", nulo, "5", nulo, falso, nulo))
+      fim
+    fim
+  fim
+  para cada kw_g em KEYWORDS_LSP faca
+    se nao contem(chaves(vistos_g), kw_g) entao
+      vistos_g[kw_g] = verdadeiro
+      itens_g.colocar(_item(kw_g, 14, "", nulo, "6", nulo, falso, nulo))
+    fim
+  fim
+  para cada sn_g em SNIPPETS_LSP faca
+    itens_g.colocar(_item(sn_g.label, 15, "trecho de código", nulo, "7", sn_g.body, verdadeiro, sn_g.trigger))
+  fim
+  retornar itens_g
+fim
+
+funcao _blocos_abertos(texto_cab)
+  declarar abertos = 0
+  para cada lin_b em dividir(texto_cab, "\n") faca
+    declarar t_b = _aparar(lin_b)
+    se t_b == "fim" entao
+      abertos = abertos - 1
+      continuar
+    fim
+    se _abre_bloco(t_b) entao
+      abertos = abertos + 1
+    fim
+  fim
+  se abertos < 0 entao
+    retornar 0
+  fim
+  retornar abertos
+fim
+
+funcao _tentar_reparo(caminho, texto_doc, linha0, col_cp)
+  declarar linhas_r = dividir(texto_doc, "\n")
+  se linha0 >= tamanho(linhas_r) entao
+    retornar nulo
+  fim
+  declarar prefixo_r = subtexto(linhas_r[linha0], 0, col_cp)
+  declarar candidatos = []
+  para cada suf_r em ["x", "x então"] faca
+    declarar ls_r = fatiar(linhas_r, 0)
+    ls_r[linha0] = prefixo_r + suf_r
+    candidatos.colocar(ls_r.juntar("\n"))
+  fim
+  declarar cabeca_r = ""
+  declarar ii_r = 0
+  enquanto ii_r < linha0 faca
+    cabeca_r = cabeca_r + linhas_r[ii_r] + "\n"
+    ii_r = ii_r + 1
+  fim
+  cabeca_r = cabeca_r + prefixo_r
+  para cada suf_r2 em ["x", "x então", "x então\nfim", "x\nfim\nfim\nfim", "x então\nfim\nfim\nfim", "x()\nfim\nfim\nfim\nfim"] faca
+    candidatos.colocar(cabeca_r + suf_r2)
+  fim
+  # C: prefixo + x fechando parenteses/colchetes abertos no prefixo
+  declarar prof_r = 0
+  declarar ii_prof = 0
+  enquanto ii_prof < tamanho(prefixo_r) faca
+    declarar ch_prof = prefixo_r[ii_prof]
+    se ch_prof == "(" ou ch_prof == "[" ou ch_prof == "{" entao
+      prof_r = prof_r + 1
+    senao se ch_prof == ")" ou ch_prof == "]" ou ch_prof == "}" entao
+      prof_r = prof_r - 1
+    fim
+    ii_prof = ii_prof + 1
+  fim
+  declarar fecha_r = ""
+  declarar ii_fecha = 0
+  enquanto ii_fecha < prof_r faca
+    fecha_r = fecha_r + ")"
+    ii_fecha = ii_fecha + 1
+  fim
+  declarar blocos_r = _blocos_abertos(cabeca_r)
+  declarar fims_r = ""
+  declarar ii_fims = 0
+  enquanto ii_fims < blocos_r faca
+    fims_r = fims_r + "fim\n"
+    ii_fims = ii_fims + 1
+  fim
+  candidatos.colocar(cabeca_r + "x" + fecha_r + "\n" + fims_r)
+  candidatos.colocar(cabeca_r + "x então" + fecha_r + "\n" + fims_r)
+  # B: trunca INTEIRO no inicio da linha do cursor (+ fecha blocos)
+  declarar cabeca_b = ""
+  declarar ii_b = 0
+  enquanto ii_b < linha0 faca
+    cabeca_b = cabeca_b + linhas_r[ii_b] + "\n"
+    ii_b = ii_b + 1
+  fim
+  candidatos.colocar(cabeca_b + fims_r)
+  para cada cand_r em candidatos faca
+    declarar an_r = _analisar_texto(caminho, cand_r, {})
+    se an_r != nulo entao
+      retornar an_r
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _analise_usavel(uri, linha0, col_cp)
+  declarar atual = _analisar_uri(uri)
+  se atual != nulo entao
+    retornar atual
+  fim
+  se contem(chaves(ultimo_bom_lsp), uri) entao
+    declarar bom = ultimo_bom_lsp[uri]
+    declarar cur_linhas = dividir(docs_lsp[uri], "\n")
+    se linha0 < tamanho(cur_linhas) e linha0 < tamanho(bom.lines) e cur_linhas[linha0] == bom.lines[linha0] entao
+      retornar bom
+    fim
+  fim
+  declarar rep = _tentar_reparo(_uri_path(uri), docs_lsp[uri], linha0, col_cp)
+  se rep != nulo entao
+    retornar rep
+  fim
+  retornar nulo
+fim
+
+# ---------- diagnosticos (sintaxe/resolver; lint e fase C) ----------
+
 funcao _diagnosticos_de(texto_doc, uri_doc)
   declarar diags = []
   tentar
@@ -169,234 +2646,630 @@ funcao _publicar(uri)
   _enviar({jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: {uri: uri, diagnostics: _diagnosticos_de(texto_doc, uri)}})
 fim
 
-funcao _coletar_decls(no, acc)
-  se tipo(no) == "dicionário" entao
-    se contem(chaves(no), "t") entao
-      se no.t == "func" entao
-        acc.colocar({nome: no.nome, tipo: "funcao", params: no.params, l: no.l, c: no.c})
-      senao se no.t == "class" entao
-        acc.colocar({nome: no.nome, tipo: "classe", params: [], l: no.l, c: no.c})
-      senao se no.t == "decl" entao
-        declarar cls_init = ""
-        se contem(chaves(no), "valor") e tipo(no.valor) == "dicionário" e contem(chaves(no.valor), "t") e no.valor.t == "call" e contem(chaves(no.valor), "f") e tipo(no.valor.f) == "dicionário" e contem(chaves(no.valor.f), "t") e no.valor.f.t == "var" entao
-          cls_init = no.valor.f.nome
-        fim
-        acc.colocar({nome: no.nome, tipo: "variavel", params: [], l: no.l, c: no.c, classe_init: cls_init})
-      fim
-    fim
-    para cada v em valores(no) faca
-      _coletar_decls(v, acc)
-    fim
-  senao se tipo(no) == "lista" entao
-    para cada item em no faca
-      _coletar_decls(item, acc)
-    fim
+# ---------- handlers ----------
+
+funcao _posicao_de(req)
+  declarar pos_p = req.params.position
+  declarar linha0 = inteiro(pos_p.line)
+  declarar ch16 = inteiro(pos_p.character)
+  declarar linhas_p = dividir(docs_lsp[req.params.textDocument.uri], "\n")
+  declarar col_cp = 0
+  se linha0 >= 0 e linha0 < tamanho(linhas_p) entao
+    col_cp = _cp_de_utf16(linhas_p[linha0], ch16)
   fim
+  retornar {uri: req.params.textDocument.uri, linha0: linha0, col: col_cp, linhas: linhas_p}
 fim
 
-funcao _decls_do_doc(uri)
-  declarar acc = []
-  se contem(chaves(docs_ast_lsp), uri) entao
-    _coletar_decls(docs_ast_lsp[uri], acc)
+funcao _achar_simbolo(analise, palavra)
+  para cada s_a em analise.defs faca
+    se s_a.nome == palavra entao
+      retornar {sym: s_a, path_arq: nulo}
+    fim
   fim
-  retornar acc
-fim
-
-funcao _palavra_em(uri, linha, coluna)
-  se nao contem(chaves(docs_lsp), uri) entao
-    retornar ""
-  fim
-  declarar linhas = dividir(docs_lsp[uri], "\n")
-  se linha < 0 ou linha >= tamanho(linhas) entao
-    retornar ""
-  fim
-  declarar texto_l = linhas[linha]
-  declarar ini = coluna
-  enquanto ini > 0 e texto_l[ini - 1] >= "a" e texto_l[ini - 1] <= "z" ou ini > 0 e texto_l[ini - 1] >= "A" e texto_l[ini - 1] <= "Z" ou ini > 0 e texto_l[ini - 1] >= "0" e texto_l[ini - 1] <= "9" ou ini > 0 e texto_l[ini - 1] == "_" faca
-    ini = ini - 1
-  fim
-  declarar fim_p = coluna
-  enquanto fim_p < tamanho(texto_l) e texto_l[fim_p] >= "a" e texto_l[fim_p] <= "z" ou fim_p < tamanho(texto_l) e texto_l[fim_p] >= "A" e texto_l[fim_p] <= "Z" ou fim_p < tamanho(texto_l) e texto_l[fim_p] >= "0" e texto_l[fim_p] <= "9" ou fim_p < tamanho(texto_l) e texto_l[fim_p] == "_" faca
-    fim_p = fim_p + 1
-  fim
-  se fim_p <= ini entao
-    retornar ""
-  fim
-  retornar subtexto(texto_l, ini, fim_p)
-fim
-
-funcao _hover_doc(uri, linha, coluna)
-  declarar palavra = _palavra_em(uri, linha, coluna)
-  se palavra == "" entao
-    retornar nulo
-  fim
-  se palavra == "falar" entao
-    retornar {contents: {kind: "markdown", value: "**funcao** `falar(valores...)`\n\nImprime valores no stdout (com quebra de linha)."}}
-  fim
-  se palavra == "tamanho" entao
-    retornar {contents: {kind: "markdown", value: "**funcao** `tamanho(x) -> inteiro`\n\nComprimento de texto, lista ou dicionario."}}
-  fim
-  se palavra == "escrever" entao
-    retornar {contents: {kind: "markdown", value: "**funcao** `escrever(texto)`\n\nEscreve no stdout sem quebra de linha."}}
-  fim
-  para cada d em _decls_do_doc(uri) faca
-    se d.nome == palavra entao
-      se d.tipo == "funcao" e tamanho(d.params) > 0 entao
-        retornar {contents: {kind: "markdown", value: "**funcao** `" + d.nome + "(" + d.params.juntar(", ") + ")`"}}
-      fim
-      se d.tipo == "funcao" entao
-        retornar {contents: {kind: "markdown", value: "**funcao** `" + d.nome + "()`"}}
-      fim
-      se d.tipo == "classe" entao
-        retornar {contents: {kind: "markdown", value: "**classe** `" + d.nome + "`"}}
-      fim
-      retornar {contents: {kind: "markdown", value: "**variavel** `" + d.nome + "`"}}
+  para cada mod_a em valores(analise.modules) faca
+    se contem(chaves(mod_a.symbols), palavra) entao
+      retornar {sym: mod_a.symbols[palavra], path_arq: mod_a.path}
     fim
   fim
   retornar nulo
 fim
 
-funcao _coletar_classes(no, acc)
-  se tipo(no) == "dicionário" entao
-    se contem(chaves(no), "t") e no.t == "class" entao
-      acc[no.nome] = no
+funcao _hover(req)
+  declarar pp = _posicao_de(req)
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo entao
+    retornar nulo
+  fim
+  declarar linhas_h = analise.lines
+  se pp.linha0 >= tamanho(linhas_h) entao
+    retornar nulo
+  fim
+  declarar linha_txt = linhas_h[pp.linha0]
+  declarar winfo = _palavra_antes(linha_txt, pp.col)
+  declarar palavra = winfo.palavra
+  declarar wstart = winfo.inicio
+  se palavra == "" entao
+    retornar nulo
+  fim
+  declarar inicio_pos = _pos_lsp(linhas_h, pp.linha0 + 1, wstart + 1)
+  declarar fim_pos = {line: inicio_pos.line, character: inicio_pos.character + _utf16_len(palavra)}
+  declarar faixa_h = {start: inicio_pos, end: fim_pos}
+  # membro de cadeia simples antes do ponto
+  declarar p_h = wstart
+  enquanto p_h > 0 e linha_txt[p_h - 1] == " " faca
+    p_h = p_h - 1
+  fim
+  se p_h > 0 e linha_txt[p_h - 1] == "." entao
+    declarar s_h = p_h - 1
+    enquanto s_h > 0 e (_eh_id(linha_txt[s_h - 1]) ou linha_txt[s_h - 1] == ".") faca
+      s_h = s_h - 1
     fim
-    para cada v em valores(no) faca
-      _coletar_classes(v, acc)
-    fim
-  senao se tipo(no) == "lista" entao
-    para cada item em no faca
-      _coletar_classes(item, acc)
-    fim
-  fim
-fim
-
-funcao _coletar_campos(no, acc)
-  se tipo(no) == "dicionário" entao
-    se contem(chaves(no), "t") e no.t == "memberassign" e contem(chaves(no), "alvo") e tipo(no.alvo) == "dicionário" e contem(chaves(no.alvo), "t") e no.alvo.t == "var" e no.alvo.nome == "esse" entao
-      acc.colocar(no.nome)
-    fim
-    para cada v em valores(no) faca
-      _coletar_campos(v, acc)
-    fim
-  senao se tipo(no) == "lista" entao
-    para cada item em no faca
-      _coletar_campos(item, acc)
-    fim
-  fim
-fim
-
-funcao _membros_de_classe(uri, nome_cls, visitadas)
-  declarar itens = []
-  se contem(chaves(visitadas), nome_cls) entao
-    retornar itens
-  fim
-  visitadas[nome_cls] = verdadeiro
-  declarar classes = {}
-  se contem(chaves(docs_ast_lsp), uri) entao
-    _coletar_classes(docs_ast_lsp[uri], classes)
-  fim
-  se nao contem(chaves(classes), nome_cls) entao
-    retornar itens
-  fim
-  declarar no_cls = classes[nome_cls]
-  para cada mcls em no_cls.metodos faca
-    itens.colocar({label: mcls.nome, kind: 2, detail: "metodo de " + nome_cls})
-  fim
-  declarar campos_cls = []
-  _coletar_campos(no_cls, campos_cls)
-  para cada camp em campos_cls faca
-    itens.colocar({label: camp, kind: 5, detail: "campo de " + nome_cls})
-  fim
-  se contem(chaves(no_cls), "pai") e no_cls.pai != nulo entao
-    para cada item_pai em _membros_de_classe(uri, no_cls.pai, visitadas) faca
-      itens.colocar(item_pai)
-    fim
-  fim
-  retornar itens
-fim
-
-funcao _completar_doc(uri, linha, coluna)
-  se contem(chaves(docs_lsp), uri) e nao contem(chaves(docs_ast_lsp), uri) entao
-    declarar linhas_r = dividir(docs_lsp[uri], "\n")
-    se linha >= 0 e linha < tamanho(linhas_r) entao
-      declarar linha_r = linhas_r[linha]
-      declarar col_r = coluna
-      se col_r > tamanho(linha_r) entao
-        col_r = tamanho(linha_r)
+    declarar cadeia_txt = subtexto(linha_txt, s_h, p_h - 1)
+    declarar segs_h = []
+    para cada seg_h em dividir(cadeia_txt, ".") faca
+      se seg_h != "" entao
+        segs_h.colocar(seg_h)
       fim
-      linhas_r[linha] = subtexto(linha_r, 0, col_r) + "x" + subtexto(linha_r, col_r, tamanho(linha_r))
-      tentar
-        docs_ast_lsp[uri] = analisar(_utf8_bytes(linhas_r.juntar("\n")))
-      capturar erro_rp
+    fim
+    se tamanho(segs_h) > 0 entao
+      declarar md_h = _md_membro(analise, pp.linha0 + 1, pp.col + 1, segs_h, palavra)
+      se md_h != nulo entao
+        retornar {contents: {kind: "markdown", value: md_h}, range: faixa_h}
       fim
     fim
   fim
-  se contem(chaves(docs_lsp), uri) entao
-    declarar linhas_c = dividir(docs_lsp[uri], "\n")
-    se linha >= 0 e linha < tamanho(linhas_c) entao
-      declarar texto_lc = linhas_c[linha]
-      declarar pos_c = coluna
-      se pos_c > tamanho(texto_lc) entao
-        pos_c = tamanho(texto_lc)
+  # nome de modulo
+  se contem(chaves(analise.modules), palavra) entao
+    retornar {contents: {kind: "markdown", value: "```nebula\nmódulo " + palavra + "\n```\n" + analise.modules[palavra].path}, range: faixa_h}
+  fim
+  declarar achado = _achar_simbolo(analise, palavra)
+  se achado != nulo e achado.sym.kind == "import" entao
+    para cada mod_u em valores(analise.modules) faca
+      se contem(chaves(mod_u.symbols), palavra) entao
+        declarar ms_u = mod_u.symbols[palavra]
+        se ms_u.kind == "classe" ou ms_u.kind == "enum" ou ms_u.kind == "funcao" ou ms_u.kind == "metodo" entao
+          achado = {sym: ms_u, path_arq: mod_u.path}
+        fim
       fim
-      declarar pref = subtexto(texto_lc, 0, pos_c)
-      declarar tam_pref = tamanho(pref)
-      declarar rec_end = tam_pref
-      se tam_pref > 0 e subtexto(pref, tam_pref - 1, tam_pref) == "." entao
-        rec_end = tam_pref - 1
+    fim
+  fim
+  se achado != nulo entao
+    declarar sym_h = achado.sym
+    se sym_h.kind == "classe" entao
+      declarar depois_w = subtexto(linha_txt, wstart + tamanho(palavra), tamanho(linha_txt))
+      declarar depois_ap = _aparar_esq(depois_w)
+      se tamanho(depois_ap) > 0 e depois_ap[0] == "(" e sym_h.info_classe != nulo entao
+        declarar ctor_h = nulo
+        se contem(chaves(sym_h.info_classe.metodos), "construtor") entao
+          ctor_h = sym_h.info_classe.metodos["construtor"]
+        senao se contem(chaves(sym_h.info_classe.metodos), "principal") entao
+          ctor_h = sym_h.info_classe.metodos["principal"]
+        fim
+        se ctor_h != nulo entao
+          retornar {contents: {kind: "markdown", value: _descrever(ctor_h)}, range: faixa_h}
+        fim
+      fim
+    fim
+    retornar {contents: {kind: "markdown", value: _descrever(sym_h)}, range: faixa_h}
+  fim
+  se _contem_lista(NOMES_BUILTIN_LSP, palavra) entao
+    declarar md_b = ""
+    se contem(chaves(BUILTINS_LSP), palavra) entao
+      declarar spec_h = BUILTINS_LSP[palavra]
+      md_b = "```nebula\n" + spec_h.sig + "\n```\n" + spec_h.doc
+    senao
+      md_b = "```nebula\n" + palavra + "\n```\nnome nativo da Nebula"
+    fim
+    retornar {contents: {kind: "markdown", value: md_b}, range: faixa_h}
+  fim
+  retornar nulo
+fim
+
+funcao _definicao(req)
+  declarar pp = _posicao_de(req)
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo entao
+    retornar nulo
+  fim
+  se pp.linha0 >= tamanho(analise.lines) entao
+    retornar nulo
+  fim
+  declarar palavra = _palavra_antes(analise.lines[pp.linha0], pp.col).palavra
+  se palavra == "" entao
+    retornar nulo
+  fim
+  para cada s_d em analise.defs faca
+    se s_d.nome == palavra entao
+      declarar st_d = _pos_lsp(analise.lines, s_d.l, s_d.c)
+      retornar {uri: pp.uri, range: {start: st_d, end: {line: st_d.line, character: st_d.character + _utf16_len(palavra)}}}
+    fim
+  fim
+  se contem(chaves(analise.modules), palavra) entao
+    declarar idx_d = analise.modules[palavra]
+    declarar txt_o = _texto_do_caminho(idx_d.path)
+    declarar linhas_o = []
+    se txt_o != nulo entao
+      linhas_o = dividir(txt_o, "\n")
+    fim
+    declarar st_d2 = _pos_lsp(linhas_o, 1, 1)
+    retornar {uri: _path_uri(idx_d.path), range: {start: st_d2, end: {line: st_d2.line, character: st_d2.character + _utf16_len(palavra)}}}
+  fim
+  para cada mod_d em valores(analise.modules) faca
+    se contem(chaves(mod_d.symbols), palavra) entao
+      declarar sym_d2 = mod_d.symbols[palavra]
+      declarar txt_o2 = _texto_do_caminho(mod_d.path)
+      declarar linhas_o2 = []
+      se txt_o2 != nulo entao
+        linhas_o2 = dividir(txt_o2, "\n")
+      fim
+      declarar st_d3 = _pos_lsp(linhas_o2, sym_d2.l, sym_d2.c)
+      retornar {uri: _path_uri(mod_d.path), range: {start: st_d3, end: {line: st_d3.line, character: st_d3.character + _utf16_len(palavra)}}}
+    fim
+  fim
+  retornar nulo
+fim
+
+funcao _completar(req)
+  declarar pp = _posicao_de(req)
+  se nao contem(chaves(docs_lsp), pp.uri) entao
+    retornar nulo
+  fim
+  declarar caminho_c = _uri_path(pp.uri)
+  declarar analise = _analisar_uri(pp.uri)
+  declarar texto_c = docs_lsp[pp.uri]
+  se analise == nulo entao
+    declarar rep_c = _tentar_reparo(caminho_c, texto_c, pp.linha0, pp.col)
+    se rep_c != nulo entao
+      analise = rep_c
+    senao
+      analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+    fim
+  fim
+  se analise == nulo entao
+    retornar {isIncomplete: falso, items: []}
+  fim
+  declarar disponiveis = _modulos_disponiveis(caminho_c)
+  retornar {isIncomplete: falso, items: _itens_completar(analise, pp.linhas[pp.linha0], pp.col, pp.linha0 + 1, disponiveis)}
+fim
+
+funcao _simbolos_doc(req)
+  declarar uri_s = req.params.textDocument.uri
+  declarar analise = _analise_usavel(uri_s, 0, 0)
+  se analise == nulo entao
+    retornar []
+  fim
+  declarar errado_idx = {i: 0}
+  retornar _build_outline(analise, errado_idx, 0)
+fim
+
+funcao _build_outline(analise, idx_holder, prof)
+  declarar out = []
+  enquanto idx_holder.i < tamanho(analise.outline) faca
+    declarar ent = analise.outline[idx_holder.i]
+    se ent.depth < prof entao
+      quebrar
+    fim
+    idx_holder.i = idx_holder.i + 1
+    declarar filhos = _build_outline(analise, idx_holder, ent.depth + 1)
+    declarar st_o = _pos_lsp(analise.lines, ent.line, ent.col)
+    declarar en_o = {line: st_o.line, character: st_o.character + _utf16_len(ent.name)}
+    out.colocar({name: ent.name, kind: _kind_lsp(ent.kind), range: {start: st_o, end: en_o}, selectionRange: {start: st_o, end: en_o}, children: filhos})
+  fim
+  retornar out
+fim
+
+funcao _ajuda_assinatura(req)
+  declarar pp = _posicao_de(req)
+  declarar linha_txt = ""
+  se pp.linha0 < tamanho(pp.linhas) entao
+    linha_txt = pp.linhas[pp.linha0]
+  fim
+  declarar prof_s = 0
+  declarar abre_s = -1
+  declarar i_s = pp.col
+  se i_s > tamanho(linha_txt) entao
+    i_s = tamanho(linha_txt)
+  fim
+  enquanto i_s > 0 faca
+    i_s = i_s - 1
+    declarar ch_s = linha_txt[i_s]
+    se ch_s == ")" ou ch_s == "]" ou ch_s == "}" entao
+      prof_s = prof_s + 1
+    senao se ch_s == "(" ou ch_s == "[" ou ch_s == "{" entao
+      se prof_s == 0 entao
+        abre_s = i_s
+        i_s = 0
       senao
-        declarar iniw = tam_pref
-        enquanto iniw > 0 e (pref[iniw - 1] >= "a" e pref[iniw - 1] <= "z" ou pref[iniw - 1] >= "A" e pref[iniw - 1] <= "Z" ou pref[iniw - 1] >= "0" e pref[iniw - 1] <= "9" ou pref[iniw - 1] == "_") faca
-          iniw = iniw - 1
-        fim
-        se iniw > 0 e pref[iniw - 1] == "." entao
-          rec_end = iniw - 1
-        fim
-      fim
-      se rec_end < tam_pref ou (tam_pref > 0 e subtexto(pref, tam_pref - 1, tam_pref) == ".") entao
-        declarar ini_rec = rec_end
-        enquanto ini_rec > 0 e (pref[ini_rec - 1] >= "a" e pref[ini_rec - 1] <= "z" ou pref[ini_rec - 1] >= "A" e pref[ini_rec - 1] <= "Z" ou pref[ini_rec - 1] >= "0" e pref[ini_rec - 1] <= "9" ou pref[ini_rec - 1] == "_") faca
-          ini_rec = ini_rec - 1
-        fim
-        se ini_rec < rec_end entao
-          declarar nome_rec = subtexto(pref, ini_rec, rec_end)
-          declarar nome_cls_c = nome_rec
-          para cada dcls em _decls_do_doc(uri) faca
-            se dcls.nome == nome_rec e contem(chaves(dcls), "classe_init") e dcls.classe_init != "" entao
-              nome_cls_c = dcls.classe_init
-            fim
-          fim
-          declarar membros_c = _membros_de_classe(uri, nome_cls_c, {})
-          se tamanho(membros_c) > 0 entao
-            retornar {isIncomplete: falso, items: membros_c}
-          fim
-        fim
+        prof_s = prof_s - 1
       fim
     fim
   fim
-  declarar itens = []
-  declarar vistos = {}
-  para cada d em _decls_do_doc(uri) faca
-    se nao contem(chaves(vistos), d.nome) entao
-      vistos[d.nome] = verdadeiro
-      declarar kind_d = 3
-      se d.tipo == "variavel" entao
-        kind_d = 6
-      senao se d.tipo == "classe" entao
-        kind_d = 7
-      fim
-      itens.colocar({label: d.nome, kind: kind_d, detail: d.tipo})
-    fim
+  se abre_s < 0 entao
+    retornar nulo
   fim
-  para cada kw em ["falar", "escrever", "tamanho", "texto", "inteiro", "tipo", "se", "senao", "enquanto", "para", "retornar", "declarar", "funcao", "classe", "tentar", "capturar", "levantar"] faca
-    se nao contem(chaves(vistos), kw) entao
-      vistos[kw] = verdadeiro
-      itens.colocar({label: kw, kind: 3, detail: "embutido"})
-    fim
+  declarar antes_s = subtexto(linha_txt, 0, abre_s)
+  declarar fname_s = _palavra_antes(antes_s, tamanho(antes_s)).palavra
+  se fname_s == "" entao
+    retornar nulo
   fim
-  retornar {isIncomplete: falso, items: itens}
+  declarar interno_s = subtexto(linha_txt, abre_s + 1, pp.col)
+  declarar ativo_s = 0
+  declarar prof2_s = 0
+  declarar ii_s = 0
+  enquanto ii_s < tamanho(interno_s) faca
+    declarar ch2_s = interno_s[ii_s]
+    se ch2_s == "(" ou ch2_s == "[" ou ch2_s == "{" entao
+      prof2_s = prof2_s + 1
+    senao se ch2_s == ")" ou ch2_s == "]" ou ch2_s == "}" entao
+      prof2_s = prof2_s - 1
+    senao se ch2_s == "," e prof2_s == 0 entao
+      ativo_s = ativo_s + 1
+    fim
+    ii_s = ii_s + 1
+  fim
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo entao
+    retornar nulo
+  fim
+  declarar achado_s = _achar_simbolo(analise, fname_s)
+  se achado_s == nulo entao
+    retornar nulo
+  fim
+  declarar sym_s = achado_s.sym
+  se sym_s.kind != "funcao" e sym_s.kind != "metodo" entao
+    retornar nulo
+  fim
+  declarar params_s = []
+  declarar i_ps = 0
+  enquanto i_ps < tamanho(sym_s.params) faca
+    declarar rot_s = sym_s.params[i_ps]
+    declarar ty_ps = nulo
+    se i_ps < tamanho(sym_s.tipos_param) entao
+      ty_ps = sym_s.tipos_param[i_ps]
+    fim
+    se ty_ps != nulo entao
+      rot_s = rot_s + ": " + ty_ps
+    fim
+    rot_s = rot_s + _sufixo_padrao(sym_s, i_ps)
+    params_s.colocar({label: rot_s})
+    i_ps = i_ps + 1
+  fim
+  declarar ativo_cl = ativo_s
+  se tamanho(params_s) == 0 entao
+    ativo_cl = 0
+  senao se ativo_cl > tamanho(params_s) - 1 entao
+    ativo_cl = tamanho(params_s) - 1
+  fim
+  retornar {signatures: [{label: fname_s + _assinatura(sym_s), parameters: params_s}], activeSignature: 0, activeParameter: ativo_cl}
 fim
+
+funcao _abre_bloco(linha_f)
+  declarar t = _aparar_dir(linha_f)
+  declarar primeira_f = _aparar_esq(t)
+  se _termina_com(t, "então") ou _termina_com(t, "entao") ou _termina_com(t, "faça") ou _termina_com(t, "faca") entao
+    retornar verdadeiro
+  fim
+  se _comeca_com(primeira_f, "tentar") ou _comeca_com(primeira_f, "classe") ou _comeca_com(primeira_f, "enum") entao
+    retornar verdadeiro
+  fim
+  se (_comeca_com(primeira_f, "função") ou _comeca_com(primeira_f, "funcao")) e nao _contem_txt(t, "=>") entao
+    retornar verdadeiro
+  fim
+  se _comeca_com(primeira_f, "construtor") e nao _contem_txt(t, "=>") entao
+    retornar verdadeiro
+  fim
+  retornar falso
+fim
+
+funcao _aparar_dir(s)
+  declarar b = tamanho(s)
+  enquanto b > 0 e (s[b - 1] == " " ou s[b - 1] == "\t" ou s[b - 1] == "\r") faca
+    b = b - 1
+  fim
+  retornar subtexto(s, 0, b)
+fim
+
+funcao _dobras(req)
+  declarar uri_f2 = req.params.textDocument.uri
+  declarar texto_f2 = ""
+  se contem(chaves(docs_lsp), uri_f2) entao
+    texto_f2 = docs_lsp[uri_f2]
+  fim
+  declarar linhas_f2 = dividir(texto_f2, "\n")
+  declarar out_f = []
+  declarar pilha_f = []
+  declarar idx_f = 0
+  enquanto idx_f < tamanho(linhas_f2) faca
+    declarar t_f = _aparar_dir(linhas_f2[idx_f])
+    declarar trimmed_f = _aparar(t_f)
+    se trimmed_f == "fim" entao
+      se tamanho(pilha_f) > 0 entao
+        declarar ini_f = estourar(pilha_f)
+        se idx_f > ini_f + 1 entao
+          out_f.colocar({startLine: ini_f, endLine: idx_f - 1})
+        fim
+      fim
+    senao se _abre_bloco(t_f) entao
+      pilha_f.colocar(idx_f)
+    fim
+    idx_f = idx_f + 1
+  fim
+  retornar out_f
+fim
+
+funcao _locs_nome(analise, uri, palavra, incluir_def)
+  declarar locs = []
+  para cada s_l em analise.defs faca
+    se incluir_def e s_l.nome == palavra entao
+      declarar st_l = _pos_lsp(analise.lines, s_l.l, s_l.c)
+      locs.colocar({uri: uri, range: {start: st_l, end: {line: st_l.line, character: st_l.character + _utf16_len(palavra)}}})
+    fim
+  fim
+  se contem(chaves(analise.refs), palavra) entao
+    para cada r_l em analise.refs[palavra] faca
+      declarar st_r = _pos_lsp(analise.lines, r_l.line, r_l.col)
+      locs.colocar({uri: uri, range: {start: st_r, end: {line: st_r.line, character: st_r.character + _utf16_len(palavra)}}})
+    fim
+  fim
+  retornar locs
+fim
+
+funcao _referencias(req)
+  declarar pp = _posicao_de(req)
+  declarar palavra = ""
+  se pp.linha0 < tamanho(pp.linhas) entao
+    palavra = _palavra_antes(pp.linhas[pp.linha0], pp.col).palavra
+  fim
+  se palavra == "" entao
+    retornar []
+  fim
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo entao
+    retornar []
+  fim
+  declarar tem_def = falso
+  para cada s_rf em analise.defs faca
+    se s_rf.nome == palavra entao
+      tem_def = verdadeiro
+    fim
+  fim
+  se nao tem_def e _achar_simbolo(analise, palavra) == nulo entao
+    retornar []
+  fim
+  retornar _locs_nome(analise, pp.uri, palavra, verdadeiro)
+fim
+
+funcao _destaques(req)
+  declarar pp = _posicao_de(req)
+  declarar palavra = ""
+  se pp.linha0 < tamanho(pp.linhas) entao
+    palavra = _palavra_antes(pp.linhas[pp.linha0], pp.col).palavra
+  fim
+  se palavra == "" entao
+    retornar nulo
+  fim
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo entao
+    retornar nulo
+  fim
+  se _achar_simbolo(analise, palavra) == nulo entao
+    retornar nulo
+  fim
+  declarar out_h = []
+  para cada s_hl em analise.defs faca
+    se s_hl.nome == palavra entao
+      declarar st_hl = _pos_lsp(analise.lines, s_hl.l, s_hl.c)
+      out_h.colocar({range: {start: st_hl, end: {line: st_hl.line, character: st_hl.character + _utf16_len(palavra)}}, kind: 2})
+    fim
+  fim
+  se contem(chaves(analise.refs), palavra) entao
+    para cada r_hl em analise.refs[palavra] faca
+      declarar st_hl2 = _pos_lsp(analise.lines, r_hl.line, r_hl.col)
+      out_h.colocar({range: {start: st_hl2, end: {line: st_hl2.line, character: st_hl2.character + _utf16_len(palavra)}}, kind: 3})
+    fim
+  fim
+  retornar out_h
+fim
+
+funcao _preparar_renomear(req)
+  declarar pp = _posicao_de(req)
+  declarar palavra = ""
+  se pp.linha0 < tamanho(pp.linhas) entao
+    palavra = _palavra_antes(pp.linhas[pp.linha0], pp.col).palavra
+  fim
+  se palavra == "" ou _contem_lista(NOMES_BUILTIN_LSP, palavra) entao
+    retornar nulo
+  fim
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo ou _achar_simbolo(analise, palavra) == nulo entao
+    retornar nulo
+  fim
+  declarar winfo_r = _palavra_antes(pp.linhas[pp.linha0], pp.col)
+  declarar st_rn = _pos_lsp(pp.linhas, pp.linha0 + 1, winfo_r.inicio + 1)
+  retornar {range: {start: st_rn, end: {line: st_rn.line, character: st_rn.character + _utf16_len(palavra)}}, placeholder: palavra}
+fim
+
+funcao _renomear(req)
+  declarar novo_nome = req.params.newName
+  se novo_nome == "" entao
+    retornar nulo
+  fim
+  declarar ii_nn = 0
+  enquanto ii_nn < tamanho(novo_nome) faca
+    se nao _eh_id(novo_nome[ii_nn]) entao
+      retornar nulo
+    fim
+    ii_nn = ii_nn + 1
+  fim
+  declarar pp = _posicao_de(req)
+  declarar palavra = ""
+  se pp.linha0 < tamanho(pp.linhas) entao
+    palavra = _palavra_antes(pp.linhas[pp.linha0], pp.col).palavra
+  fim
+  se palavra == "" ou _contem_lista(NOMES_BUILTIN_LSP, palavra) entao
+    retornar nulo
+  fim
+  declarar analise = _analise_usavel(pp.uri, pp.linha0, pp.col)
+  se analise == nulo ou _achar_simbolo(analise, palavra) == nulo entao
+    retornar nulo
+  fim
+  declarar mudancas = {}
+  declarar edits_locais = _edits_renomear(analise, palavra, novo_nome)
+  se tamanho(edits_locais) > 0 entao
+    mudancas[pp.uri] = edits_locais
+  fim
+  declarar ach_rn = _achar_simbolo(analise, palavra)
+  se ach_rn != nulo e ach_rn.path_arq != nulo entao
+    declarar caminho_rn = ach_rn.path_arq
+    declarar txt_rn = _texto_do_caminho(caminho_rn)
+    se txt_rn != nulo entao
+      declarar an_rn = _analisar_texto(caminho_rn, txt_rn, {})
+      se an_rn != nulo entao
+        declarar edits_outro = _edits_renomear(an_rn, palavra, novo_nome)
+        se tamanho(edits_outro) > 0 entao
+          mudancas[_path_uri(caminho_rn)] = edits_outro
+        fim
+      fim
+    fim
+  fim
+  retornar {changes: mudancas}
+fim
+
+funcao _edits_renomear(analise, palavra, novo_nome)
+  declarar edits = []
+  para cada s_e em analise.defs faca
+    se s_e.nome == palavra entao
+      declarar st_e = _pos_lsp(analise.lines, s_e.l, s_e.c)
+      edits.colocar({range: {start: st_e, end: {line: st_e.line, character: st_e.character + _utf16_len(palavra)}}, newText: novo_nome})
+    fim
+  fim
+  se contem(chaves(analise.refs), palavra) entao
+    para cada r_e em analise.refs[palavra] faca
+      declarar st_e2 = _pos_lsp(analise.lines, r_e.line, r_e.col)
+      edits.colocar({range: {start: st_e2, end: {line: st_e2.line, character: st_e2.character + _utf16_len(palavra)}}, newText: novo_nome})
+    fim
+  fim
+  retornar edits
+fim
+
+funcao _simbolos_workspace(req)
+  declarar consulta = ""
+  se contem(chaves(req.params), "query") e (tipo(req.params.query) == "texto" ou tipo(req.params.query) == "string") entao
+    consulta = _minusculo(req.params.query)
+  fim
+  declarar out_w = []
+  para cada uri_w em chaves(docs_lsp) faca
+    declarar analise_w = _analisar_uri(uri_w)
+    se analise_w == nulo entao
+      continuar
+    fim
+    para cada s_w em analise_w.defs faca
+      se consulta != "" e nao _contem_txt(_minusculo(s_w.nome), consulta) entao
+        continuar
+      fim
+      se s_w.kind == "parametro" ou s_w.kind == "modulo" entao
+        continuar
+      fim
+      declarar st_w = _pos_lsp(analise_w.lines, s_w.l, s_w.c)
+      out_w.colocar({name: s_w.nome, kind: _kind_lsp(s_w.kind), location: {uri: uri_w, range: {start: st_w, end: {line: st_w.line, character: st_w.character + _utf16_len(s_w.nome)}}}})
+    fim
+  fim
+  retornar out_w
+fim
+
+funcao _minusculo(s)
+  declarar out_m = ""
+  para cada c_m em s faca
+    out_m = out_m + minusculo(c_m)
+  fim
+  retornar out_m
+fim
+
+funcao _tokens_semanticos(req)
+  declarar uri_t = req.params.textDocument.uri
+  declarar analise = _analise_usavel(uri_t, 0, 0)
+  se analise == nulo entao
+    retornar {data: []}
+  fim
+  declarar toks = []
+  para cada s_t em analise.defs faca
+    declarar ty_t = 3
+    se s_t.kind == "funcao" entao
+      ty_t = 0
+    senao se s_t.kind == "metodo" entao
+      ty_t = 1
+    senao se s_t.kind == "classe" ou s_t.kind == "enum" entao
+      ty_t = 2
+    senao se s_t.kind == "parametro" entao
+      ty_t = 4
+    fim
+    declarar st_t = _pos_lsp(analise.lines, s_t.l, s_t.c)
+    toks.colocar({line: st_t.line, character: st_t.character, len: _utf16_len(s_t.nome), ty: ty_t})
+  fim
+  para cada s_t2 em analise.defs faca
+    se s_t2.anotacao != nulo entao
+      declarar base_t = _candidata_classe(s_t2.anotacao)
+      se base_t != "" e s_t2.l >= 1 e s_t2.l <= tamanho(analise.lines) entao
+        declarar idx_t2 = _nome_col(analise.lines, s_t2.l, base_t, 1)
+        declarar st_t2 = _pos_lsp(analise.lines, s_t2.l, idx_t2)
+        toks.colocar({line: st_t2.line, character: st_t2.character, len: _utf16_len(base_t), ty: 5})
+      fim
+    fim
+  fim
+  # ordena por (linha, character, len, ty) com bolha simples
+  declarar i_ord = 0
+  enquanto i_ord < tamanho(toks) faca
+    declarar j_ord = 0
+    enquanto j_ord < tamanho(toks) - 1 - i_ord faca
+      se _tok_menor(toks[j_ord + 1], toks[j_ord]) entao
+        declarar tmp_tok = toks[j_ord]
+        toks[j_ord] = toks[j_ord + 1]
+        toks[j_ord + 1] = tmp_tok
+      fim
+      j_ord = j_ord + 1
+    fim
+    i_ord = i_ord + 1
+  fim
+  declarar dados = []
+  declarar lin_ant = 0
+  declarar char_ant = 0
+  declarar vistos_tok = {}
+  para cada tk em toks faca
+    declarar chave_tok = texto(tk.line) + "," + texto(tk.character) + "," + texto(tk.len) + "," + texto(tk.ty)
+    se contem(chaves(vistos_tok), chave_tok) entao
+      continuar
+    fim
+    vistos_tok[chave_tok] = verdadeiro
+    declarar d_lin = tk.line - lin_ant
+    declarar d_char = tk.character
+    se d_lin == 0 entao
+      d_char = tk.character - char_ant
+    fim
+    dados.colocar(d_lin)
+    dados.colocar(d_char)
+    dados.colocar(tk.len)
+    dados.colocar(tk.ty)
+    dados.colocar(0)
+    lin_ant = tk.line
+    char_ant = tk.character
+  fim
+  retornar {data: dados}
+fim
+
+funcao _tok_menor(a_tok, b_tok)
+  se a_tok.line != b_tok.line entao
+    retornar a_tok.line < b_tok.line
+  fim
+  se a_tok.character != b_tok.character entao
+    retornar a_tok.character < b_tok.character
+  fim
+  se a_tok.len != b_tok.len entao
+    retornar a_tok.len < b_tok.len
+  fim
+  retornar a_tok.ty < b_tok.ty
+fim
+
+# ---------- loop principal ----------
 
 funcao principal()
   declarar ativo = verdadeiro
@@ -405,11 +3278,13 @@ funcao principal()
     se bruto == nulo entao
       ativo = falso
     senao
-      declarar req = Json.analisar(bruto)
-      declarar metodo = req.method
-      declarar eh_req = contem(chaves(req), "id")
-      se metodo == "initialize" entao
-        _responder(req.id, {capabilities: {textDocumentSync: 1, hoverProvider: verdadeiro, completionProvider: {triggerCharacters: ["."]}}, serverInfo: {name: "nebula-lsp-neb", version: "0.1.0"}})
+      declarar req = nulo
+      tentar
+        req = Json.analisar(bruto)
+        declarar metodo = req.method
+        declarar eh_req = contem(chaves(req), "id")
+        se metodo == "initialize" entao
+        _responder(req.id, {capabilities: {textDocumentSync: {openClose: verdadeiro, change: 1, save: {includeText: falso}}, documentSymbolProvider: verdadeiro, hoverProvider: verdadeiro, definitionProvider: verdadeiro, completionProvider: {triggerCharacters: [".", "(", ","], resolveProvider: falso}, referencesProvider: verdadeiro, renameProvider: {prepareProvider: verdadeiro}, signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: []}, documentHighlightProvider: verdadeiro, foldingRangeProvider: verdadeiro, workspaceSymbolProvider: verdadeiro, semanticTokensProvider: {legend: {tokenTypes: ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], tokenModifiers: []}, range: falso, full: verdadeiro}}, serverInfo: {name: "nebula-lsp", version: "0.1.0"}})
       senao se metodo == "initialized" entao
       senao se metodo == "shutdown" entao
         _responder(req.id, nulo)
@@ -418,11 +3293,17 @@ funcao principal()
       senao se metodo == "textDocument/didOpen" entao
         declarar doc_o = req.params.textDocument
         docs_lsp[doc_o.uri] = doc_o.text
+        se contem(chaves(analises_lsp), doc_o.uri) entao
+          apagar(analises_lsp, doc_o.uri)
+        fim
         _publicar(doc_o.uri)
       senao se metodo == "textDocument/didChange" entao
         declarar doc_c = req.params.textDocument
         declarar mudancas = req.params.contentChanges
         docs_lsp[doc_c.uri] = mudancas[tamanho(mudancas) - 1].text
+        se contem(chaves(analises_lsp), doc_c.uri) entao
+          apagar(analises_lsp, doc_c.uri)
+        fim
         _publicar(doc_c.uri)
       senao se metodo == "textDocument/didClose" entao
         declarar uri_f = req.params.textDocument.uri
@@ -432,13 +3313,44 @@ funcao principal()
         se contem(chaves(docs_ast_lsp), uri_f) entao
           apagar(docs_ast_lsp, uri_f)
         fim
+        se contem(chaves(analises_lsp), uri_f) entao
+          apagar(analises_lsp, uri_f)
+        fim
+        se contem(chaves(ultimo_bom_lsp), uri_f) entao
+          apagar(ultimo_bom_lsp, uri_f)
+        fim
         _enviar({jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: {uri: uri_f, diagnostics: []}})
       senao se metodo == "textDocument/hover" entao
-        _responder(req.id, _hover_doc(req.params.textDocument.uri, req.params.position.line, req.params.position.character))
+        _responder(req.id, _hover(req))
       senao se metodo == "textDocument/completion" entao
-        _responder(req.id, _completar_doc(req.params.textDocument.uri, req.params.position.line, req.params.position.character))
+        _responder(req.id, _completar(req))
+      senao se metodo == "textDocument/definition" entao
+        _responder(req.id, _definicao(req))
+      senao se metodo == "textDocument/documentSymbol" entao
+        _responder(req.id, _simbolos_doc(req))
+      senao se metodo == "textDocument/signatureHelp" entao
+        _responder(req.id, _ajuda_assinatura(req))
+      senao se metodo == "textDocument/foldingRange" entao
+        _responder(req.id, _dobras(req))
+      senao se metodo == "textDocument/references" entao
+        _responder(req.id, _referencias(req))
+      senao se metodo == "textDocument/documentHighlight" entao
+        _responder(req.id, _destaques(req))
+      senao se metodo == "textDocument/prepareRename" entao
+        _responder(req.id, _preparar_renomear(req))
+      senao se metodo == "textDocument/rename" entao
+        _responder(req.id, _renomear(req))
+      senao se metodo == "workspace/symbol" entao
+        _responder(req.id, _simbolos_workspace(req))
+      senao se metodo == "textDocument/semanticTokens/full" entao
+        _responder(req.id, _tokens_semanticos(req))
       senao se eh_req entao
         _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32601, message: "metodo nao suportado: " + metodo}})
+        fim
+      capturar erro_req
+        se req != nulo e contem(chaves(req), "id") entao
+          _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32603, message: "erro interno: " + erro_req.mensagem}})
+        fim
       fim
     fim
   fim

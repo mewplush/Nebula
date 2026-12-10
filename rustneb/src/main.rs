@@ -231,6 +231,32 @@ fn main() {
             }
         }
         Some("lsp") => {
+            let rest: Vec<String> = args.collect();
+            if rest.iter().any(|a| a == "--nebula") {
+                // Servidor LSP escrito em Nebula (nebforge/lsp.neb),
+                // executado pelo proprio VM hospedeiro via `neb run`.
+                let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("neb"));
+                let mut cands: Vec<std::path::PathBuf> = Vec::new();
+                if let Some(d) = exe.parent() {
+                    cands.push(d.join("nebforge").join("lsp.neb"));
+                }
+                cands.push(std::path::PathBuf::from("nebforge/lsp.neb"));
+                cands.push(std::path::PathBuf::from("rustneb/nebforge/lsp.neb"));
+                let lsp_path = cands.iter().find(|c| c.exists()).cloned().unwrap_or_else(|| {
+                    eprintln!("Erro: fontes do LSP em Nebula nao encontradas (nebforge/lsp.neb); rode da raiz do repositorio ou instale-as junto ao neb.exe.");
+                    std::process::exit(1);
+                });
+                let status = std::process::Command::new(&exe)
+                    .arg("run").arg(&lsp_path)
+                    .status();
+                match status {
+                    Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+                    Err(e) => {
+                        eprintln!("Erro ao iniciar o LSP em Nebula: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
             nebanalysis::server::serve();
         }
         Some("tokens") => {

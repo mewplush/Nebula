@@ -82,11 +82,23 @@
 - **Stage 12.6 (alocador)**: alocador por bloco básico (R12–R15, sem
   chamadas no bloco, derrama antes de chamadas ao runtime):
   loop 0,09s, fib 0,010s, lista 0,015s; regressão 13/13.
-- **Stage 13 (LSP em Nebula, início)**: `lsp.neb` — JSON-RPC/stdio com
-  framing exato via novo builtin `entrada_bytes`, diagnósticos de
-  sintaxe do parser do próprio nebforge, hover/completion básicos
-  via AST (declarações do documento + embutidos). O LSP Rust segue
-  como primário até paridade (walk/lint são o restante).
+- **Stage 13 (LSP em Nebula, fases A+B)**: `lsp.neb` (~3.300 linhas) —
+  JSON-RPC/stdio com framing exato via `entrada_bytes`, diagnósticos
+  de sintaxe/resolver, modelo de símbolos/escopos (porte de
+  `nebanalysis/walk.rs`: escopos, tipos inferidos/anotados, docstrings
+  por comentário, classes/herança, imports com índice de módulo sob
+  demanda) e requests hover/definition/completion/documentSymbol/
+  signatureHelp/foldingRange/references/documentHighlight/
+  prepareRename/rename/workspaceSymbol/semanticTokens em paridade
+  com o servidor Rust (harness diferencial cliente LSP ×2 motores:
+  21/27 respostas byte-idênticas; os diffs restantes são quirks do
+  reparo de erro do Rust — o Nebula devolve outline/refs completos em
+  doc quebrado, onde o Rust trunca). Tabela de builtins gerada de
+  `BUILTINS.md` por `scripts/gen_lsp_builtins.py`
+  (`nebforge/lsp_builtins.neb`). `neb lsp --nebula` sobe o servidor
+  Nebula pelo CLI (extensão: `nebula.serverArgs = ["lsp", "--nebula"]`).
+  O LSP Rust segue como primário até a fase C (lint NEB0xx +
+  codeAction) e D (formatting).
 - **Reorganização**: `compilador/` (front+VM), `nativo/` (emissores
   x86-64/PE/ELF/Mach-O + runtime), `ferramentas/` (dumpários/util);
   loaders (Rust, VM, lint) buscam `<modulo>` nessas subpastas.
