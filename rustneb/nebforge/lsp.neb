@@ -314,7 +314,7 @@ funcao _dirs_busca(caminho_atual)
   dirs.colocar(".")
   tentar
     declarar env_p = variavel_ambiente("NEB_STDLIB")
-    se tipo(env_p) == "texto" e env_p != "" entao
+    se (tipo(env_p) == "texto" ou tipo(env_p) == "string") e env_p != "" entao
       para cada parte em dividir(env_p, ";") faca
         se parte != "" entao
           dirs.colocar(parte)
@@ -324,7 +324,7 @@ funcao _dirs_busca(caminho_atual)
   capturar erro_env
   fim
   declarar args0 = argumentos()
-  se tamanho(args0) > 0 e tipo(args0[0]) == "texto" e args0[0] != "" entao
+  se tamanho(args0) > 0 e (tipo(args0[0]) == "texto" ou tipo(args0[0]) == "string") e args0[0] != "" entao
     declarar d_exe = _dir_de(substituir(args0[0], "\\", "/"))
     se d_exe != "" entao
       dirs.colocar(d_exe + "/stdlib")
@@ -648,10 +648,10 @@ funcao _dividir_topo_uniao(s)
       prof = prof - 1
       atual = atual + c
       i = i + 1
-    senao se prof == 0 e i + 4 < tamanho(s) e subtexto(s, i, i + 5) == " ou " entao
+    senao se prof == 0 e i + 4 <= tamanho(s) e subtexto(s, i, i + 4) == " ou " entao
       partes.colocar(atual)
       atual = ""
-      i = i + 5
+      i = i + 4
     senao
       atual = atual + c
       i = i + 1
@@ -1165,6 +1165,19 @@ funcao _andar_expr(no, esc_id)
       _andar_stmt(no.corpo, lesc, 1)
     fim
     _fechar_escopo(lesc, no.l)
+  senao se t == "bin" entao
+    declarar pilha_wb = []
+    declarar cur_wb = no
+    enquanto tipo(cur_wb) == "dicionário" e contem(chaves(cur_wb), "t") e cur_wb.t == "bin" faca
+      pilha_wb.colocar(cur_wb.dir)
+      cur_wb = cur_wb.esq
+    fim
+    _andar_expr(cur_wb, esc_id)
+    declarar idx_wb = tamanho(pilha_wb) - 1
+    enquanto idx_wb >= 0 faca
+      _andar_expr(pilha_wb[idx_wb], esc_id)
+      idx_wb = idx_wb - 1
+    fim
   senao se t == "func" ou t == "class" ou t == "decl" ou t == "assign" ou t == "memberassign" ou t == "indexassign" ou t == "if" ou t == "while" ou t == "for" ou t == "try" ou t == "switch" ou t == "return" ou t == "import" ou t == "enum" ou t == "expr" ou t == "block" entao
     _andar_stmt(no, esc_id, 0)
   senao
@@ -1300,6 +1313,7 @@ funcao _analisar_uri(uri)
     tent_rec = tent_rec + 1
     declarar an_rec = _analisar_texto(caminho, linhas_rec.juntar("\n"), {})
     se an_rec != nulo entao
+      an_rec.recuperada = verdadeiro
       retornar an_rec
     fim
   fim
@@ -3446,15 +3460,7 @@ funcao _inferir_lint(no, esc_id_in)
       fim
     fim
     se tem_itens e primeiro_in != nulo e todos_iguais entao
-      declarar algum = falso
-      para cada item_in2 em no.itens faca
-        se _inferir_lint(item_in2, esc_id_in) == primeiro_in entao
-          algum = verdadeiro
-        fim
-      fim
-      se algum entao
-        retornar "lista[" + primeiro_in + "]"
-      fim
+      retornar "lista[" + primeiro_in + "]"
     fim
     retornar "lista"
   senao se t_in == "dict" entao
@@ -3489,27 +3495,44 @@ funcao _inferir_lint(no, esc_id_in)
     fim
     retornar nulo
   senao se t_in == "bin" entao
-    declarar op_b = texto(no.op)
-    se op_b == "==" ou op_b == "!=" ou op_b == "<" ou op_b == ">" ou op_b == "<=" ou op_b == ">=" ou op_b == "em" entao
-      retornar "booleano"
-    senao se op_b == "e" ou op_b == "ou" entao
-      retornar nulo
+    declarar pilha_ib = []
+    declarar cur_ib = no
+    enquanto tipo(cur_ib) == "dicionário" e contem(chaves(cur_ib), "t") e cur_ib.t == "bin" faca
+      pilha_ib.colocar({op: texto(cur_ib.op), dir: cur_ib.dir})
+      cur_ib = cur_ib.esq
     fim
-    declarar tl_b = _inferir_lint(no.esq, esc_id_in)
-    declarar tr_b = _inferir_lint(no.dir, esc_id_in)
-    se tl_b == nulo ou tr_b == nulo entao
-      retornar nulo
+    declarar tipo_acum = _inferir_lint(cur_ib, esc_id_in)
+    declarar idx_ib = tamanho(pilha_ib) - 1
+    enquanto idx_ib >= 0 faca
+      declarar op_b = pilha_ib[idx_ib].op
+      se op_b == "e" ou op_b == "ou" entao
+        retornar nulo
+      fim
+      se tipo_acum == nulo entao
+        retornar nulo
+      fim
+      declarar tr_b = _inferir_lint(pilha_ib[idx_ib].dir, esc_id_in)
+      se tr_b == nulo entao
+        retornar nulo
+      fim
+      se op_b == "==" ou op_b == "!=" ou op_b == "<" ou op_b == ">" ou op_b == "<=" ou op_b == ">=" ou op_b == "em" entao
+        tipo_acum = "booleano"
+      senao
+        declarar ln_b = _normalizar_tipo(_base_tipo(tipo_acum))
+        declarar rn_b = _normalizar_tipo(_base_tipo(tr_b))
+        se ln_b == "número" e rn_b == "número" entao
+          tipo_acum = "número"
+        senao se op_b == "+" e ln_b == "string" e rn_b == "string" entao
+          tipo_acum = "texto"
+        senao se op_b == "*" e ((ln_b == "string" e rn_b == "número") ou (ln_b == "número" e rn_b == "string")) entao
+          tipo_acum = "texto"
+        senao
+          retornar nulo
+        fim
+      fim
+      idx_ib = idx_ib - 1
     fim
-    declarar ln_b = _normalizar_tipo(_base_tipo(tl_b))
-    declarar rn_b = _normalizar_tipo(_base_tipo(tr_b))
-    se ln_b == "número" e rn_b == "número" entao
-      retornar "número"
-    senao se op_b == "+" e ln_b == "string" e rn_b == "string" entao
-      retornar "texto"
-    senao se op_b == "*" e ((ln_b == "string" e rn_b == "número") ou (ln_b == "número" e rn_b == "string")) entao
-      retornar "texto"
-    fim
-    retornar nulo
+    retornar tipo_acum
   senao se t_in == "call" entao
     retornar _inferir_chamada(no.f, esc_id_in)
   senao se t_in == "member" entao
@@ -4152,7 +4175,7 @@ funcao _visitar_stmt(no_vs, esc_vs)
     fim
   senao se t_vs == "try" entao
     _visitar_lista(no_vs.corpo, esc_vs)
-    se no_vs.erro != nulo e tipo(no_vs.erro) == "texto" entao
+    se no_vs.erro != nulo e (tipo(no_vs.erro) == "texto" ou tipo(no_vs.erro) == "string") entao
       declarar sym_catch = _sym_lint(no_vs.erro)
       sym_catch.kind = "catchvar"
       sym_catch.l = no_vs.l
@@ -4275,8 +4298,18 @@ funcao _visitar_expr(no_ve, esc_ve)
   senao se t_ve == "un" entao
     _visitar_expr(no_ve.expr, esc_ve)
   senao se t_ve == "bin" entao
-    _visitar_expr(no_ve.esq, esc_ve)
-    _visitar_expr(no_ve.dir, esc_ve)
+    declarar pilha_bin = []
+    declarar cur_bin = no_ve
+    enquanto tipo(cur_bin) == "dicionário" e contem(chaves(cur_bin), "t") e cur_bin.t == "bin" faca
+      pilha_bin.colocar(cur_bin.dir)
+      cur_bin = cur_bin.esq
+    fim
+    _visitar_expr(cur_bin, esc_ve)
+    declarar idx_bin = tamanho(pilha_bin) - 1
+    enquanto idx_bin >= 0 faca
+      _visitar_expr(pilha_bin[idx_bin], esc_ve)
+      idx_bin = idx_bin - 1
+    fim
   senao se t_ve == "call" entao
     _visitar_expr(no_ve.f, esc_ve)
     para cada arg_ve em no_ve.args faca
@@ -5153,14 +5186,17 @@ fim
 funcao _diags_internos(texto_doc, uri_doc)
   declarar caminho_d = _uri_path(uri_doc)
   declarar linhas_d = dividir(texto_doc, "\n")
-  declarar efetivos = _stmts_efetivos(texto_doc)
-  declarar config_d = _carregar_config_lint(caminho_d)
   declarar analise_w = _analisar_uri(uri_doc)
   declarar modulos_d = {}
-  se analise_w != nulo entao
+  declarar efetivos = nulo
+  se analise_w != nulo e nao contem(chaves(analise_w), "recuperada") entao
     modulos_d = analise_w.modules
-    docs_ast_lsp[uri_doc] = efetivos.stmts
+    efetivos = {stmts: analise_w.stmts, erro: nulo}
+  senao
+    efetivos = _stmts_efetivos(texto_doc)
   fim
+  docs_ast_lsp[uri_doc] = efetivos.stmts
+  declarar config_d = _carregar_config_lint(caminho_d)
   declarar diags_d = []
   se efetivos.erro != nulo entao
     declarar msgbruta = efetivos.erro
@@ -5183,11 +5219,13 @@ funcao _diags_internos(texto_doc, uri_doc)
       fim
     fim
     diags_d.colocar({code: "NEB001", sev: 1, message: msg_d, line: lin_d, col: col_d, end_line: lin_d, end_col: col_d + 1, fixes: []})
-  senao
-    docs_ast_lsp[uri_doc] = efetivos.stmts
   fim
-  para cada dg_lint em _lint_programa(caminho_d, texto_doc, efetivos.stmts, config_d, modulos_d) faca
-    diags_d.colocar(dg_lint)
+  tentar
+    para cada dg_lint em _lint_programa(caminho_d, texto_doc, efetivos.stmts, config_d, modulos_d) faca
+      diags_d.colocar(dg_lint)
+    fim
+  capturar erro_lint_interno
+    escrever_erro("lsp: lint falhou neste documento: " + erro_lint_interno.mensagem)
   fim
   declarar filtrados = []
   para cada dg_f em diags_d faca
