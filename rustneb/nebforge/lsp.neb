@@ -4646,7 +4646,7 @@ funcao _stmts_efetivos(texto_doc)
   retornar {stmts: [], erro: erro_parse}
 fim
 
-funcao _diagnosticos_de(texto_doc, uri_doc)
+funcao _diags_internos(texto_doc, uri_doc)
   declarar caminho_d = _uri_path(uri_doc)
   declarar linhas_d = dividir(texto_doc, "\n")
   declarar efetivos = _stmts_efetivos(texto_doc)
@@ -4685,7 +4685,6 @@ funcao _diagnosticos_de(texto_doc, uri_doc)
   para cada dg_lint em _lint_programa(caminho_d, texto_doc, efetivos.stmts, config_d, modulos_d) faca
     diags_d.colocar(dg_lint)
   fim
-  # apply_config: ignore da config + supressao inline por linha
   declarar filtrados = []
   para cada dg_f em diags_d faca
     se contem(chaves(config_d.ignore), dg_f.code) entao
@@ -4696,8 +4695,14 @@ funcao _diagnosticos_de(texto_doc, uri_doc)
     fim
     filtrados.colocar(dg_f)
   fim
+  retornar {diags: filtrados, linhas: linhas_d}
+fim
+
+funcao _diagnosticos_de(texto_doc, uri_doc)
+  declarar internos = _diags_internos(texto_doc, uri_doc)
+  declarar linhas_d = internos.linhas
   declarar saida_lsp = []
-  para cada dg_o em filtrados faca
+  para cada dg_o em internos.diags faca
     declarar st_o2 = _pos_lsp(linhas_d, dg_o.line, dg_o.col)
     declarar en_o2 = _pos_lsp(linhas_d, dg_o.end_line, dg_o.end_col)
     se en_o2.line < st_o2.line ou (en_o2.line == st_o2.line e en_o2.character <= st_o2.character) entao
@@ -4706,6 +4711,180 @@ funcao _diagnosticos_de(texto_doc, uri_doc)
     saida_lsp.colocar({range: {start: st_o2, end: en_o2}, severity: dg_o.sev, code: dg_o.code, source: "nebula-lint", message: dg_o.message})
   fim
   retornar saida_lsp
+fim
+
+funcao _edits_organizar_imports(diags_oi, linhas_oi)
+  declarar por_linha = {}
+  declarar linhas_todas = []
+  para cada dg_oi em diags_oi faca
+    se dg_oi.code != "NEB204" entao
+      continuar
+    fim
+    declarar nome_oi = ""
+    declarar aspas_oi = dividir(dg_oi.message, "'")
+    se tamanho(aspas_oi) > 1 entao
+      nome_oi = aspas_oi[1]
+    fim
+    se _contem_txt(dg_oi.message, "o módulo") entao
+      linhas_todas.colocar(dg_oi.line)
+    senao se nome_oi != "" entao
+      se nao contem(chaves(por_linha), dg_oi.line) entao
+        por_linha[dg_oi.line] = []
+      fim
+      por_linha[dg_oi.line].colocar(nome_oi)
+    fim
+  fim
+  declarar edits_oi = []
+  para cada ln_oi em linhas_todas faca
+    se ln_oi >= 1 e ln_oi <= tamanho(linhas_oi) entao
+      edits_oi.colocar({line: ln_oi, col: 1, end_line: ln_oi, end_col: tamanho(linhas_oi[ln_oi - 1]) + 1, new_text: ""})
+    fim
+  fim
+  para cada ln_oi2 em chaves(por_linha) faca
+    declarar linha_no = inteiro(ln_oi2)
+    se linha_no < 1 ou linha_no > tamanho(linhas_oi) entao
+      continuar
+    fim
+    declarar nomes_ln = por_linha[ln_oi2]
+    declarar linha_oi = linhas_oi[linha_no - 1]
+    declarar rest_oi = _aparar_esq(linha_oi)
+    declarar indent_oi = subtexto(linha_oi, 0, tamanho(linha_oi) - tamanho(rest_oi))
+    declarar editou_oi = falso
+    se _comeca_com(rest_oi, "de ") entao
+      declarar depois_de_oi = subtexto(rest_oi, 3, tamanho(rest_oi))
+      declarar pos_imp_oi = _achar_palavra(depois_de_oi, "importar")
+      se pos_imp_oi >= 0 entao
+        declarar mod_part_oi = _aparar(subtexto(depois_de_oi, 0, pos_imp_oi))
+        declarar nomes_part_oi = subtexto(depois_de_oi, pos_imp_oi + 8, tamanho(depois_de_oi))
+        declarar mantidos_oi = []
+        declarar removeu_oi = falso
+        para cada nm_oi em dividir(nomes_part_oi, ",") faca
+          declarar nm_t_oi = _aparar(nm_oi)
+          se nm_t_oi == "" entao
+            continuar
+          fim
+          se _contem_lista(nomes_ln, nm_t_oi) entao
+            removeu_oi = verdadeiro
+          senao
+            mantidos_oi.colocar(nm_t_oi)
+          fim
+        fim
+        se removeu_oi entao
+          declarar novo_txt_oi = ""
+          se tamanho(mantidos_oi) > 0 entao
+            novo_txt_oi = indent_oi + "de " + mod_part_oi + " importar " + mantidos_oi.juntar(", ")
+          fim
+          edits_oi.colocar({line: linha_no, col: 1, end_line: linha_no, end_col: tamanho(linha_oi) + 1, new_text: novo_txt_oi})
+          editou_oi = verdadeiro
+        fim
+      fim
+    fim
+    se nao editou_oi e _comeca_com(rest_oi, "importar") entao
+      declarar depois_imp_oi = _aparar(subtexto(rest_oi, 8, tamanho(rest_oi)))
+      declarar de_pos_oi = _achar_palavra(depois_imp_oi, "de")
+      se de_pos_oi >= 0 entao
+        declarar nomes_part2_oi = subtexto(depois_imp_oi, 0, de_pos_oi)
+        declarar mod_part2_oi = _aparar(subtexto(depois_imp_oi, de_pos_oi + 2, tamanho(depois_imp_oi)))
+        declarar mantidos2_oi = []
+        para cada nm2_oi em dividir(nomes_part2_oi, ",") faca
+          declarar nm2_t_oi = _aparar(nm2_oi)
+          se nm2_t_oi != "" e nao _contem_lista(nomes_ln, nm2_t_oi) entao
+            mantidos2_oi.colocar(nm2_t_oi)
+          fim
+        fim
+        declarar novo_txt2_oi = ""
+        se tamanho(mantidos2_oi) > 0 entao
+          novo_txt2_oi = indent_oi + "de " + mod_part2_oi + " importar " + mantidos2_oi.juntar(", ")
+        fim
+        edits_oi.colocar({line: linha_no, col: 1, end_line: linha_no, end_col: tamanho(linha_oi) + 1, new_text: novo_txt2_oi})
+      senao
+        para cada nm3_oi em nomes_ln faca
+          se _comeca_com(depois_imp_oi, nm3_oi) entao
+            edits_oi.colocar({line: linha_no, col: 1, end_line: linha_no, end_col: tamanho(linha_oi) + 1, new_text: ""})
+          fim
+        fim
+      fim
+    fim
+  fim
+  retornar edits_oi
+fim
+
+funcao _code_action(req)
+  declarar uri_ca = req.params.textDocument.uri
+  declarar linhas_ca = dividir(docs_lsp[uri_ca], "\n")
+  declarar internos_ca = _diags_internos(docs_lsp[uri_ca], uri_ca)
+  declarar so_ca = []
+  se contem(chaves(req.params.context), "only") entao
+    so_ca = req.params.context.only
+  fim
+  declarar range_ini = req.params.range.start
+  declarar req_line = inteiro(range_ini.line)
+  declarar req_col = 1
+  se req_line >= 0 e req_line < tamanho(linhas_ca) + 1 entao
+    declarar lin_req = ""
+    se req_line < tamanho(linhas_ca) entao
+      lin_req = linhas_ca[req_line]
+    fim
+    req_col = _cp_de_utf16(lin_req, inteiro(range_ini.character)) + 1
+  fim
+  declarar acoes = []
+  # quickfix
+  declarar quer_quick = tamanho(so_ca) == 0
+  declarar quer_org = tamanho(so_ca) == 0
+  para cada o_ca em so_ca faca
+    se o_ca == "quickfix" entao
+      quer_quick = verdadeiro
+    fim
+    se o_ca == "source.organizeImports" ou _comeca_com("source.organizeImports", o_ca + ".") entao
+      quer_org = verdadeiro
+    fim
+  fim
+  se quer_quick entao
+    para cada dg_ca em internos_ca.diags faca
+      se tamanho(dg_ca.fixes) == 0 entao
+        continuar
+      fim
+      se req_line + 1 < dg_ca.line ou req_line + 1 > dg_ca.end_line entao
+        continuar
+      fim
+      se req_line + 1 == dg_ca.line e req_col < dg_ca.col entao
+        continuar
+      fim
+      se req_line + 1 == dg_ca.end_line e req_col > dg_ca.end_col entao
+        continuar
+      fim
+      declarar st_ca = _pos_lsp(linhas_ca, dg_ca.line, dg_ca.col)
+      declarar en_ca = _pos_lsp(linhas_ca, dg_ca.end_line, dg_ca.end_col)
+      se en_ca.line < st_ca.line ou (en_ca.line == st_ca.line e en_ca.character <= st_ca.character) entao
+        en_ca = {line: st_ca.line, character: st_ca.character + 1}
+      fim
+      declarar diag_lsp_ca = {range: {start: st_ca, end: en_ca}, severity: dg_ca.sev, code: dg_ca.code, source: "nebula-lint", message: dg_ca.message}
+      declarar idx_fx = 0
+      para cada fx_ca em dg_ca.fixes faca
+        declarar st_fx = _pos_lsp(linhas_ca, fx_ca.line, fx_ca.col)
+        declarar en_fx = _pos_lsp(linhas_ca, fx_ca.end_line, fx_ca.end_col)
+        declarar mud_qf = {}
+        mud_qf[uri_ca] = [{range: {start: st_fx, end: en_fx}, newText: fx_ca.new_text}]
+        acoes.colocar({title: "Trocar por '" + fx_ca.new_text + "'", kind: "quickfix", diagnostics: [diag_lsp_ca], isPreferred: tamanho(dg_ca.fixes) > 1 e idx_fx == 0, edit: {changes: mud_qf}})
+        idx_fx = idx_fx + 1
+      fim
+    fim
+  fim
+  se quer_org entao
+    declarar edits_org = _edits_organizar_imports(internos_ca.diags, linhas_ca)
+    se tamanho(edits_org) > 0 entao
+      declarar edits_lsp_org = []
+      para cada ed_org em edits_org faca
+        declarar st_org = _pos_lsp(linhas_ca, ed_org.line, ed_org.col)
+        declarar en_org = _pos_lsp(linhas_ca, ed_org.end_line, ed_org.end_col)
+        edits_lsp_org.colocar({range: {start: st_org, end: en_org}, newText: ed_org.new_text})
+      fim
+      declarar mud_org = {}
+      mud_org[uri_ca] = edits_lsp_org
+      acoes.colocar({title: "Remover todas as importações não usadas", kind: "source.organizeImports", edit: {changes: mud_org}})
+    fim
+  fim
+  retornar acoes
 fim
 
 funcao _publicar(uri)
@@ -5355,7 +5534,7 @@ funcao principal()
         declarar metodo = req.method
         declarar eh_req = contem(chaves(req), "id")
         se metodo == "initialize" entao
-        _responder(req.id, {capabilities: {textDocumentSync: {openClose: verdadeiro, change: 1, save: {includeText: falso}}, documentSymbolProvider: verdadeiro, hoverProvider: verdadeiro, definitionProvider: verdadeiro, completionProvider: {triggerCharacters: [".", "(", ","], resolveProvider: falso}, referencesProvider: verdadeiro, renameProvider: {prepareProvider: verdadeiro}, signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: []}, documentHighlightProvider: verdadeiro, foldingRangeProvider: verdadeiro, workspaceSymbolProvider: verdadeiro, semanticTokensProvider: {legend: {tokenTypes: ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], tokenModifiers: []}, range: falso, full: verdadeiro}}, serverInfo: {name: "nebula-lsp", version: "0.1.0"}})
+        _responder(req.id, {capabilities: {textDocumentSync: {openClose: verdadeiro, change: 1, save: {includeText: falso}}, documentSymbolProvider: verdadeiro, hoverProvider: verdadeiro, definitionProvider: verdadeiro, completionProvider: {triggerCharacters: [".", "(", ","], resolveProvider: falso}, referencesProvider: verdadeiro, renameProvider: {prepareProvider: verdadeiro}, signatureHelpProvider: {triggerCharacters: ["(", ","], retriggerCharacters: []}, documentHighlightProvider: verdadeiro, foldingRangeProvider: verdadeiro, workspaceSymbolProvider: verdadeiro, codeActionProvider: {codeActionKinds: ["quickfix", "source.organizeImports"]}, semanticTokensProvider: {legend: {tokenTypes: ["function", "method", "class", "variable", "parameter", "type", "keyword", "string", "number"], tokenModifiers: []}, range: falso, full: verdadeiro}}, serverInfo: {name: "nebula-lsp", version: "0.1.0"}})
       senao se metodo == "initialized" entao
       senao se metodo == "shutdown" entao
         _responder(req.id, nulo)
@@ -5415,6 +5594,8 @@ funcao principal()
         _responder(req.id, _simbolos_workspace(req))
       senao se metodo == "textDocument/semanticTokens/full" entao
         _responder(req.id, _tokens_semanticos(req))
+      senao se metodo == "textDocument/codeAction" entao
+        _responder(req.id, _code_action(req))
       senao se eh_req entao
         _enviar({jsonrpc: "2.0", id: req.id, error: {code: -32601, message: "metodo nao suportado: " + metodo}})
         fim
