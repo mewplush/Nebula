@@ -1,0 +1,107 @@
+# Urna eletronica: apuracao com dicionario, ranking manual e percentuais.
+# 40 votos deterministicos; saida identica nos motores.
+
+funcao escrever_digito(d)
+  se d == 0 entao
+    escrever("0")
+  senao se d == 1 entao
+    escrever("1")
+  senao se d == 2 entao
+    escrever("2")
+  senao se d == 3 entao
+    escrever("3")
+  senao se d == 4 entao
+    escrever("4")
+  senao se d == 5 entao
+    escrever("5")
+  senao se d == 6 entao
+    escrever("6")
+  senao se d == 7 entao
+    escrever("7")
+  senao se d == 8 entao
+    escrever("8")
+  senao
+    escrever("9")
+  fim
+fim
+
+funcao escrever_numero(n)
+  se n >= 10 entao
+    escrever_numero(inteiro(n / 10))
+  fim
+  escrever_digito(n % 10)
+fim
+
+funcao principal()
+  declarar votos = {}
+  declarar total = 0
+  declarar i = 0
+  enquanto i < 40 faca
+    declarar nome = "Nulo"
+    se i < 15 entao
+      nome = "Ana"
+    senao se i < 25 entao
+      nome = "Beto"
+    senao se i < 33 entao
+      nome = "Cida"
+    senao se i < 37 entao
+      nome = "Duda"
+    senao se i == 37 entao
+      nome = "Branco"
+    fim
+    se votos.tem(nome) entao
+      votos[nome] = votos[nome] + 1
+    senao
+      votos[nome] = 1
+    fim
+    total = total + 1
+    i = i + 1
+  fim
+  declarar nomes = votos.chaves()
+  declarar a = 0
+  enquanto a < tamanho(nomes) faca
+    declarar b = 0
+    enquanto b < tamanho(nomes) - 1 - a faca
+      se votos[nomes[b]] < votos[nomes[b + 1]] entao
+        declarar tmp = nomes[b]
+        nomes[b] = nomes[b + 1]
+        nomes[b + 1] = tmp
+      fim
+      b = b + 1
+    fim
+    a = a + 1
+  fim
+  falar("Apuracao final:")
+  declarar pos = 0
+  enquanto pos < tamanho(nomes) faca
+    declarar nome = nomes[pos]
+    declarar v = votos[nome]
+    escrever_numero(pos + 1)
+    escrever(") ")
+    escrever(nome)
+    escrever(" - ")
+    escrever_numero(v)
+    escrever(" votos (")
+    declarar pct = v * 100.0 / total
+    escrever_numero(inteiro(pct))
+    se pct - inteiro(pct) > 0.4 entao
+      escrever(",5")
+    fim
+    escrever("%)")
+    falar("")
+    pos = pos + 1
+  fim
+  escrever("Total de votos: ")
+  falar(total)
+  declarar primeiro = votos[nomes[0]]
+  se primeiro * 2 > total entao
+    escrever("Eleito em primeiro turno: ")
+    falar(nomes[0])
+  senao
+    falar("Ninguem passou de 50%: segundo turno!")
+    escrever("Candidatos: ")
+    escrever(nomes[0])
+    escrever(" e ")
+    falar(nomes[1])
+  fim
+fim

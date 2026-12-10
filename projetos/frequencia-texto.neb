@@ -1,0 +1,62 @@
+# Frequencia de palavras: varre o texto caractere a caractere, conta com
+# dicionario e ranqueia (bolha manual). Saida deterministica; identica
+# no interpretador, no Cranelift e no backend NebForge.
+
+funcao principal()
+  declarar texto_base = "o rato roeu a roupa do rei de Roma. o rei mandou o rato parar. o rato parou e o rei sorriu para o povo de Roma."
+  declarar freq = {}
+  declarar total = 0
+  declarar palavra = ""
+  para cada c em texto_base faca
+    se c == " " ou c == "." entao
+      se tamanho(palavra) > 0 entao
+        se freq.tem(palavra) entao
+          freq[palavra] = freq[palavra] + 1
+        senao
+          freq[palavra] = 1
+        fim
+        total = total + 1
+        palavra = ""
+      fim
+    senao
+      palavra = palavra + c
+    fim
+  fim
+  se tamanho(palavra) > 0 entao
+    se freq.tem(palavra) entao
+      freq[palavra] = freq[palavra] + 1
+    senao
+      freq[palavra] = 1
+    fim
+    total = total + 1
+  fim
+  declarar palavras = freq.chaves()
+  declarar a = 0
+  enquanto a < tamanho(palavras) faca
+    declarar b = 0
+    enquanto b < tamanho(palavras) - 1 - a faca
+      se freq[palavras[b]] < freq[palavras[b + 1]] entao
+        declarar tmp = palavras[b]
+        palavras[b] = palavras[b + 1]
+        palavras[b + 1] = tmp
+      fim
+      b = b + 1
+    fim
+    a = a + 1
+  fim
+  falar("Palavra - ocorrencias:")
+  para cada p em palavras faca
+    escrever(p)
+    escrever(" - ")
+    falar(freq[p])
+  fim
+  escrever("Total de palavras: ")
+  falar(total)
+  escrever("Palavras distintas: ")
+  falar(tamanho(palavras))
+  escrever("Mais frequente: ")
+  escrever(palavras[0])
+  escrever(" (")
+  escrever(texto(freq[palavras[0]]))
+  falar("x)")
+fim

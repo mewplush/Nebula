@@ -1,0 +1,149 @@
+# Jogo da velha com IA perfeita (minimax) — o computador nunca perde.
+# Saida deterministica; identica no interpretador, Cranelift e backend novo.
+
+declarar LINHAS = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]]
+
+funcao vencedor(tab)
+  para cada ln em LINHAS faca
+    declarar a = tab[ln[0]]
+    se a != 0 e a == tab[ln[1]] e a == tab[ln[2]] entao
+      retornar a
+    fim
+  fim
+  retornar 0
+fim
+
+funcao cheio(tab)
+  declarar i = 0
+  enquanto i < 9 faca
+    se tab[i] == 0 entao
+      retornar falso
+    fim
+    i = i + 1
+  fim
+  retornar verdadeiro
+fim
+
+# Pontuacao do ponto de vista do X (maximizador): vitoria rapida vale mais.
+funcao minimax(tab, profundidade, vez_x)
+  declarar v = vencedor(tab)
+  se v == 1 entao
+    retornar 10 - profundidade
+  fim
+  se v == 2 entao
+    retornar profundidade - 10
+  fim
+  se cheio(tab) entao
+    retornar 0
+  fim
+  declarar marca = 2
+  se vez_x entao
+    marca = 1
+  fim
+  declarar melhor = -100
+  se nao vez_x entao
+    melhor = 100
+  fim
+  declarar i = 0
+  enquanto i < 9 faca
+    se tab[i] == 0 entao
+      tab[i] = marca
+      declarar pontos = minimax(tab, profundidade + 1, nao vez_x)
+      tab[i] = 0
+      se vez_x entao
+        se pontos > melhor entao
+          melhor = pontos
+        fim
+      senao
+        se pontos < melhor entao
+          melhor = pontos
+        fim
+      fim
+    fim
+    i = i + 1
+  fim
+  retornar melhor
+fim
+
+funcao melhor_jogada(tab, vez_x)
+  declarar marca = 2
+  se vez_x entao
+    marca = 1
+  fim
+  declarar melhor_casa = -1
+  declarar melhor_pontos = -100
+  se nao vez_x entao
+    melhor_pontos = 100
+  fim
+  declarar i = 0
+  enquanto i < 9 faca
+    se tab[i] == 0 entao
+      tab[i] = marca
+      declarar pontos = minimax(tab, 1, nao vez_x)
+      tab[i] = 0
+      se vez_x entao
+        se pontos > melhor_pontos entao
+          melhor_pontos = pontos
+          melhor_casa = i
+        fim
+      senao
+        se pontos < melhor_pontos entao
+          melhor_pontos = pontos
+          melhor_casa = i
+        fim
+      fim
+    fim
+    i = i + 1
+  fim
+  retornar melhor_casa
+fim
+
+funcao imprimir(tab)
+  declarar lin = 0
+  enquanto lin < 3 faca
+    declarar col = 0
+    enquanto col < 3 faca
+      declarar cel = tab[lin * 3 + col]
+      se cel == 1 entao
+        escrever(" X ")
+      senao se cel == 2 entao
+        escrever(" O ")
+      senao
+        escrever(" . ")
+      fim
+      col = col + 1
+    fim
+    falar("")
+    lin = lin + 1
+  fim
+fim
+
+funcao principal()
+  declarar tab = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+  falar("Tabuleiro inicial:")
+  imprimir(tab)
+  declarar turno = 1
+  enquanto vencedor(tab) == 0 e nao cheio(tab) faca
+    declarar casa = melhor_jogada(tab, turno == 1)
+    declarar marca = 2
+    se turno == 1 entao
+      marca = 1
+      escrever("X joga na casa ")
+      falar(casa)
+    senao
+      escrever("O joga na casa ")
+      falar(casa)
+    fim
+    tab[casa] = marca
+    imprimir(tab)
+    turno = 3 - turno
+  fim
+  declarar v = vencedor(tab)
+  se v == 1 entao
+    falar("Resultado: X venceu!")
+  senao se v == 2 entao
+    falar("Resultado: O venceu!")
+  senao
+    falar("Resultado: empate (a IA nao perde).")
+  fim
+fim
