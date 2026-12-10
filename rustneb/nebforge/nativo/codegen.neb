@@ -117,6 +117,8 @@ classe GeradorNativo
   declarar handler_base_off: inteiro = 0
   declarar handler_sp_off: inteiro = 0
   declarar contador_off: inteiro = 0
+  declarar flag_retorno_off: inteiro = 0
+  declarar principal_retorna_float: booleano = falso
   declarar total_dados_qwords: inteiro = 0
   declarar patches_b_cur: lista = []
   declarar catch_err = {}
@@ -856,6 +858,7 @@ classe GeradorNativo
     esse.handler_base_off = prox * 8
     esse.handler_sp_off = esse.handler_base_off + 10240
     esse.contador_off = esse.handler_sp_off + 8
+    esse.flag_retorno_off = esse.handler_sp_off + 16
     esse.total_dados_qwords = prox
     declarar usa_h = falso
     declarar hfi = 0
@@ -871,7 +874,7 @@ classe GeradorNativo
     fim
     # Sempre reserva: _rt_levantar (dict/membro ausente) usa a pilha
     # mesmo sem nenhum try no programa.
-    esse.total_dados_qwords = prox + 1282
+    esse.total_dados_qwords = prox + 1283
     # Blob de textos: byte 0 = '\n' (rotina de print); depois cada
     # ConstStr unica como [u64 len][bytes][0].
     esse.blob = [10]
@@ -973,6 +976,7 @@ classe GeradorNativo
     fim
     esse.votos_param = {}
     esse.retornam_texto = {}
+    esse.principal_retorna_float = falso
     esse.retornam_bool = {}
     esse.retornam_lista = {}
     esse.retornam_nulo = {}
@@ -987,6 +991,14 @@ classe GeradorNativo
       esse.coletar_votos_e_retornos()
       esse.analisar_todas()
       volta_v = volta_v + 1
+    fim
+    se esse.principal_id >= 0 entao
+      declarar an_pr = esse.analises[esse.principal_id]
+      para cada bl_pr em esse.funcs[esse.principal_id].blocks faca
+        se bl_pr.term.t == "Return" e contem(chaves(an_pr.flutuantes), texto(bl_pr.term.r)) entao
+          esse.principal_retorna_float = verdadeiro
+        fim
+      fim
     fim
   fim
 
@@ -1071,6 +1083,24 @@ classe GeradorNativo
     fim
   fim
 
+  # Carrega operando (float ou int) para xmm `dst`, via pool se alocado.
+  funcao carregar_float usando (esse, dst: inteiro, reg: inteiro, eh_float: booleano) -> nulo
+    se contem(chaves(esse.aloc_atual), texto(reg)) entao
+      declarar mreg_f = esse.aloc_atual[texto(reg)]
+      se eh_float entao
+        esse.enc.movq_xmm_rr(dst, mreg_f)
+      senao
+        esse.enc.cvtsi2sd_rr(dst, mreg_f)
+      fim
+      retornar
+    fim
+    se eh_float entao
+      esse.enc.movsd_casa(dst, esse.disp_reg(reg))
+    senao
+      esse.enc.cvtsi2sd_casa(dst, esse.disp_reg(reg))
+    fim
+  fim
+
   funcao emitir_binario usando (esse, ins: dicionário, analise: dicionário) -> nulo
     declarar op = ins.op
     declarar dst = ins.dst
@@ -1124,23 +1154,15 @@ classe GeradorNativo
       esse.erro("operacao aritmetica em texto/lista/dicionario")
     fim
     se op == "/" e contem(chaves(analise.intregs), texto(ins.l)) e contem(chaves(analise.intregs), texto(ins.r)) entao
-      esse.enc.cvtsi2sd_casa(0, esse.disp_reg(ins.l))
-      esse.enc.cvtsi2sd_casa(1, esse.disp_reg(ins.r))
+      esse.carregar_float(0, ins.l, falso)
+      esse.carregar_float(1, ins.r, falso)
       esse.enc.opsd(94, 0, 1)
       esse.enc.guardar_movsd_casa(esse.disp_reg(dst), 0)
       retornar
     fim
     se contem(chaves(analise.flutuantes), texto(ins.l)) ou contem(chaves(analise.flutuantes), texto(ins.r)) entao
-      se contem(chaves(analise.flutuantes), texto(ins.l)) entao
-        esse.enc.movsd_casa(0, esse.disp_reg(ins.l))
-      senao
-        esse.enc.cvtsi2sd_casa(0, esse.disp_reg(ins.l))
-      fim
-      se contem(chaves(analise.flutuantes), texto(ins.r)) entao
-        esse.enc.movsd_casa(1, esse.disp_reg(ins.r))
-      senao
-        esse.enc.cvtsi2sd_casa(1, esse.disp_reg(ins.r))
-      fim
+      esse.carregar_float(0, ins.l, contem(chaves(analise.flutuantes), texto(ins.l)))
+      esse.carregar_float(1, ins.r, contem(chaves(analise.flutuantes), texto(ins.r)))
       se op == "+" entao
         esse.enc.opsd(88, 0, 1)
       senao se op == "-" entao
@@ -2420,6 +2442,12 @@ classe GeradorNativo
         patches_b.colocar([pbf, term.else_b])
       senao se term.t == "Return" entao
         esse.carregar_reg(term.r, RAX)
+        se fi == esse.principal_id e contem(chaves(analise.flutuantes), texto(term.r)) entao
+          declarar pflag = esse.enc.lea_rip(R10)
+          esse.patches_dados.colocar([pflag, "dado", esse.flag_retorno_off])
+          esse.enc.mov_ri32(RCX, 1)
+          esse.enc.guardar_indireto(R10, RCX)
+        fim
         declarar pdec = esse.enc.lea_rip(R10)
         esse.patches_dados.colocar([pdec, "dado", esse.contador_off])
         esse.enc.carregar_indireto(RCX, R10)
@@ -2593,11 +2621,41 @@ classe GeradorNativo
       esse.enc.xor_rr(RAX, RAX)
     fim
     se alvo_in == "pe" entao
-      esse.enc.mov_rr(RCX, RAX)
+      se esse.principal_retorna_float entao
+        declarar pflag2 = esse.enc.lea_rip(R10)
+        esse.patches_dados.colocar([pflag2, "dado", esse.flag_retorno_off])
+        esse.enc.carregar_indireto(RCX, R10)
+        esse.enc.test_rr(RCX, RCX)
+        declarar p_semflag = esse.enc.jcc_rel32(CC_E)
+        esse.enc.xor_rr(RCX, RCX)
+        declarar p_fimflag = esse.enc.jmp_rel32()
+        declarar lbl_semflag = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_semflag, lbl_semflag)
+        esse.enc.mov_rr(RCX, RAX)
+        declarar lbl_fimflag = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_fimflag, lbl_fimflag)
+      senao
+        esse.enc.mov_rr(RCX, RAX)
+      fim
       piat = esse.enc.call_mem()
       esse.enc.byte(204)
     senao
-      esse.enc.mov_rr(RDI, RAX)
+      se esse.principal_retorna_float entao
+        declarar pflagn = esse.enc.lea_rip(R10)
+        esse.patches_dados.colocar([pflagn, "dado", esse.flag_retorno_off])
+        esse.enc.carregar_indireto(RCX, R10)
+        esse.enc.test_rr(RCX, RCX)
+        declarar p_semflagn = esse.enc.jcc_rel32(CC_E)
+        esse.enc.xor_rr(RDI, RDI)
+        declarar p_fimflagn = esse.enc.jmp_rel32()
+        declarar lbl_semflagn = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_semflagn, lbl_semflagn)
+        esse.enc.mov_rr(RDI, RAX)
+        declarar lbl_fimflagn = esse.enc.tamanho_bytes()
+        esse.enc.patch_rel32(p_fimflagn, lbl_fimflagn)
+      senao
+        esse.enc.mov_rr(RDI, RAX)
+      fim
       declarar num_exit = 60
       se alvo_in == "macho" entao
         num_exit = 33554433

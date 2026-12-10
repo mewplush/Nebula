@@ -491,6 +491,26 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # MOVQ xmm, r64 (66 REX.W 0F 6E /r: reg=xmm, rm=inteiro).
+  funcao movq_xmm_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(102)
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(110)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # CVTSI2SD xmm, r64 (F2 REX.W 0F 2A /r mod=11: reg=xmm, rm=inteiro).
+  funcao cvtsi2sd_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(42)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
   funcao syscall_instr usando (esse) -> CodificadorX86
     esse.byte(15)
     esse.byte(5)
