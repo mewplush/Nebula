@@ -1261,6 +1261,11 @@ funcao _analisar_texto(caminho, texto_doc, vistos)
       declarar analise_mod = _analisar_modulo_cached(loc.path, loc.texto, vistos)
       se analise_mod != nulo entao
         analise.modules[mod_nome] = {path: loc.path, symbols: _indice_publico(analise_mod), analysis: analise_mod}
+        para cada nome_trans em chaves(analise_mod.modules) faca
+          se nao contem(chaves(analise.modules), nome_trans) entao
+            analise.modules[nome_trans] = analise_mod.modules[nome_trans]
+          fim
+        fim
       fim
     fim
   fim
