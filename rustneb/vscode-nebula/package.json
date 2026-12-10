@@ -2,7 +2,7 @@
   "name": "nebula-language",
   "displayName": "Nebula",
   "description": "Sintaxe, diagnósticos e IntelliSense para a linguagem Nebula (.neb) via `neb lsp`",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "publisher": "mewplush",
   "engines": {
     "vscode": "^1.82.0"
@@ -50,9 +50,10 @@
             "type": "string"
           },
           "default": [
-            "lsp"
+            "lsp",
+            "--nebula"
           ],
-          "description": "Argumentos do servidor."
+          "description": "Argumentos do servidor. Padrao: [\"lsp\", \"--nebula\"] (servidor escrito em Nebula, nebforge/lsp.neb). Use [\"lsp\"] para voltar ao servidor Rust."
         }
       }
     },
@@ -120,7 +121,7 @@
       "workbench.iconTheme": "nebula"
     }
   },
-  "icon": "./neb.png",
+  "icon": "neb.png",
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
   },
