@@ -511,6 +511,13 @@ classe CodificadorX86
     retornar esse
   fim
 
+  # REP MOVSB (F3 A4): copia RCX bytes de RSI para RDI.
+  funcao rep_movsb usando (esse) -> CodificadorX86
+    esse.byte(243)
+    esse.byte(164)
+    retornar esse
+  fim
+
   funcao syscall_instr usando (esse) -> CodificadorX86
     esse.byte(15)
     esse.byte(5)

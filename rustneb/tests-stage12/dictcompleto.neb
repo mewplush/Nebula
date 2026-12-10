@@ -1,17 +1,15 @@
-funcao principal()
-  declarar d = {"a": 1, "b": 2}
-  falar(d["a"] + d["b"])
-  d["a"] = 10
-  falar(d["a"])
-  tentar
-    falar(d["z"])
-  capturar erro
-    falar(erro)
-  fim
-  tentar
-    levantar "MeuErro", "detalhe"
-  capturar e2
-    falar(e2)
-  fim
-  falar("fim")
+declarar d = {"a": 1, "b": 2}
+falar(d["a"] + d["b"])
+d["a"] = 10
+falar(d["a"])
+tentar
+  falar(d["z"])
+capturar erro
+  falar(erro.tipo)
 fim
+tentar
+  levantar "MeuErro", "detalhe"
+capturar e2
+  falar(e2.mensagem)
+fim
+falar("fim")

@@ -49,7 +49,7 @@ jobs:
           out=$(/tmp/dictcompleto-elf); echo "dictcompleto: $out"; [ "$out" = "3
           10
           Erro em Tempo de Execução
-          MeuErro
+          detalhe
           fim" ]
           echo "ELF OK nos 6 programas"
 
@@ -84,7 +84,7 @@ jobs:
           if ($recursao -ne "limite ok") { throw "recursao divergiu: $recursao" }
           $dictc = ((& ./tests-stage12/dictcompleto.exe) -join "`n")
           $linhasdc = $dictc -split "`n"
-          if ($linhasdc.Count -ne 5 -or $linhasdc[0] -ne "3" -or $linhasdc[1] -ne "10" -or $linhasdc[2] -notlike "Erro em Tempo de Execu*" -or $linhasdc[3] -ne "MeuErro" -or $linhasdc[4] -ne "fim") { throw "dictcompleto divergiu: $dictc" }
+          if ($linhasdc.Count -ne 5 -or $linhasdc[0] -ne "3" -or $linhasdc[1] -ne "10" -or $linhasdc[2] -notlike "Erro em Tempo de Execu*" -or $linhasdc[3] -ne "detalhe" -or $linhasdc[4] -ne "fim") { throw "dictcompleto divergiu: $dictc" }
           Write-Host "PE OK nos 6 programas"
 
   macho:
@@ -148,6 +148,6 @@ jobs:
           out=$(/tmp/dictcompleto-macho); echo "dictcompleto: $out"; [ "$out" = "3
           10
           Erro em Tempo de Execução
-          MeuErro
+          detalhe
           fim" ]
           echo "Mach-O OK nos 6 programas"

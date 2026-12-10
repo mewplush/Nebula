@@ -10,6 +10,8 @@ declarar _rt_escrever_pedaco = nulo
 declarar _rt_ler_byte = nulo
 declarar _rt_levantar = nulo
 declarar _rt_anexar_no_lugar = nulo
+declarar _rt_levantar_detalhes = nulo
+declarar _rt_texto_de_bytes = nulo
 
 funcao _rt_escrever_texto(s)
   _rt_escrever_pedaco(s, 8, 0, tamanho(s))
@@ -81,8 +83,35 @@ funcao _rt_dict_obter(d, chave)
     fim
     par = par[2]
   fim
-  _rt_levantar()
+  _rt_levantar_detalhes(_rt_msg_chave(chave))
   retornar 0
+fim
+
+funcao _rt_msg_chave(chave)
+  declarar bs = [67, 104, 97, 118, 101, 32, 39]
+  declarar i = 0
+  enquanto i < tamanho(chave) faca
+    _rt_lista_anexar(bs, _rt_ler_byte(chave + 8 + i))
+    i = i + 1
+  fim
+  _rt_lista_anexar(bs, 39)
+  _rt_lista_anexar(bs, 32)
+  _rt_lista_anexar(bs, 110)
+  _rt_lista_anexar(bs, 195)
+  _rt_lista_anexar(bs, 163)
+  _rt_lista_anexar(bs, 111)
+  _rt_lista_anexar(bs, 32)
+  _rt_lista_anexar(bs, 101)
+  _rt_lista_anexar(bs, 110)
+  _rt_lista_anexar(bs, 99)
+  _rt_lista_anexar(bs, 111)
+  _rt_lista_anexar(bs, 110)
+  _rt_lista_anexar(bs, 116)
+  _rt_lista_anexar(bs, 114)
+  _rt_lista_anexar(bs, 97)
+  _rt_lista_anexar(bs, 100)
+  _rt_lista_anexar(bs, 97)
+  retornar _rt_texto_de_bytes(bs)
 fim
 
 funcao _rt_dict_guardar(d, chave, valor)
@@ -213,6 +242,57 @@ funcao _rt_imprimir_lista(v, quebra)
     i = i + 1
   fim
   escrever("]")
+  se quebra == 1 entao
+    falar("")
+  fim
+fim
+
+funcao _rt_criar_erro(tipo, mensagem, arquivo, linha, coluna)
+  declarar d = _rt_dict_novo(1)
+  _rt_dict_guardar(d, "mensagem", mensagem)
+  _rt_dict_guardar(d, "tipo", tipo)
+  _rt_dict_guardar(d, "arquivo", arquivo)
+  _rt_dict_guardar(d, "linha", linha)
+  _rt_dict_guardar(d, "coluna", coluna)
+  retornar d
+fim
+
+funcao _rt_imprimir_erro(d, quebra)
+  escrever("{mensagem: ")
+  _rt_escrever_texto(_rt_dict_obter(d, "mensagem"))
+  escrever(", tipo: ")
+  _rt_escrever_texto(_rt_dict_obter(d, "tipo"))
+  escrever(", arquivo: ")
+  _rt_escrever_texto(_rt_dict_obter(d, "arquivo"))
+  escrever(", linha: ")
+  _rt_imprimir_inteiro(_rt_dict_obter(d, "linha"), 0)
+  escrever(", coluna: ")
+  _rt_imprimir_inteiro(_rt_dict_obter(d, "coluna"), 0)
+  escrever("}")
+  se quebra == 1 entao
+    falar("")
+  fim
+fim
+
+funcao _rt_imprimir_dict_texto(d, quebra)
+  escrever("{")
+  declarar par = d[0]
+  declarar prim = verdadeiro
+  enquanto par != 0 faca
+    se nao prim entao
+      escrever(", ")
+    fim
+    prim = falso
+    se d[1] == 1 entao
+      _rt_escrever_texto(par[0])
+    senao
+      _rt_imprimir_inteiro(par[0], 0)
+    fim
+    escrever(": ")
+    _rt_escrever_texto(par[1])
+    par = par[2]
+  fim
+  escrever("}")
   se quebra == 1 entao
     falar("")
   fim
