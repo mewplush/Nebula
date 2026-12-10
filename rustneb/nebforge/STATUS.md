@@ -102,8 +102,11 @@
   (porte de `nebrt/fmt.rs`) concluídas e conferidas diferencialmente
   (12/12 probes de lint idênticos; formatting idêntico em 8/8
   arquivos; codeAction idêntico). Extensão 1.0.10 instalada com o
-  LSP Nebula como padrão. Validação em corpus (144 arquivos de
-  `tests/` + `stdlib/`) em andamento no harness diferencial.
+  LSP Nebula como padrão. Validação em corpus concluída:
+  **diagnósticos idênticos ao Rust em 144/144 arquivos**
+  (`tests/` + `stdlib/`). Publish em arquivo grande da stdlib:
+  ~2s (cache de módulos por caminho+fonte; sem o cache, a cadeia de
+  imports era reanalisada a cada arquivo).
 - **Reorganização**: `compilador/` (front+VM), `nativo/` (emissores
   x86-64/PE/ELF/Mach-O + runtime), `ferramentas/` (dumpários/util);
   loaders (Rust, VM, lint) buscam `<modulo>` nessas subpastas.
