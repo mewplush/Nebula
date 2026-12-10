@@ -120,6 +120,7 @@ classe GeradorNativo
   declarar num_user_funcs: inteiro = 0
   declarar func_atual: inteiro = 0
   declarar flag_retorno_off: inteiro = 0
+  declarar pausa_flag_off: inteiro = 0
   declarar arquivo_modulo = ""
   declarar principal_retorna_float: booleano = falso
   declarar total_dados_qwords: inteiro = 0
@@ -1084,6 +1085,7 @@ classe GeradorNativo
     esse.handler_sp_off = esse.handler_base_off + 10240
     esse.contador_off = esse.handler_sp_off + 8
     esse.flag_retorno_off = esse.handler_sp_off + 16
+    esse.pausa_flag_off = esse.handler_sp_off + 24
     esse.total_dados_qwords = prox
     declarar usa_h = falso
     declarar hfi = 0
@@ -1099,7 +1101,7 @@ classe GeradorNativo
     fim
     # Sempre reserva: _rt_levantar (dict/membro ausente) usa a pilha
     # mesmo sem nenhum try no programa.
-    esse.total_dados_qwords = prox + 1283
+    esse.total_dados_qwords = prox + 1284
     # Blob de textos: byte 0 = '\n' (rotina de print); depois cada
     # ConstStr unica como [u64 len][bytes][0].
     esse.blob = [10]
@@ -1180,6 +1182,8 @@ classe GeradorNativo
     esse.arquivo_modulo = modulo.file
     esse.registrar_texto(modulo.file)
     esse.registrar_texto("limite de recursao")
+    esse.registrar_texto("explorer.exe")
+    esse.registrar_texto("Pressione ESC para sair...")
     esse.registrar_texto("falso")
     declarar nreg_a = 0
     enquanto nreg_a < nf faca
@@ -3177,7 +3181,161 @@ classe GeradorNativo
     fim
     esse.enc = CodificadorX86()
     declarar piat = -1
-    esse.enc.sub_ri8(RSP, 40)
+    se alvo_in == "pe" entao
+      esse.enc.sub_ri8(RSP, 120)
+      esse.enc.sub_ri32(RSP, 576)
+    senao
+      esse.enc.sub_ri8(RSP, 40)
+    fim
+    se alvo_in == "pe" entao
+      # Pausa ao sair quando lancado pelo Explorer (duplo-clique):
+      # detecta o pai via snapshot Toolhelp32 e marca .data.pausa_flag.
+      # Prompt em ESC (ENTER tambem sai; EOF nao trava).
+      declarar p_gcp = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_gcp, "GetCurrentProcessId"])
+      esse.enc.guardar_rsp(608, RAX)
+      esse.enc.mov_ri32(RCX, 2)
+      esse.enc.xor_rr(RDX, RDX)
+      declarar p_snap = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_snap, "CreateToolhelp32Snapshot"])
+      esse.enc.cmp_ri8(RAX, -1)
+      declarar p_snap_inv = esse.enc.jcc_rel32(CC_E)
+      esse.enc.guardar_rsp(616, RAX)
+      esse.enc.mov_ri32(RAX, 568)
+      esse.enc.guardar_rsp(40, RAX)
+      esse.enc.mov_rr(RCX, RSP)
+      esse.enc.add_ri8(RCX, 40)
+      esse.enc.mov_rr(RDX, RCX)
+      esse.enc.carregar_rsp(RCX, 616)
+      declarar p_first1 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_first1, "Process32FirstW"])
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_sem_prim = esse.enc.jcc_rel32(CC_E)
+      declarar lbl_scan1 = esse.enc.tamanho_bytes()
+      esse.enc.carregar_indireto_disp(RDX, RSP, 48)
+      esse.enc.byte(184)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.and_rr(RDX, RAX)
+      esse.enc.carregar_rsp(RCX, 608)
+      esse.enc.cmp_rr(RCX, RDX)
+      declarar p_achou_self = esse.enc.jcc_rel32(CC_E)
+      esse.enc.mov_rr(RCX, RSP)
+      esse.enc.add_ri8(RCX, 40)
+      esse.enc.mov_rr(RDX, RCX)
+      esse.enc.carregar_rsp(RCX, 616)
+      declarar p_next1 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_next1, "Process32NextW"])
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_tem_next1 = esse.enc.jcc_rel32(CC_NE)
+      esse.enc.jmp_rel32()
+      declarar lbl_scan1b = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_tem_next1, lbl_scan1b)
+      declarar p_volta1 = esse.enc.jmp_rel32()
+      esse.enc.patch_rel32(p_volta1, lbl_scan1)
+      declarar lbl_fim_scan1 = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_sem_prim, lbl_fim_scan1)
+      declarar p_pula_self = esse.enc.jmp_rel32()
+      declarar lbl_self = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_achou_self, lbl_self)
+      esse.enc.carregar_indireto_disp(RAX, RSP, 72)
+      esse.enc.byte(186)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.and_rr(RAX, RDX)
+      esse.enc.guardar_rsp(624, RAX)
+      esse.enc.mov_rr(RCX, RSP)
+      esse.enc.add_ri8(RCX, 40)
+      esse.enc.mov_rr(RDX, RCX)
+      esse.enc.carregar_rsp(RCX, 616)
+      declarar p_first2 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_first2, "Process32FirstW"])
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_sem_prim2 = esse.enc.jcc_rel32(CC_E)
+      declarar lbl_scan2 = esse.enc.tamanho_bytes()
+      esse.enc.carregar_indireto_disp(RDX, RSP, 48)
+      esse.enc.byte(184)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.byte(255)
+      esse.enc.and_rr(RDX, RAX)
+      esse.enc.carregar_rsp(RCX, 624)
+      esse.enc.cmp_rr(RCX, RDX)
+      declarar p_achou_pai = esse.enc.jcc_rel32(CC_E)
+      declarar p_next2_pre = esse.enc.jmp_rel32()
+      declarar lbl_pai = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_achou_pai, lbl_pai)
+      esse.enc.mov_rr(RSI, RSP)
+      esse.enc.add_ri8(RSI, 84)
+      declarar pl_exp = esse.enc.lea_rip(RDI)
+      esse.patches_dados.colocar([pl_exp, "rdata", esse.blob_strs["explorer.exe"]])
+      esse.enc.add_ri8(RDI, 8)
+      esse.enc.mov_ri32(RCX, 12)
+      declarar lbl_cmp_nome = esse.enc.tamanho_bytes()
+      esse.enc.carregar_indireto_b(RAX, RSI)
+      esse.enc.cmp_ri8(RAX, 65)
+      declarar p_sem_lower = esse.enc.jcc_rel32(CC_B)
+      esse.enc.cmp_ri8(RAX, 90)
+      declarar p_sem_lower2 = esse.enc.jcc_rel32(CC_A)
+      esse.enc.add_ri8(RAX, 32)
+      declarar lbl_sem_lower = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_sem_lower, lbl_sem_lower)
+      esse.enc.patch_rel32(p_sem_lower2, lbl_sem_lower)
+      esse.enc.carregar_indireto_b(RDX, RDI)
+      esse.enc.cmp_rr(RAX, RDX)
+      declarar p_nao_eh = esse.enc.jcc_rel32(CC_NE)
+      esse.enc.add_ri8(RSI, 2)
+      esse.enc.add_ri8(RDI, 1)
+      esse.enc.sub_ri8(RCX, 1)
+      declarar p_cont_cmp = esse.enc.jcc_rel32(CC_NE)
+      esse.enc.patch_rel32(p_cont_cmp, lbl_cmp_nome)
+      declarar p_eh_explorer = esse.enc.jmp_rel32()
+      declarar lbl_nao_eh = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_nao_eh, lbl_nao_eh)
+      declarar p_next2b = esse.enc.jmp_rel32()
+      declarar lbl_explorer = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_eh_explorer, lbl_explorer)
+      declarar pl_pausa1 = esse.enc.lea_rip(R10)
+      esse.patches_dados.colocar([pl_pausa1, "dado", esse.pausa_flag_off])
+      esse.enc.mov_ri32(RAX, 1)
+      esse.enc.guardar_indireto_b(R10, RAX)
+      declarar p_fimcmp = esse.enc.jmp_rel32()
+      declarar lbl_prox_pai = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_next2_pre, lbl_prox_pai)
+      esse.enc.patch_rel32(p_next2b, lbl_prox_pai)
+      esse.enc.mov_rr(RCX, RSP)
+      esse.enc.add_ri8(RCX, 40)
+      esse.enc.mov_rr(RDX, RCX)
+      esse.enc.carregar_rsp(RCX, 616)
+      declarar p_next2 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_next2, "Process32NextW"])
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_tem_next2 = esse.enc.jcc_rel32(CC_NE)
+      declarar p_fim_scan2 = esse.enc.jmp_rel32()
+      declarar lbl_scan2b = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_tem_next2, lbl_scan2b)
+      declarar p_volta2 = esse.enc.jmp_rel32()
+      esse.enc.patch_rel32(p_volta2, lbl_scan2)
+      declarar lbl_fim_scan2 = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_sem_prim2, lbl_fim_scan2)
+      esse.enc.patch_rel32(p_fim_scan2, lbl_fim_scan2)
+      esse.enc.patch_rel32(p_fimcmp, lbl_fim_scan2)
+      esse.enc.patch_rel32(p_pula_self, lbl_fim_scan2)
+      declarar lbl_fim_detec = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_snap_inv, lbl_fim_detec)
+      esse.enc.carregar_rsp(RCX, 616)
+      esse.enc.cmp_ri8(RCX, -1)
+      declarar p_sem_close = esse.enc.jcc_rel32(CC_E)
+      declarar p_close = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_close, "CloseHandle"])
+      declarar lbl_sem_close = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_sem_close, lbl_sem_close)
+    fim
     declarar pmain = esse.enc.call_rel32()
     esse.patches_chamada.colocar([pmain, 0])
     se esse.principal_id >= 0 entao
@@ -3185,6 +3343,66 @@ classe GeradorNativo
       esse.patches_chamada.colocar([ppr, esse.principal_id])
     senao
       esse.enc.xor_rr(RAX, RAX)
+    fim
+    se alvo_in == "pe" entao
+      esse.enc.guardar_rsp(32, RAX)
+      declarar pl_pausa2 = esse.enc.lea_rip(R10)
+      esse.patches_dados.colocar([pl_pausa2, "dado", esse.pausa_flag_off])
+      esse.enc.carregar_indireto_b(RCX, R10)
+      esse.enc.test_rr(RCX, RCX)
+      declarar p_sem_pausa = esse.enc.jcc_rel32(CC_E)
+      esse.enc.mov_ri32(RCX, -11)
+      declarar p_gsh1 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_gsh1, "GetStdHandle"])
+      esse.enc.guardar_rsp(640, RAX)
+      esse.enc.carregar_rsp(RCX, 640)
+      declarar pl_prompt = esse.enc.lea_rip(RDX)
+      esse.patches_dados.colocar([pl_prompt, "rdata", esse.blob_strs["Pressione ESC para sair..."]])
+      esse.enc.add_ri8(RDX, 8)
+      esse.enc.mov_ri32(R8, tamanho("Pressione ESC para sair..."))
+      esse.enc.mov_rr(R9, RSP)
+      esse.enc.add_ri8(R9, 632)
+      esse.enc.xor_rr(R10, R10)
+      esse.enc.guardar_rsp(648, R10)
+      declarar p_wf = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_wf, "WriteFile"])
+      esse.enc.mov_ri32(RCX, -10)
+      declarar p_gsh2 = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_gsh2, "GetStdHandle"])
+      esse.enc.guardar_rsp(664, RAX)
+      declarar lbl_ler_pausa = esse.enc.tamanho_bytes()
+      esse.enc.carregar_rsp(RCX, 664)
+      esse.enc.xor_rr(RAX, RAX)
+      esse.enc.guardar_rsp(632, RAX)
+      esse.enc.mov_rr(RDX, RSP)
+      esse.enc.add_ri32(RDX, 656)
+      esse.enc.mov_ri32(R8, 1)
+      esse.enc.mov_rr(R9, RSP)
+      esse.enc.add_ri8(R9, 632)
+      declarar p_rf = esse.enc.call_mem()
+      esse.patches_iat_rt.colocar([p_rf, "ReadFile"])
+      esse.enc.carregar_rsp(RAX, 632)
+      esse.enc.test_rr(RAX, RAX)
+      declarar p_eof_pausa = esse.enc.jcc_rel32(CC_E)
+      esse.enc.mov_rr(RAX, RSP)
+      esse.enc.add_ri32(RAX, 656)
+      esse.enc.carregar_indireto_b(RAX, RAX)
+      esse.enc.cmp_ri8(RAX, 27)
+      declarar p_esc_pausa = esse.enc.jcc_rel32(CC_E)
+      esse.enc.cmp_ri8(RAX, 10)
+      declarar p_lf_pausa = esse.enc.jcc_rel32(CC_E)
+      esse.enc.cmp_ri8(RAX, 13)
+      declarar p_cr_pausa = esse.enc.jcc_rel32(CC_E)
+      declarar p_volta_pausa = esse.enc.jmp_rel32()
+      esse.enc.patch_rel32(p_volta_pausa, lbl_ler_pausa)
+      declarar lbl_fim_pausa = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_eof_pausa, lbl_fim_pausa)
+      esse.enc.patch_rel32(p_esc_pausa, lbl_fim_pausa)
+      esse.enc.patch_rel32(p_lf_pausa, lbl_fim_pausa)
+      esse.enc.patch_rel32(p_cr_pausa, lbl_fim_pausa)
+      declarar lbl_sem_pausa = esse.enc.tamanho_bytes()
+      esse.enc.patch_rel32(p_sem_pausa, lbl_sem_pausa)
+      esse.enc.carregar_rsp(RAX, 32)
     fim
     se alvo_in == "pe" entao
       se esse.principal_retorna_float entao
@@ -3289,11 +3507,7 @@ classe GeradorNativo
     se alvo_in == "pe" entao
       declarar mnt = MontadorPE()
       mnt.adicionar_codigo(esse.enc.bytes())
-      declarar nomes_imp = ["ExitProcess"]
-      se esse.usa_escrever entao
-        nomes_imp.colocar("GetStdHandle")
-        nomes_imp.colocar("WriteFile")
-      fim
+      declarar nomes_imp = ["ExitProcess", "GetStdHandle", "WriteFile", "ReadFile", "GetCurrentProcessId", "CreateToolhelp32Snapshot", "Process32FirstW", "Process32NextW", "CloseHandle"]
       se esse.usa_alocar entao
         nomes_imp.colocar("VirtualAlloc")
       fim
