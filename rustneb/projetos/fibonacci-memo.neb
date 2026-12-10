@@ -1,0 +1,64 @@
+# Fibonacci com memoizacao em dicionario: fib(80) instantaneo vs recursao
+# pura exponencial. So inteiros/dicionario; identico nos tres motores.
+
+funcao fib(n, memo)
+  se memo.tem(n) entao
+    retornar memo[n]
+  fim
+  declarar r = 0
+  se n < 2 entao
+    r = n
+  senao
+    r = fib(n - 1, memo) + fib(n - 2, memo)
+  fim
+  memo[n] = r
+  retornar r
+fim
+
+funcao principal()
+  declarar memo = {}
+  declarar i = 0
+  enquanto i <= 80 faca
+    declarar v = fib(i, memo)
+    se i == 10 ou i == 20 ou i == 50 ou i == 80 entao
+      escrever("fib(")
+      escrever_numero(i)
+      escrever(") = ")
+      falar(v)
+    fim
+    i = i + 1
+  fim
+  escrever("Entradas no memo: ")
+  falar(tamanho(memo))
+fim
+
+funcao escrever_digito(d)
+  se d == 0 entao
+    escrever("0")
+  senao se d == 1 entao
+    escrever("1")
+  senao se d == 2 entao
+    escrever("2")
+  senao se d == 3 entao
+    escrever("3")
+  senao se d == 4 entao
+    escrever("4")
+  senao se d == 5 entao
+    escrever("5")
+  senao se d == 6 entao
+    escrever("6")
+  senao se d == 7 entao
+    escrever("7")
+  senao se d == 8 entao
+    escrever("8")
+  senao
+    escrever("9")
+  fim
+fim
+
+funcao escrever_numero(n)
+  se n >= 10 entao
+    escrever_numero(inteiro(n / 10))
+  fim
+  escrever_digito(n % 10)
+fim

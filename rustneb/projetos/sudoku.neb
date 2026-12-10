@@ -1,0 +1,155 @@
+# Sudoku resolvido por backtracking — grade 9x9, solucao unica conferida
+# por contagem. Deterministico; identico nos tres motores.
+
+funcao pode(tab, pos, n)
+  declarar lin = inteiro(pos / 9)
+  declarar col = pos % 9
+  declarar i = 0
+  enquanto i < 9 faca
+    se tab[lin * 9 + i] == n entao
+      retornar falso
+    fim
+    se tab[i * 9 + col] == n entao
+      retornar falso
+    fim
+    i = i + 1
+  fim
+  declarar bl = inteiro(lin / 3) * 3
+  declarar bc = inteiro(col / 3) * 3
+  declarar dl = 0
+  enquanto dl < 3 faca
+    declarar dc = 0
+    enquanto dc < 3 faca
+      se tab[(bl + dl) * 9 + (bc + dc)] == n entao
+        retornar falso
+      fim
+      dc = dc + 1
+    fim
+    dl = dl + 1
+  fim
+  retornar verdadeiro
+fim
+
+funcao primeira_vazia(tab)
+  declarar i = 0
+  enquanto i < 81 faca
+    se tab[i] == 0 entao
+      retornar i
+    fim
+    i = i + 1
+  fim
+  retornar -1
+fim
+
+funcao resolver(tab)
+  declarar pos = primeira_vazia(tab)
+  se pos == -1 entao
+    retornar verdadeiro
+  fim
+  declarar n = 1
+  enquanto n <= 9 faca
+    se pode(tab, pos, n) entao
+      tab[pos] = n
+      se resolver(tab) entao
+        retornar verdadeiro
+      fim
+      tab[pos] = 0
+    fim
+    n = n + 1
+  fim
+  retornar falso
+fim
+
+funcao contar_solucoes(tab, limite)
+  declarar pos = primeira_vazia(tab)
+  se pos == -1 entao
+    retornar 1
+  fim
+  declarar total = 0
+  declarar n = 1
+  enquanto n <= 9 faca
+    se pode(tab, pos, n) entao
+      tab[pos] = n
+      total = total + contar_solucoes(tab, limite)
+      tab[pos] = 0
+      se total >= limite entao
+        retornar total
+      fim
+    fim
+    n = n + 1
+  fim
+  retornar total
+fim
+
+funcao imprimir_grade(tab)
+  declarar lin = 0
+  enquanto lin < 9 faca
+    declarar col = 0
+    enquanto col < 9 faca
+      declarar cel = tab[lin * 9 + col]
+      se col > 0 entao
+        escrever(" ")
+      fim
+      se cel == 0 entao
+        escrever(".")
+      senao se cel == 1 entao
+        escrever("1")
+      senao se cel == 2 entao
+        escrever("2")
+      senao se cel == 3 entao
+        escrever("3")
+      senao se cel == 4 entao
+        escrever("4")
+      senao se cel == 5 entao
+        escrever("5")
+      senao se cel == 6 entao
+        escrever("6")
+      senao se cel == 7 entao
+        escrever("7")
+      senao se cel == 8 entao
+        escrever("8")
+      senao
+        escrever("9")
+      fim
+      col = col + 1
+    fim
+    falar("")
+    lin = lin + 1
+  fim
+fim
+
+funcao copia(tab)
+  declarar out = []
+  declarar i = 0
+  enquanto i < 81 faca
+    out.colocar(tab[i])
+    i = i + 1
+  fim
+  retornar out
+fim
+
+funcao principal()
+  declarar tab = [
+    5, 3, 0, 0, 7, 0, 0, 0, 0,
+    6, 0, 0, 1, 9, 5, 0, 0, 0,
+    0, 9, 8, 0, 0, 0, 0, 6, 0,
+    8, 0, 0, 0, 6, 0, 0, 0, 3,
+    4, 0, 0, 8, 0, 3, 0, 0, 1,
+    7, 0, 0, 0, 2, 0, 0, 0, 6,
+    0, 6, 0, 0, 0, 0, 2, 8, 0,
+    0, 0, 0, 4, 1, 9, 0, 0, 5,
+    0, 0, 0, 0, 8, 0, 0, 7, 9
+  ]
+  falar("Problema:")
+  imprimir_grade(tab)
+  declarar teste = copia(tab)
+  declarar solucoes = contar_solucoes(teste, 2)
+  escrever("Solucoes encontradas (ate 2): ")
+  falar(solucoes)
+  se resolver(tab) entao
+    falar("Solucao:")
+    imprimir_grade(tab)
+  senao
+    falar("Sem solucao.")
+  fim
+fim

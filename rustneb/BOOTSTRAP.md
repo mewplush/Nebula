@@ -72,6 +72,30 @@ Os artefatos ficam em `%TEMP%\nebforge-bootstrap` (Windows) ou em
 diretório temporário criado por `mktemp -d` (Unix):
 `s1.exe`, `s2.exe`/`s3.exe` (iguais).
 
+## Substituir o S0 pelo S3 (verificado)
+
+O ponto fixo pode ser usado como novo S0: basta passar o artefato
+S3 como `-Neb`. Verificado em 2026-12-10: a cadeia completa parte
+do S3 e reproduz exatamente o mesmo hash do ponto fixo:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\bootstrap.ps1 `
+  -Neb "$env:TEMP\nebforge-bootstrap\s3.exe"
+# S2/S3 identicos ao hash anterior; PONTO FIXO OK
+```
+
+O próprio S3 também gera executáveis nativos sem nenhum Rust na
+frente — ele carrega o driver completo (lexer→codegen nativo):
+
+```powershell
+& "$env:TEMP\nebforge-bootstrap\s3.exe" projetos\primos.neb `
+  --build-native-nebforge -o primos.exe   # PE x86-64 autonomo
+```
+
+Ou seja: a partir do S3, o NebForge se reproduz e compila programas
+nativos sozinho; o Rust segue apenas como semente/oráculo históricos
+e host atual do LSP.
+
 ## O que cada estágio significa
 
 | Estágio | Quem compila | Stub do .exe |

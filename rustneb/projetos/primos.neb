@@ -1,0 +1,88 @@
+# Crivo de Eratostenes ate 200: primos, soma e gemeos. So inteiros/listas;
+# saida deterministica identica nos tres motores.
+
+funcao principal()
+  declarar limite = 200
+  declarar eh_primo = []
+  declarar i = 0
+  enquanto i <= limite faca
+    eh_primo.colocar(1)
+    i = i + 1
+  fim
+  eh_primo[0] = 0
+  eh_primo[1] = 0
+  declarar p = 2
+  enquanto p * p <= limite faca
+    se eh_primo[p] == 1 entao
+      declarar m = p * p
+      enquanto m <= limite faca
+        eh_primo[m] = 0
+        m = m + p
+      fim
+    fim
+    p = p + 1
+  fim
+  declarar primos = []
+  declarar soma = 0
+  declarar k = 2
+  enquanto k <= limite faca
+    se eh_primo[k] == 1 entao
+      primos.colocar(k)
+      soma = soma + k
+    fim
+    k = k + 1
+  fim
+  escrever("Quantidade de primos ate ")
+  escrever_numero(limite)
+  escrever(": ")
+  falar(tamanho(primos))
+  escrever("Soma dos primos: ")
+  falar(soma)
+  declarar gemeos = 0
+  declarar j = 0
+  enquanto j < tamanho(primos) - 1 faca
+    se primos[j + 1] - primos[j] == 2 entao
+      gemeos = gemeos + 1
+    fim
+    j = j + 1
+  fim
+  escrever("Pares gemeos: ")
+  falar(gemeos)
+  falar("Primos:")
+  para cada primo em primos faca
+    escrever_numero(primo)
+    escrever(" ")
+  fim
+  falar("")
+fim
+
+funcao escrever_digito(d)
+  se d == 0 entao
+    escrever("0")
+  senao se d == 1 entao
+    escrever("1")
+  senao se d == 2 entao
+    escrever("2")
+  senao se d == 3 entao
+    escrever("3")
+  senao se d == 4 entao
+    escrever("4")
+  senao se d == 5 entao
+    escrever("5")
+  senao se d == 6 entao
+    escrever("6")
+  senao se d == 7 entao
+    escrever("7")
+  senao se d == 8 entao
+    escrever("8")
+  senao
+    escrever("9")
+  fim
+fim
+
+funcao escrever_numero(n)
+  se n >= 10 entao
+    escrever_numero(inteiro(n / 10))
+  fim
+  escrever_digito(n % 10)
+fim

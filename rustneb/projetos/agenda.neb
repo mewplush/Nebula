@@ -1,0 +1,84 @@
+# Agenda de contatos: listas paralelas ordenadas por nome (bolha manual),
+# busca por cidade e uma instancia da classe Contato em destaque.
+# Saida deterministica; identica nos tres motores.
+
+classe Contato
+  construtor(esse, nome, telefone, cidade, ano_nascimento)
+    esse.nome = nome
+    esse.telefone = telefone
+    esse.cidade = cidade
+    esse.ano_nascimento = ano_nascimento
+  fim
+
+  funcao idade_em usando (esse, ano)
+    retornar ano - esse.ano_nascimento
+  fim
+
+  funcao e_da_cidade usando (esse, cidade)
+    retornar esse.cidade == cidade
+  fim
+fim
+
+funcao principal()
+  declarar nomes = ["Marina Souza", "Carlos Lima", "Ana Beatriz", "Pedro Alves", "Lucia Mendes", "Rafael Costa"]
+  declarar telefones = ["98811-2233", "97722-3344", "96633-4455", "95544-5566", "94455-6677", "93366-7788"]
+  declarar cidades = ["Recife", "Olinda", "Recife", "Jaboatao", "Recife", "Olinda"]
+  declarar anos = [1990, 1985, 2001, 1978, 1995, 1988]
+  declarar i = 0
+  enquanto i < tamanho(nomes) faca
+    declarar j = 0
+    enquanto j < tamanho(nomes) - 1 - i faca
+      se nomes[j] > nomes[j + 1] entao
+        declarar tmp_nome = nomes[j]
+        nomes[j] = nomes[j + 1]
+        nomes[j + 1] = tmp_nome
+        declarar tmp_tel = telefones[j]
+        telefones[j] = telefones[j + 1]
+        telefones[j + 1] = tmp_tel
+        declarar tmp_cid = cidades[j]
+        cidades[j] = cidades[j + 1]
+        cidades[j + 1] = tmp_cid
+        declarar tmp_ano = anos[j]
+        anos[j] = anos[j + 1]
+        anos[j + 1] = tmp_ano
+      fim
+      j = j + 1
+    fim
+    i = i + 1
+  fim
+  falar("Contatos em ordem alfabetica:")
+  declarar k = 0
+  enquanto k < tamanho(nomes) faca
+    escrever(nomes[k])
+    escrever(" - ")
+    escrever(cidades[k])
+    escrever(" - ")
+    escrever(texto(2026 - anos[k]))
+    escrever(" anos - tel ")
+    falar(telefones[k])
+    k = k + 1
+  fim
+  declarar total_recife = 0
+  declarar m = 0
+  enquanto m < tamanho(nomes) faca
+    se cidades[m] == "Recife" entao
+      total_recife = total_recife + 1
+    fim
+    m = m + 1
+  fim
+  escrever("Contatos do Recife: ")
+  falar(total_recife)
+  declarar destaque = Contato("Marina Souza", "98811-2233", "Recife", 1990)
+  falar("Contato em destaque:")
+  escrever(destaque.nome)
+  escrever(" mora em ")
+  escrever(destaque.cidade)
+  escrever(" e tem ")
+  escrever(texto(destaque.idade_em(2026)))
+  escrever(" anos")
+  se destaque.e_da_cidade("Recife") entao
+    falar(" (do Recife)")
+  senao
+    falar("")
+  fim
+fim

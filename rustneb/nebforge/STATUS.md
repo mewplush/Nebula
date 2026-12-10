@@ -111,3 +111,54 @@
 - `s[i]` em string é O(n) por acesso nos 4 engines (G2).
 - Limite de recursão 2000 frames em todos os engines (G5).
 - `.exe` gerado não foi verificado em máquina limpa (carregado de 8.5).
+
+## Correção do backend nativo (passes 4–7, dez/2026)
+
+Varredura diferencial sobre `tests/test_*.neb` (backend novo vs
+interpretador): **45 ok, 34 erro-limpo, 28 gen-other (erro limpo de
+geração), 0 divergências de saída, 6 interp-falha** (o próprio
+interpretador falha) e **1 crash restante**: `test_dict_hash_keys`
+(chaves mistas de tipos diferentes no mesmo dict). Esse é hoje o
+único item conhecido: exige valores etiquetados na representação,
+mudança grande e arriscada — fica documentado como o único restante.
+
+Correções que fecharam as divergências:
+
+- **Votos de parâmetro só entre funções do usuário**: chamadas bound
+  (`d.apagar("a")`) deslocavam os votos e marcavam o receptor como
+  texto dentro do runtime — era a causa de `apagar`/`contem` em loop
+  infinito silencioso.
+- **Objetos de erro completos**: `{mensagem, tipo, arquivo, linha,
+  coluna}` via `_rt_criar_erro`; chave ausente levanta
+  `Chave '<k>' não encontrada` igual ao interpretador.
+- **Iteração sobre texto** (`para cada c em "ab"`): 1 caractere por
+  item, como texto de 1 byte.
+- **Igualdade profunda de listas** (`_rt_lista_igual` recursiva com
+  heurística de forma `_rt_eh_texto`/`_rt_eh_lista` — valores não têm
+  etiqueta; inteiros pequenos nunca são desreferenciados).
+- **Checagem de anotação em chamada direta**: argumento rastreado
+  definitivamente incompatível levanta
+  `argumento N de '<func>' esperado <tipo>` (capturável). Escopo:
+  só tipos simples (`inteiro/texto/real/booleano/lista/dicionário`),
+  sem uniões/opcionais, e só chamadas diretas a função.
+- **Concatenação de texto dinâmica** (`a + b` com ambos rastreados):
+  aloca `[lenA+lenB]` e copia bytes; destino rastreado como texto
+  (inclui globais via `globais_texto`).
+- **`texto(inteiro)`** no backend (`_rt_texto_de_inteiro`) e destino
+  de `texto()` rastreado como texto na análise.
+- **`tamanho(dicionario)`** roteia para `_rt_dict_tamanho`.
+- **Modo de dict dinâmico**: dict vazio adota o modo (texto/inteiro)
+  na primeira inserção via `_rt_eh_texto` da chave
+  (`_rt_dict_guardar`); textos do blob (offsets não alinhados) são
+  reconhecidos.
+
+Bootstrap verde após cada lote; hash do ponto fixo
+`B85CA8CA…` (10/dez/2026). Substituição do S0 pelo S3 verificada
+(mesmo hash partindo do artefato S3) e geração nativa autônoma pelo
+S3 — ver `BOOTSTRAP.md`.
+
+Projetos de capacidade em `projetos/` (saída idêntica interpretador
+× NebForge): `jogo-da-velha` (minimax), `sudoku` (backtracking +
+contagem de soluções), `urna` (apuracao/ranking), `agenda`
+(classes + listas paralelas), `frequencia-texto`, `primos` (crivo),
+`fibonacci-memo`.

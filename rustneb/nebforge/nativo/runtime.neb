@@ -114,6 +114,79 @@ funcao _rt_msg_chave(chave)
   retornar _rt_texto_de_bytes(bs)
 fim
 
+funcao _rt_texto_de_inteiro(v)
+  declarar digitos = []
+  declarar x = v
+  se x < 0 entao
+    x = -x
+  fim
+  declarar primeiro_d = verdadeiro
+  enquanto primeiro_d ou x != 0 faca
+    primeiro_d = falso
+    _rt_lista_anexar(digitos, 48 + (x % 10))
+    x = inteiro(x / 10)
+  fim
+  declarar bs = []
+  se v < 0 entao
+    _rt_lista_anexar(bs, 45)
+  fim
+  declarar di = tamanho(digitos) - 1
+  enquanto di >= 0 faca
+    _rt_lista_anexar(bs, digitos[di])
+    di = di - 1
+  fim
+  retornar _rt_texto_de_bytes(bs)
+fim
+
+funcao _rt_levantar_anotacao(pos, nome, esperado)
+  _rt_levantar_detalhes(_rt_msg_anotacao(pos, nome, esperado))
+  retornar 0
+fim
+
+funcao _rt_msg_anotacao(pos, nome, esperado)
+  declarar bs = [97, 114, 103, 117, 109, 101, 110, 116, 111, 32]
+  declarar digitos = []
+  declarar p = pos
+  declarar primeiro_d = verdadeiro
+  enquanto primeiro_d ou p != 0 faca
+    primeiro_d = falso
+    _rt_lista_anexar(digitos, 48 + (p % 10))
+    p = inteiro(p / 10)
+  fim
+  declarar di = tamanho(digitos) - 1
+  enquanto di >= 0 faca
+    _rt_lista_anexar(bs, digitos[di])
+    di = di - 1
+  fim
+  _rt_lista_anexar(bs, 32)
+  _rt_lista_anexar(bs, 100)
+  _rt_lista_anexar(bs, 101)
+  _rt_lista_anexar(bs, 32)
+  _rt_lista_anexar(bs, 39)
+  declarar ni = 0
+  enquanto ni < tamanho(nome) faca
+    _rt_lista_anexar(bs, _rt_ler_byte(nome + 8 + ni))
+    ni = ni + 1
+  fim
+  _rt_lista_anexar(bs, 39)
+  _rt_lista_anexar(bs, 32)
+  _rt_lista_anexar(bs, 101)
+  _rt_lista_anexar(bs, 115)
+  _rt_lista_anexar(bs, 112)
+  _rt_lista_anexar(bs, 101)
+  _rt_lista_anexar(bs, 114)
+  _rt_lista_anexar(bs, 97)
+  _rt_lista_anexar(bs, 100)
+  _rt_lista_anexar(bs, 111)
+  _rt_lista_anexar(bs, 32)
+  declarar ei = 0
+  enquanto ei < tamanho(esperado) faca
+    _rt_lista_anexar(bs, _rt_ler_byte(esperado + 8 + ei))
+    ei = ei + 1
+  fim
+  retornar _rt_texto_de_bytes(bs)
+fim
+
 funcao _rt_dict_guardar(d, chave, valor)
   declarar par = _rt_dict_buscar_par(d, chave)
   se par != 0 entao
@@ -122,6 +195,11 @@ funcao _rt_dict_guardar(d, chave, valor)
   fim
   declarar novo = [chave, valor, 0]
   se d[0] == 0 entao
+    se _rt_eh_texto(chave) entao
+      d[1] = 1
+    senao
+      d[1] = 0
+    fim
     d[0] = novo
   senao
     declarar ult = d[0]
@@ -217,14 +295,68 @@ funcao _rt_lista_anexar(l, v)
   retornar l
 fim
 
+# Heuristicas de forma para igualdade profunda: valores nao tem etiqueta,
+# entao texto/lista sao reconhecidos pela estrutura da alocacao
+# (texto: [len][bytes][0]; lista: [len][cap][itens...]).
+funcao _rt_eh_texto(p)
+  se p < 1048576 entao
+    retornar falso
+  fim
+  declarar n = tamanho(p)
+  se n < 0 entao
+    retornar falso
+  fim
+  se n > 1000000 entao
+    retornar falso
+  fim
+  declarar i = 0
+  enquanto i < n faca
+    se _rt_ler_byte(p + 8 + i) == 0 entao
+      retornar falso
+    fim
+    i = i + 1
+  fim
+  retornar _rt_ler_byte(p + 8 + n) == 0
+fim
+
+funcao _rt_eh_lista(p)
+  se p < 1048576 entao
+    retornar falso
+  fim
+  se p % 8 != 0 entao
+    retornar falso
+  fim
+  declarar n = tamanho(p)
+  se n < 0 entao
+    retornar falso
+  fim
+  se n > 1000000 entao
+    retornar falso
+  fim
+  declarar c = p[1]
+  retornar c >= n e c <= n + 1000000
+fim
+
 funcao _rt_lista_igual(a, b)
   se tamanho(a) != tamanho(b) entao
     retornar falso
   fim
   declarar i = 0
   enquanto i < tamanho(a) faca
-    se a[i] != b[i] entao
-      retornar falso
+    declarar x = a[i]
+    declarar y = b[i]
+    se x != y entao
+      se _rt_eh_texto(x) e _rt_eh_texto(y) entao
+        se nao _rt_texto_igual(x, y) entao
+          retornar falso
+        fim
+      senao se _rt_eh_lista(x) e _rt_eh_lista(y) entao
+        se nao _rt_lista_igual(x, y) entao
+          retornar falso
+        fim
+      senao
+        retornar falso
+      fim
     fim
     i = i + 1
   fim
