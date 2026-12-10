@@ -1,0 +1,387 @@
+# Escritor PE32+ x86-64 (Stage 12.2): monta um executavel Windows a
+# partir de bytes de codigo (.text) e uma lista de imports de DLL
+# (.rdata com descritores + ILT/IAT + strings). Sem linker externo:
+# layout fixo simples (headers ate 0x200, .text em RVA 0x1000, .rdata
+# logo apos), sem relocacoes (ImageBase fixa, sem DYNAMIC_BASE).
+# Uso tipico: emitir codigo com CodificadorX86 (x86.neb), registrar
+# patches de IAT com relocar_iat() nos call_mem, chamar montar().
+
+declarar constante PE_ALINH_ARQ = 512
+declarar constante PE_ALINH_SECAO = 4096
+declarar constante PE_BASE_IMAGEM = 5368709120
+declarar constante PE_CAB_EC = 128
+
+funcao _alinhar(v: inteiro, a: inteiro) -> inteiro
+  se v % a == 0 então
+    retornar v
+  fim
+  retornar v + (a - v % a)
+fim
+
+funcao _u16(buf: lista, v: inteiro) -> nulo
+  buf.colocar(bit_e(v, 255))
+  buf.colocar(bit_e(deslocar_direita(v, 8), 255))
+fim
+
+funcao _u32(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _u64(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 8 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _em_u32(buf: lista, pos: inteiro, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf[pos + i] = bit_e(x, 255)
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _em_u64(buf: lista, pos: inteiro, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 8 faca
+    buf[pos + i] = bit_e(x, 255)
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _zeros(buf: lista, quantos: inteiro) -> nulo
+  declarar i = 0
+  enquanto i < quantos faca
+    buf.colocar(0)
+    i = i + 1
+  fim
+fim
+
+funcao _pad_ate(buf: lista, alvo: inteiro) -> nulo
+  enquanto tamanho(buf) < alvo faca
+    buf.colocar(0)
+  fim
+fim
+
+# Texto ASCII (nomes de DLL/funcao): bytes + NUL.
+funcao _texto_z(buf: lista, s: texto) -> nulo
+  para cada c em s faca
+    buf.colocar(bit_e(codigo_char(c), 255))
+  fim
+  buf.colocar(0)
+fim
+
+classe MontadorPE
+  declarar codigo: lista = []
+  declarar imports: lista = []
+  declarar patches: lista = []
+  declarar patches_dados: lista = []
+  declarar dados: lista = []
+  declarar qtd_dados: inteiro = 0
+
+  construtor(esse)
+  fim
+
+  # Anexa bytes ao .text.
+  funcao adicionar_codigo usando (esse, bytes_lista: lista) -> MontadorPE
+    para cada b em bytes_lista faca
+      esse.codigo.colocar(bit_e(b, 255))
+    fim
+    retornar esse
+  fim
+
+  # Registra uma DLL importada com seus nomes de funcao.
+  funcao importar_dll usando (esse, dll: texto, nomes: lista) -> MontadorPE
+    esse.imports.colocar([dll, nomes])
+    retornar esse
+  fim
+
+  # Pede patch RIP-relativo: o disp32 em `pos` (dentro do .text) deve
+  # apontar para o slot IAT de `nome` em `dll` (retornado por call_mem).
+  funcao relocar_iat usando (esse, pos: inteiro, dll: texto, nome: texto) -> MontadorPE
+    esse.patches.colocar([pos, dll, nome])
+    retornar esse
+  fim
+
+  # Anexa bytes ao blob de dados (vai ao fim da .rdata, apos os imports);
+  # devolve o deslocamento dentro do blob. Enderecar via relocar_rdata.
+  funcao adicionar_dados usando (esse, bytes_lista: lista) -> inteiro
+    declarar ini = tamanho(esse.dados)
+    para cada b em bytes_lista faca
+      esse.dados.colocar(bit_e(b, 255))
+    fim
+    retornar ini
+  fim
+
+  # Pede patch RIP-relativo para o byte `desloc` do blob de dados.
+  funcao relocar_rdata usando (esse, pos: inteiro, desloc: inteiro) -> MontadorPE
+    esse.patches_dados.colocar([pos, "rdata", desloc])
+    retornar esse
+  fim
+
+  # Pede patch RIP-relativo para o byte `desloc` da secao .data.
+  funcao relocar_dado usando (esse, pos: inteiro, desloc: inteiro) -> MontadorPE
+    esse.patches_dados.colocar([pos, "dado", desloc])
+    retornar esse
+  fim
+
+  # Reserva `n` qwords zerados na secao .data; devolve deslocamento inicial.
+  funcao reservar_dados usando (esse, n: inteiro) -> inteiro
+    declarar ini = esse.qtd_dados * 8
+    esse.qtd_dados = esse.qtd_dados + n
+    retornar ini
+  fim
+
+  # Monta o PE completo. `entrada` = deslocamento (no .text) do entry point.
+  funcao montar usando (esse, entrada: inteiro) -> lista
+    declarar nimp = tamanho(esse.imports)
+    # tamanhos (independentes dos RVAs)
+    declarar tam_desc = (nimp + 1) * 20
+    declarar tam_rdata = tam_desc
+    declarar di = 0
+    enquanto di < nimp faca
+      declarar imp = esse.imports[di]
+      tam_rdata = tam_rdata + (tamanho(imp[1]) + 1) * 16
+      para cada fnome em imp[1] faca
+        tam_rdata = tam_rdata + 2 + tamanho(fnome) + 1
+      fim
+      tam_rdata = tam_rdata + tamanho(imp[0]) + 1
+      di = di + 1
+    fim
+    declarar tam_imports = tam_rdata
+    tam_rdata = tam_rdata + tamanho(esse.dados)
+    declarar nsec = 2
+    se esse.qtd_dados > 0 entao
+      nsec = 3
+    fim
+    declarar tam_cabecalhos = _alinhar(PE_CAB_EC + 4 + 20 + 240 + nsec * 40, PE_ALINH_ARQ)
+    declarar text_rva = _alinhar(tam_cabecalhos, PE_ALINH_SECAO)
+    declarar rdata_rva = text_rva + _alinhar(tamanho(esse.codigo), PE_ALINH_SECAO)
+    declarar text_raw = _alinhar(tamanho(esse.codigo), PE_ALINH_ARQ)
+    declarar rdata_raw = _alinhar(tam_rdata, PE_ALINH_ARQ)
+    declarar dados_bytes = esse.qtd_dados * 8
+    declarar data_rva = rdata_rva + _alinhar(tam_rdata, PE_ALINH_SECAO)
+    declarar dados_raw = _alinhar(dados_bytes, PE_ALINH_ARQ)
+    declarar tam_imagem = rdata_rva + _alinhar(tam_rdata, PE_ALINH_SECAO)
+    se esse.qtd_dados > 0 entao
+      tam_imagem = data_rva + _alinhar(dados_bytes, PE_ALINH_SECAO)
+    fim
+
+    # --- patches IAT no codigo (disp32 RIP-relativo) -------------------
+    declarar codigo = fatiar(esse.codigo, 0)
+    declarar slots = {}
+    declarar base_slots = tam_desc
+    declarar di2 = 0
+    enquanto di2 < nimp faca
+      declarar imp2 = esse.imports[di2]
+      declarar ilt_off = base_slots
+      declarar iat_off = ilt_off + (tamanho(imp2[1]) + 1) * 8
+      declarar ni = 0
+      enquanto ni < tamanho(imp2[1]) faca
+        slots[imp2[0] + "!" + imp2[1][ni]] = rdata_rva + iat_off + ni * 8
+        ni = ni + 1
+      fim
+      base_slots = iat_off + (tamanho(imp2[1]) + 1) * 8
+      declarar ai = 0
+      enquanto ai < tamanho(imp2[1]) faca
+        base_slots = base_slots + 2 + tamanho(imp2[1][ai]) + 1
+        ai = ai + 1
+      fim
+      base_slots = base_slots + tamanho(imp2[0]) + 1
+      di2 = di2 + 1
+    fim
+    para cada pat em esse.patches faca
+      declarar alvo = slots[pat[1] + "!" + pat[2]]
+      declarar disp = alvo - (text_rva + pat[0] + 4)
+      _em_u32(codigo, pat[0], disp)
+    fim
+    para cada pd em esse.patches_dados faca
+      declarar alvo_pd = data_rva + pd[2]
+      se pd[1] == "rdata" entao
+        alvo_pd = rdata_rva + tam_imports + pd[2]
+      fim
+      _em_u32(codigo, pd[0], alvo_pd - (text_rva + pd[0] + 4))
+    fim
+
+    # --- .rdata: descritores + ILT/IAT + strings ------------------------
+    declarar rdata = []
+    _zeros(rdata, tam_desc)
+    declarar di3 = 0
+    enquanto di3 < nimp faca
+      declarar imp3 = esse.imports[di3]
+      declarar ilt_off3 = tamanho(rdata)
+      declarar iat_off3 = ilt_off3 + (tamanho(imp3[1]) + 1) * 8
+      declarar ci = 0
+      enquanto ci < tamanho(imp3[1]) + 1 faca
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        ci = ci + 1
+      fim
+      enquanto ci < (tamanho(imp3[1]) + 1) * 2 faca
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        rdata.colocar(0)
+        ci = ci + 1
+      fim
+      declarar base_strings = tamanho(rdata)
+      declarar offs = []
+      declarar hn = 0
+      declarar corr = base_strings
+      enquanto hn < tamanho(imp3[1]) faca
+        offs.colocar(corr)
+        corr = corr + 2 + tamanho(imp3[1][hn]) + 1
+        hn = hn + 1
+      fim
+      declarar off_dll = corr
+      declarar hn2 = 0
+      enquanto hn2 < tamanho(imp3[1]) faca
+        _u16(rdata, 0)
+        _texto_z(rdata, imp3[1][hn2])
+        hn2 = hn2 + 1
+      fim
+      _texto_z(rdata, imp3[0])
+      declarar hn3 = 0
+      enquanto hn3 < tamanho(imp3[1]) faca
+        _em_u64(rdata, ilt_off3 + hn3 * 8, rdata_rva + offs[hn3])
+        _em_u64(rdata, iat_off3 + hn3 * 8, rdata_rva + offs[hn3])
+        hn3 = hn3 + 1
+      fim
+      _em_u32(rdata, di3 * 20, rdata_rva + ilt_off3)
+      _em_u32(rdata, di3 * 20 + 12, rdata_rva + off_dll)
+      _em_u32(rdata, di3 * 20 + 16, rdata_rva + iat_off3)
+      di3 = di3 + 1
+    fim
+
+    # --- headers ---------------------------------------------------------
+    declarar buf = []
+    buf.colocar(77)
+    buf.colocar(90)
+    _zeros(buf, 58)
+    _u32(buf, PE_CAB_EC)
+    _pad_ate(buf, PE_CAB_EC)
+    buf.colocar(80)
+    buf.colocar(69)
+    buf.colocar(0)
+    buf.colocar(0)
+    _u16(buf, 34404)
+    _u16(buf, nsec)
+    _u32(buf, 0)
+    _u32(buf, 0)
+    _u32(buf, 0)
+    _u16(buf, 240)
+    _u16(buf, 34)
+    _u16(buf, 523)
+    buf.colocar(0)
+    buf.colocar(0)
+    _u32(buf, text_raw)
+    _u32(buf, rdata_raw)
+    _u32(buf, 0)
+    _u32(buf, text_rva + entrada)
+    _u32(buf, text_rva)
+    _u64(buf, PE_BASE_IMAGEM)
+    _u32(buf, PE_ALINH_SECAO)
+    _u32(buf, PE_ALINH_ARQ)
+    _u16(buf, 6)
+    _u16(buf, 0)
+    _u16(buf, 0)
+    _u16(buf, 0)
+    _u16(buf, 6)
+    _u16(buf, 0)
+    _u32(buf, 0)
+    _u32(buf, tam_imagem)
+    _u32(buf, tam_cabecalhos)
+    _u32(buf, 0)
+    _u16(buf, 3)
+    _u16(buf, 33024)
+    _u64(buf, 1048576)
+    _u64(buf, 4096)
+    _u64(buf, 1048576)
+    _u64(buf, 4096)
+    _u32(buf, 0)
+    _u32(buf, 16)
+    _u32(buf, 0)
+    _u32(buf, 0)
+    _u32(buf, rdata_rva)
+    _u32(buf, tam_rdata)
+    _zeros(buf, 14 * 8)
+    # secao .text
+    _texto_z(buf, ".text")
+    _zeros(buf, 2)
+    _u32(buf, tamanho(codigo))
+    _u32(buf, text_rva)
+    _u32(buf, text_raw)
+    _u32(buf, tam_cabecalhos)
+    _u32(buf, 0)
+    _u32(buf, 0)
+    _u16(buf, 0)
+    _u16(buf, 0)
+    _u32(buf, 1610612768)
+    # secao .rdata
+    _texto_z(buf, ".rdata")
+    _zeros(buf, 1)
+    _u32(buf, tam_rdata)
+    _u32(buf, rdata_rva)
+    _u32(buf, rdata_raw)
+    _u32(buf, tam_cabecalhos + text_raw)
+    _u32(buf, 0)
+    _u32(buf, 0)
+    _u16(buf, 0)
+    _u16(buf, 0)
+    _u32(buf, 1073741888)
+    se esse.qtd_dados > 0 entao
+      _texto_z(buf, ".data")
+      _zeros(buf, 2)
+      _u32(buf, dados_bytes)
+      _u32(buf, data_rva)
+      _u32(buf, dados_raw)
+      _u32(buf, tam_cabecalhos + text_raw + rdata_raw)
+      _u32(buf, 0)
+      _u32(buf, 0)
+      _u16(buf, 0)
+      _u16(buf, 0)
+      _u32(buf, 3221225472)
+    fim
+    _pad_ate(buf, tam_cabecalhos)
+    para cada b em codigo faca
+      buf.colocar(b)
+    fim
+    _pad_ate(buf, tam_cabecalhos + text_raw)
+    para cada b2 em rdata faca
+      buf.colocar(b2)
+    fim
+    para cada bd em esse.dados faca
+      buf.colocar(bd)
+    fim
+    _pad_ate(buf, tam_cabecalhos + text_raw + rdata_raw)
+    se esse.qtd_dados > 0 entao
+      _zeros(buf, dados_bytes)
+      _pad_ate(buf, tam_cabecalhos + text_raw + rdata_raw + dados_raw)
+    fim
+    retornar buf
+  fim
+fim

@@ -1,0 +1,520 @@
+# Driver do nebforge (Stage 8.5): compila o programa descoberto
+# (principal + módulos importados) para bytecode e o executa com a VM
+# em Nebula, ou grava o bytecode / o payload de .exe.
+
+importar analisar, texto_para_cps de parser
+importar compilar_ast de lowering
+importar codificar_programa de bytecode
+
+funcao quebrar_mensagem(mensagem)
+  declarar sep = -1
+  declarar i = 0
+  enquanto i < tamanho(mensagem) faca
+    se mensagem[i] == ":" e sep == -1 entao
+      sep = i
+      quebrar
+    fim
+    i += 1
+  fim
+  se sep <= 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar resto = subtexto(mensagem, sep + 1, tamanho(mensagem))
+  declarar sep2 = -1
+  declarar j = 0
+  enquanto j < tamanho(resto) faca
+    se resto[j] == ":" entao
+      sep2 = j
+      quebrar
+    fim
+    j += 1
+  fim
+  se sep2 <= 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar ls = subtexto(mensagem, 0, sep)
+  declarar cs = subtexto(resto, 0, sep2)
+  declarar _unused = 0
+  declarar dig_l = verdadeiro
+  declarar dig_c = verdadeiro
+  declarar ii3 = 0
+  enquanto ii3 < tamanho(ls) faca
+    declarar ch_l = ls[ii3]
+    se ch_l < "0" ou ch_l > "9" entao
+      dig_l = falso
+    fim
+    ii3 += 1
+  fim
+  declarar jj3 = 0
+  enquanto jj3 < tamanho(cs) faca
+    declarar ch_c = cs[jj3]
+    se ch_c < "0" ou ch_c > "9" entao
+      dig_c = falso
+    fim
+    jj3 += 1
+  fim
+  se nao dig_l ou nao dig_c ou tamanho(ls) == 0 ou tamanho(cs) == 0 entao
+    retornar [nulo, nulo, mensagem]
+  fim
+  declarar ll = inteiro(ls)
+  declarar cc = inteiro(cs)
+  retornar [ll, cc, subtexto(resto, sep2 + 1, tamanho(resto))]
+fim
+de codegen importar gerar_pe_de_modulo, gerar_binario_de_modulo, gerar_binario_com_runtime
+importar decodificar_programa, coletar_imports, localizar_modulo, filtrar_definicoes, dir_de de loader
+importar executar_programa de vm
+
+funcao carregar_programa(caminho)
+  declarar bytes_prin = ler_bytes(caminho)
+  declarar ast_prin = analisar(bytes_prin)
+  declarar ordenado = [["", ast_prin, caminho]]
+  declarar vistos = {}
+  declarar fila = []
+  declarar nomes0 = []
+  coletar_imports(ast_prin, nomes0)
+  para cada nm0 em nomes0 faca
+    fila.colocar([nm0, caminho])
+  fim
+  declarar fidx = 0
+  enquanto fidx < tamanho(fila) faca
+    declarar par_f = fila[fidx]
+    fidx += 1
+    declarar nome_mod = par_f[0]
+    declarar importador = par_f[1]
+    se contem(chaves(vistos), nome_mod) entao
+      continuar
+    fim
+    vistos[nome_mod] = verdadeiro
+    declarar achado = localizar_modulo(importador, nome_mod)
+    se achado == nulo entao
+      levantar "Erro em Tempo de Execução", texto(0) + ":0:Módulo '" + nome_mod + "' não encontrado (importado em " + importador + ")"
+    fim
+    declarar bytes_mod = ler_bytes(achado)
+    declarar ast_mod = analisar(bytes_mod)
+    declarar sub = []
+    coletar_imports(ast_mod, sub)
+    para cada nm_sub em sub faca
+      fila.colocar([nm_sub, achado])
+    fim
+    declarar filtrado = filtrar_definicoes(ast_mod)
+    ordenado.colocar([nome_mod, filtrado, achado])
+  fim
+  retornar ordenado
+fim
+
+funcao compilar_programa(caminho)
+  declarar ordenado = carregar_programa(caminho)
+  declarar pares = []
+  para cada item em ordenado faca
+    declarar mod_ir = compilar_ast(item[1], item[2])
+    pares.colocar([item[0], mod_ir])
+  fim
+  retornar pares
+fim
+
+funcao executar_programa_bytes(bc)
+  declarar dec = decodificar_programa(bc)
+  executar_programa(dec[0], dec[1], "")
+fim
+
+funcao principal_driver_fn(args)
+  declarar caminho = args[0]
+  declarar modo = "run"
+  declarar saida = nulo
+  declarar i = 1
+  enquanto i < tamanho(args) faca
+    declarar a = args[i]
+    se a == "--emit-bytecode" entao
+      modo = "emit-bytecode"
+    senao se a == "-o" entao
+      se i + 1 < tamanho(args) entao
+        saida = args[i + 1]
+        i += 1
+      fim
+    senao se a == "--build-vm" entao
+      modo = "build-vm"
+    senao se a == "--build-native" entao
+      modo = "build-native"
+    senao se a == "--build-native-nebforge" entao
+      modo = "build-native-nebforge"
+    senao se a == "--build-linux" entao
+      modo = "build-linux"
+    senao se a == "--build-mac" entao
+      modo = "build-mac"
+    fim
+    i += 1
+  fim
+  se modo == "run" entao
+    declarar pares_r = compilar_programa(caminho)
+    declarar bc_r = codificar_programa(pares_r)
+    executar_programa_bytes(bc_r)
+    retornar
+  fim
+  se modo == "emit-bytecode" entao
+    declarar pares_e = compilar_programa(caminho)
+    declarar bc_e = codificar_programa(pares_e)
+    se saida == nulo entao
+      saida = "prog.nebbc"
+    fim
+    escrever_bytes(saida, bc_e)
+    retornar
+  fim
+  se modo == "build-vm" entao
+    declarar pares_v = compilar_programa(caminho)
+    escrever_payload_v2(saida, nome_base(caminho), codificar_programa(pares_v), stub_de(args))
+    retornar
+  fim
+  se modo == "build-native" entao
+    declarar pares_n = compilar_programa(caminho)
+    declarar bc_n = codificar_programa(pares_n)
+    escrever_payload_v2(saida, nome_base(caminho), bc_n, stub_de(args))
+    retornar
+  fim
+  se modo == "build-native-nebforge" ou modo == "build-linux" ou modo == "build-mac" entao
+    declarar pares_x = compilar_programa(caminho)
+    se tamanho(pares_x) != 1 entao
+      levantar "Erro em Tempo de Execução", "12.3: build nativo do nebforge aceita apenas o modulo principal (sem imports)"
+    fim
+    se saida == nulo entao
+      saida = "prog.exe"
+    fim
+    declarar mod_rt_drv = nulo
+    tentar
+      declarar cand_rt = ["nebforge/nativo/runtime.neb", "rustneb/nebforge/nativo/runtime.neb", "nebforge/runtime.neb", "rustneb/nebforge/runtime.neb"]
+      para cada caminho_rt em cand_rt faca
+        se mod_rt_drv == nulo e arquivo_existe(caminho_rt) entao
+          declarar pares_rt_drv = compilar_programa(caminho_rt)
+          mod_rt_drv = pares_rt_drv[0][1]
+        fim
+      fim
+    capturar erro_rt_drv
+      mod_rt_drv = nulo
+    fim
+    se modo == "build-native-nebforge" entao
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "pe", mod_rt_drv))
+    senao se modo == "build-linux" entao
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "elf", mod_rt_drv))
+    senao
+      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "macho", mod_rt_drv))
+    fim
+    retornar
+  fim
+fim
+
+funcao nome_base(caminho)
+  declarar idx_nm = -1
+  declarar i_nm = tamanho(caminho) - 1
+  enquanto i_nm >= 0 faca
+    declarar ch_nm = caminho[i_nm]
+    se ch_nm == "/" ou ch_nm == "\\" entao
+      idx_nm = i_nm
+      quebrar
+    fim
+    i_nm -= 1
+  fim
+  se idx_nm < 0 entao
+    retornar caminho
+  fim
+  retornar subtexto(caminho, idx_nm + 1, tamanho(caminho))
+fim
+
+funcao stub_de(args)
+  declarar j2 = 1
+  enquanto j2 < tamanho(args) faca
+    declarar aj = args[j2]
+    se aj == "--stub" e j2 + 1 < tamanho(args) entao
+      retornar args[j2 + 1]
+    fim
+    j2 += 1
+  fim
+  retornar "neb_stub.bin"
+fim
+
+funcao bytes_de_texto(s)
+  declarar cps = texto_para_cps(s)
+  importar codificar de lexer
+  retornar codificar(cps)
+fim
+
+funcao fnv1a(dados)
+  declarar h = 2166136261
+  para cada bb em dados faca
+    h = bit_ou_exclusivo(h, bb)
+    h = (h * 16777619) % 4294967296
+  fim
+  retornar h
+fim
+
+funcao u32_bytes(v)
+  declarar out = []
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    out.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i += 1
+  fim
+  retornar out
+fim
+
+funcao u64_bytes(v)
+  declarar out = []
+  declarar x = v
+  declarar i = 0
+  enquanto i < 8 faca
+    out.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i += 1
+  fim
+  retornar out
+fim
+
+funcao concat_bytes(a, b)
+  declarar out = []
+  para cada x1 em a faca
+    out.colocar(x1)
+  fim
+  para cada x2 em b faca
+    out.colocar(x2)
+  fim
+  retornar out
+fim
+
+funcao magic_v2()
+  declarar out = [0]
+  para cada bb_m2 em bytes_de_texto("NEBULA_EXE_PAYLOAD_V2") faca
+    out.colocar(bb_m2)
+  fim
+  out.colocar(0)
+  out.colocar(10)
+  retornar out
+fim
+
+funcao magic_v3()
+  declarar out = [0]
+  para cada bb_m3 em bytes_de_texto("NEBULA_EXE_PAYLOAD_V3") faca
+    out.colocar(bb_m3)
+  fim
+  out.colocar(0)
+  out.colocar(10)
+  retornar out
+fim
+
+funcao strip_payload(buf)
+  declarar pos_v3 = ultima_ocorrencia(buf, magic_v3(), tamanho(buf))
+  enquanto pos_v3 >= 0 faca
+    se payload_v3_ok(buf, pos_v3) entao
+      declarar cortado = []
+      declarar ci3 = 0
+      enquanto ci3 < pos_v3 faca
+        cortado.colocar(buf[ci3])
+        ci3 += 1
+      fim
+      retornar cortado
+    fim
+    pos_v3 = ultima_ocorrencia(buf, magic_v3(), pos_v3)
+  fim
+  declarar pos_v2 = ultima_ocorrencia(buf, magic_v2(), tamanho(buf))
+  enquanto pos_v2 >= 0 faca
+    se payload_v2_ok(buf, pos_v2) entao
+      declarar cortado2 = []
+      declarar ci2 = 0
+      enquanto ci2 < pos_v2 faca
+        cortado2.colocar(buf[ci2])
+        ci2 += 1
+      fim
+      retornar cortado2
+    fim
+    pos_v2 = ultima_ocorrencia(buf, magic_v2(), pos_v2)
+  fim
+  declarar pos_v1 = ultima_ocorrencia(buf, magic_v1(), tamanho(buf))
+  enquanto pos_v1 >= 0 faca
+    se payload_v1_ok(buf, pos_v1) entao
+      declarar cortado1 = []
+      declarar ci1 = 0
+      enquanto ci1 < pos_v1 faca
+        cortado1.colocar(buf[ci1])
+        ci1 += 1
+      fim
+      retornar cortado1
+    fim
+    pos_v1 = ultima_ocorrencia(buf, magic_v1(), pos_v1)
+  fim
+  retornar buf
+fim
+
+funcao magic_v1()
+  declarar out = [0]
+  para cada bb_m1 em bytes_de_texto("NEBULA_EXE_PAYLOAD_V1") faca
+    out.colocar(bb_m1)
+  fim
+  out.colocar(0)
+  out.colocar(10)
+  retornar out
+fim
+
+funcao u32_em(buf, pos)
+  retornar buf[pos] + buf[pos + 1] * 256 + buf[pos + 2] * 65536 + buf[pos + 3] * 16777216
+fim
+
+funcao u64_em(buf, pos)
+  retornar u32_em(buf, pos) + u32_em(buf, pos + 4) * 4294967296
+fim
+
+funcao payload_v2_ok(buf, pos)
+  declarar j = pos + 24
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar ver = u32_em(buf, j)
+  j += 4
+  se ver != 2 entao
+    retornar falso
+  fim
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar chk = u32_em(buf, j)
+  j += 4
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar nome_len = u32_em(buf, j)
+  j += 4
+  se nome_len == 0 ou nome_len > 4096 ou j + nome_len > tamanho(buf) entao
+    retornar falso
+  fim
+  j += nome_len
+  se j + 8 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar prog_len = u64_em(buf, j)
+  j += 8
+  se j + prog_len != tamanho(buf) entao
+    retornar falso
+  fim
+  declarar payload_inicio = pos + 24 + 8
+  declarar checked = concat_bytes(u32_bytes(2), fatia_bytes(buf, payload_inicio, tamanho(buf)))
+  retornar fnv1a(checked) == chk
+fim
+
+funcao fatia_bytes(buf, ini, limite_fim)
+  declarar out = []
+  declarar k2 = ini
+  enquanto k2 < limite_fim faca
+    out.colocar(buf[k2])
+    k2 += 1
+  fim
+  retornar out
+fim
+
+funcao payload_v3_ok(buf, pos)
+  declarar j = pos + 24
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar ver = u32_em(buf, j)
+  j += 4
+  se ver != 3 entao
+    retornar falso
+  fim
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar chk = u32_em(buf, j)
+  j += 4
+  se j + 4 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar nome_len = u32_em(buf, j)
+  j += 4
+  se nome_len == 0 ou nome_len > 4096 ou j + nome_len > tamanho(buf) entao
+    retornar falso
+  fim
+  j += nome_len
+  se j + 8 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar sec_len = u64_em(buf, j)
+  j += 8
+  se j + sec_len != tamanho(buf) entao
+    retornar falso
+  fim
+  declarar payload_inicio3 = pos + 24 + 8
+  declarar checked3 = concat_bytes(u32_bytes(3), fatia_bytes(buf, payload_inicio3, tamanho(buf)))
+  retornar fnv1a(checked3) == chk
+fim
+
+funcao payload_v1_ok(buf, pos)
+  declarar j = pos + 24
+  se j + 8 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar nome_len = u64_em(buf, j)
+  j += 8
+  se nome_len == 0 ou j + nome_len + 8 > tamanho(buf) entao
+    retornar falso
+  fim
+  declarar nome_v = ""
+  declarar ni = 0
+  enquanto ni < nome_len faca
+    nome_v = nome_v + caractere(buf[j + ni])
+    ni += 1
+  fim
+  se nao termina_com(nome_v, ".neb") entao
+    retornar falso
+  fim
+  j += nome_len
+  declarar src_len = u64_em(buf, j)
+  j += 8
+  retornar j + src_len == tamanho(buf)
+fim
+
+funcao ultima_ocorrencia(hay, needle, limite_ate)
+  declarar limite = limite_ate
+  se limite > tamanho(hay) entao
+    limite = tamanho(hay)
+  fim
+  declarar n = tamanho(needle)
+  declarar i = limite - n
+  enquanto i >= 0 faca
+    declarar bate = verdadeiro
+    declarar k = 0
+    enquanto k < n faca
+      se hay[i + k] != needle[k] entao
+        bate = falso
+        quebrar
+      fim
+      k += 1
+    fim
+    se bate entao
+      retornar i
+    fim
+    i -= 1
+  fim
+  retornar -1
+fim
+
+funcao escrever_payload_v2(saida, nome, prog, stub_path)
+  declarar runner = ler_stub(stub_path)
+  runner = strip_payload(runner)
+  declarar payload = concat_bytes(concat_bytes(u32_bytes(tamanho(bytes_de_texto(nome))), bytes_de_texto(nome)), concat_bytes(u64_bytes(tamanho(prog)), prog))
+  declarar checked = concat_bytes(u32_bytes(2), payload)
+  declarar checksum = fnv1a(checked)
+  declarar completo = concat_bytes(concat_bytes(concat_bytes(magic_v2(), u32_bytes(2)), u32_bytes(checksum)), payload)
+  escrever_bytes(saida, concat_bytes(runner, completo))
+fim
+
+funcao escrever_payload_v3_stub(saida, nome, bc, stub_path)
+  declarar runner = ler_stub(stub_path)
+  runner = strip_payload(runner)
+  declarar payload = concat_bytes(concat_bytes(u32_bytes(tamanho(bytes_de_texto(nome))), bytes_de_texto(nome)), concat_bytes(u64_bytes(tamanho(bc)), bc))
+  declarar checked = concat_bytes(u32_bytes(3), payload)
+  declarar checksum = fnv1a(checked)
+  declarar completo = concat_bytes(concat_bytes(concat_bytes(magic_v3(), u32_bytes(3)), u32_bytes(checksum)), payload)
+  escrever_bytes(saida, concat_bytes(runner, completo))
+fim
+
+funcao ler_stub(stub_path)
+  retornar ler_bytes(stub_path)
+fim

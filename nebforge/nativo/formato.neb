@@ -1,0 +1,504 @@
+# Escritor de executaveis sem imports (Stage 12.7/12.8): ELF64 Linux e
+# Mach-O x86-64 macOS a partir do mesmo .text/.rdata(blob)/.data que o PE.
+# Patches RIP-relativos de dados sao resolvidos aqui (deslocamento no
+# .text -> RVA/VA do alvo). Syscalls ficam por conta do codegen.
+
+funcao _f_alinhar(v: inteiro, a: inteiro) -> inteiro
+  se v % a == 0 entao
+    retornar v
+  fim
+  retornar v + (a - v % a)
+fim
+
+funcao _f_u16(buf: lista, v: inteiro) -> nulo
+  buf.colocar(bit_e(v, 255))
+  buf.colocar(bit_e(deslocar_direita(v, 8), 255))
+fim
+
+funcao _f_u32(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_u64(buf: lista, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 8 faca
+    buf.colocar(bit_e(x, 255))
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_em_u32(buf: lista, pos: inteiro, v: inteiro) -> nulo
+  declarar x = v
+  declarar i = 0
+  enquanto i < 4 faca
+    buf[pos + i] = bit_e(x, 255)
+    x = deslocar_direita(x, 8)
+    i = i + 1
+  fim
+fim
+
+funcao _f_zeros(buf: lista, quantos: inteiro) -> nulo
+  declarar i = 0
+  enquanto i < quantos faca
+    buf.colocar(0)
+    i = i + 1
+  fim
+fim
+
+funcao _f_pad(buf: lista, alvo: inteiro) -> nulo
+  enquanto tamanho(buf) < alvo faca
+    buf.colocar(0)
+  fim
+fim
+
+funcao _f_nome16(buf: lista, s: texto) -> nulo
+  declarar n = tamanho(s)
+  declarar i = 0
+  enquanto i < 16 faca
+    se i < n entao
+      buf.colocar(bit_e(codigo_char(s[i]), 255))
+    senao
+      buf.colocar(0)
+    fim
+    i = i + 1
+  fim
+fim
+
+funcao _f_patches(codigo: lista, patches: lista, text_va: inteiro, rdata_va: inteiro, data_va: inteiro) -> lista
+  declarar copia = fatiar(codigo, 0)
+  para cada pd em patches faca
+    declarar alvo = data_va + pd[2]
+    se pd[1] == "rdata" entao
+      alvo = rdata_va + pd[2]
+    fim
+    _f_em_u32(copia, pd[0], alvo - (text_va + pd[0] + 4))
+  fim
+  retornar copia
+fim
+
+
+funcao _rotr32(x: inteiro, n: inteiro) -> inteiro
+  retornar bit_e(bit_ou_exclusivo(deslocar_direita(x, n), deslocar_esquerda(x, 32 - n)), 4294967295)
+fim
+
+funcao _sha256(dados: lista) -> lista
+  declarar K = [1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221, 3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580, 3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986, 2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895, 666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037, 2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344, 430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779, 1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298]
+  declarar h = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+  declarar msg = fatiar(dados, 0)
+  declarar bitlen = tamanho(dados) * 8
+  msg.colocar(128)
+  enquanto tamanho(msg) % 64 != 56 faca
+    msg.colocar(0)
+  fim
+  declarar bi = 56
+  enquanto bi >= 0 faca
+    msg.colocar(bit_e(deslocar_direita(bitlen, bi), 255))
+    bi = bi - 8
+  fim
+  declarar base_b = 0
+  enquanto base_b < tamanho(msg) faca
+    declarar w = []
+    declarar wi = 0
+    enquanto wi < 16 faca
+      declarar p4 = base_b + wi * 4
+      w.colocar(msg[p4] * 16777216 + msg[p4 + 1] * 65536 + msg[p4 + 2] * 256 + msg[p4 + 3])
+      wi = wi + 1
+    fim
+    declarar wi2 = 16
+    enquanto wi2 < 64 faca
+      declarar x15 = w[wi2 - 15]
+      declarar s0 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(x15, 7), _rotr32(x15, 18)), deslocar_direita(x15, 3))
+      declarar x2 = w[wi2 - 2]
+      declarar s1 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(x2, 17), _rotr32(x2, 19)), deslocar_direita(x2, 10))
+      w.colocar(bit_e(w[wi2 - 16] + s0 + w[wi2 - 7] + s1, 4294967295))
+      wi2 = wi2 + 1
+    fim
+    declarar va = h[0]
+    declarar vb = h[1]
+    declarar vc = h[2]
+    declarar vd = h[3]
+    declarar ve = h[4]
+    declarar vf = h[5]
+    declarar vg = h[6]
+    declarar vh = h[7]
+    declarar ti = 0
+    enquanto ti < 64 faca
+      declarar S1 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(ve, 6), _rotr32(ve, 11)), _rotr32(ve, 25))
+      declarar ne = bit_ou_exclusivo(ve, 4294967295)
+      declarar ch = bit_ou_exclusivo(bit_e(ve, vf), bit_e(ne, vg))
+      declarar t1 = bit_e(vh + S1 + ch + K[ti] + w[ti], 4294967295)
+      declarar S0 = bit_ou_exclusivo(bit_ou_exclusivo(_rotr32(va, 2), _rotr32(va, 13)), _rotr32(va, 22))
+      declarar maj = bit_ou_exclusivo(bit_ou_exclusivo(bit_e(va, vb), bit_e(va, vc)), bit_e(vb, vc))
+      declarar t2 = bit_e(S0 + maj, 4294967295)
+      vh = vg
+      vg = vf
+      vf = ve
+      ve = bit_e(vd + t1, 4294967295)
+      vd = vc
+      vc = vb
+      vb = va
+      va = bit_e(t1 + t2, 4294967295)
+      ti = ti + 1
+    fim
+    h[0] = bit_e(h[0] + va, 4294967295)
+    h[1] = bit_e(h[1] + vb, 4294967295)
+    h[2] = bit_e(h[2] + vc, 4294967295)
+    h[3] = bit_e(h[3] + vd, 4294967295)
+    h[4] = bit_e(h[4] + ve, 4294967295)
+    h[5] = bit_e(h[5] + vf, 4294967295)
+    h[6] = bit_e(h[6] + vg, 4294967295)
+    h[7] = bit_e(h[7] + vh, 4294967295)
+    base_b = base_b + 64
+  fim
+  declarar out = []
+  para cada hv em h faca
+    out.colocar(bit_e(deslocar_direita(hv, 24), 255))
+    out.colocar(bit_e(deslocar_direita(hv, 16), 255))
+    out.colocar(bit_e(deslocar_direita(hv, 8), 255))
+    out.colocar(bit_e(hv, 255))
+  fim
+  retornar out
+fim
+
+funcao _be32(buf: lista, v: inteiro) -> nulo
+  buf.colocar(bit_e(deslocar_direita(v, 24), 255))
+  buf.colocar(bit_e(deslocar_direita(v, 16), 255))
+  buf.colocar(bit_e(deslocar_direita(v, 8), 255))
+  buf.colocar(bit_e(v, 255))
+fim
+
+funcao _be64(buf: lista, v: inteiro) -> nulo
+  declarar bi64 = 56
+  enquanto bi64 >= 0 faca
+    buf.colocar(bit_e(deslocar_direita(v, bi64), 255))
+    bi64 = bi64 - 8
+  fim
+fim
+
+classe MontadorNeutro
+  construtor(esse)
+  fim
+
+  # ELF64: base 0x400000, .text em 0x401000 (offset de arquivo 0x1000).
+  funcao montar_elf usando (esse, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    declarar text_va = 4198400
+    declarar text_off = 4096
+    declarar cod_a = _f_alinhar(tamanho(codigo), 4096)
+    declarar rdata_va = text_va + cod_a
+    declarar rdata_off = text_off + _f_alinhar(tamanho(codigo), 4096)
+    declarar data_va = rdata_va + _f_alinhar(tamanho(blob), 4096)
+    declarar data_off = rdata_off + _f_alinhar(tamanho(blob), 4096)
+    declarar cod = _f_patches(codigo, patches, text_va, rdata_va, data_va)
+    declarar buf = []
+    buf.colocar(127)
+    buf.colocar(69)
+    buf.colocar(76)
+    buf.colocar(70)
+    buf.colocar(2)
+    buf.colocar(1)
+    buf.colocar(1)
+    buf.colocar(0)
+    _f_zeros(buf, 8)
+    _f_u16(buf, 2)
+    _f_u16(buf, 62)
+    _f_u32(buf, 1)
+    _f_u64(buf, text_va)
+    _f_u64(buf, 64)
+    _f_u64(buf, 0)
+    _f_u32(buf, 0)
+    _f_u16(buf, 64)
+    _f_u16(buf, 56)
+    _f_u16(buf, 4)
+    _f_u16(buf, 0)
+    _f_u16(buf, 0)
+    _f_u16(buf, 0)
+    # PHDR 0: o proprio cabecalho (R)
+    _f_u32(buf, 1)
+    _f_u32(buf, 4)
+    _f_u64(buf, 0)
+    _f_u64(buf, 4194304)
+    _f_u64(buf, 4194304)
+    _f_u64(buf, 288)
+    _f_u64(buf, 288)
+    _f_u64(buf, 4096)
+    # PHDR 1: .text (RX)
+    _f_u32(buf, 1)
+    _f_u32(buf, 5)
+    _f_u64(buf, text_off)
+    _f_u64(buf, text_va)
+    _f_u64(buf, text_va)
+    _f_u64(buf, tamanho(cod))
+    _f_u64(buf, tamanho(cod))
+    _f_u64(buf, 4096)
+    # PHDR 2: .rdata/blob (R)
+    _f_u32(buf, 1)
+    _f_u32(buf, 4)
+    _f_u64(buf, rdata_off)
+    _f_u64(buf, rdata_va)
+    _f_u64(buf, rdata_va)
+    _f_u64(buf, tamanho(blob))
+    _f_u64(buf, tamanho(blob))
+    _f_u64(buf, 4096)
+    # PHDR 3: .data (RW)
+    _f_u32(buf, 1)
+    _f_u32(buf, 6)
+    _f_u64(buf, data_off)
+    _f_u64(buf, data_va)
+    _f_u64(buf, data_va)
+    _f_u64(buf, tam_dados)
+    _f_u64(buf, tam_dados)
+    _f_u64(buf, 4096)
+    _f_pad(buf, text_off)
+    para cada b em cod faca
+      buf.colocar(b)
+    fim
+    _f_pad(buf, rdata_off)
+    para cada b2 em blob faca
+      buf.colocar(b2)
+    fim
+    _f_pad(buf, data_off)
+    _f_zeros(buf, tam_dados)
+    retornar buf
+  fim
+
+  # Mach-O 64 x86-64: base 0x100000000, .text em +0x1000, LC_MAIN entry.
+  funcao montar_macho usando (esse, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    declarar base = 4294967296
+    declarar text_va = base + 4096
+    declarar text_off = 4096
+    declarar cod_a = _f_alinhar(tamanho(codigo), 4096)
+    declarar rdata_va = text_va + cod_a
+    declarar rdata_off = text_off + _f_alinhar(tamanho(codigo), 4096)
+    declarar data_va = rdata_va + _f_alinhar(tamanho(blob), 4096)
+    declarar data_off = rdata_off + _f_alinhar(tamanho(blob), 4096)
+    declarar cod = _f_patches(codigo, patches, text_va, rdata_va, data_va)
+    declarar tem_dados = 0
+    se tam_dados > 0 entao
+      tem_dados = 80
+    fim
+    declarar sig_off = _f_alinhar(data_off + tam_dados, 4096)
+    declarar numpag = 0
+    declarar resto_pag = sig_off
+    enquanto resto_pag > 0 faca
+      numpag = numpag + 1
+      resto_pag = resto_pag - 4096
+    fim
+    declarar cd_len = 88 + 7 + numpag * 32
+    declarar sig_len = 20 + cd_len
+    declarar data_vmsize = _f_alinhar(tam_dados, 4096)
+    se data_vmsize == 0 entao
+      data_vmsize = 4096
+    fim
+    declarar link_va = data_va + data_vmsize
+    declarar tam_cmds = 152 + 72 + tem_dados + 24 + 16 + 72 + 72 + 24 + 32 + 56
+    declarar buf = []
+    _f_u32(buf, 4277009103)
+    _f_u32(buf, 16777223)
+    _f_u32(buf, 3)
+    _f_u32(buf, 2)
+    declarar ncmds = 9
+    _f_u32(buf, ncmds)
+    _f_u32(buf, tam_cmds)
+    _f_u32(buf, 18874370)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __PAGEZERO
+    _f_u32(buf, 25)
+    _f_u32(buf, 72)
+    _f_nome16(buf, "__PAGEZERO")
+    _f_u64(buf, 0)
+    _f_u64(buf, 4294967296)
+    _f_u64(buf, 0)
+    _f_u64(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __TEXT (cmdsize 152 = 72 + secao de 80)
+    _f_u32(buf, 25)
+    _f_u32(buf, 152)
+    _f_nome16(buf, "__TEXT")
+    _f_u64(buf, base)
+    _f_u64(buf, data_va - base)
+    _f_u64(buf, 0)
+    _f_u64(buf, data_off)
+    _f_u32(buf, 7)
+    _f_u32(buf, 5)
+    _f_u32(buf, 1)
+    _f_u32(buf, 0)
+    _f_nome16(buf, "__text")
+    _f_nome16(buf, "__TEXT")
+    _f_u64(buf, text_va)
+    _f_u64(buf, tamanho(cod))
+    _f_u32(buf, text_off)
+    _f_u32(buf, 4)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 2148532224)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    # LC_SEGMENT_64 __DATA
+    declarar cmd_dados = 72
+    se tam_dados > 0 entao
+      cmd_dados = 152
+    fim
+    _f_u32(buf, 25)
+    _f_u32(buf, cmd_dados)
+    _f_nome16(buf, "__DATA")
+    _f_u64(buf, data_va)
+    _f_u64(buf, data_vmsize)
+    _f_u64(buf, data_off)
+    _f_u64(buf, tam_dados)
+    _f_u32(buf, 7)
+    _f_u32(buf, 3)
+    declarar nsec_d = 0
+    se tam_dados > 0 entao
+      nsec_d = 1
+    fim
+    _f_u32(buf, nsec_d)
+    _f_u32(buf, 0)
+    se tam_dados > 0 entao
+      _f_nome16(buf, "__data")
+      _f_nome16(buf, "__DATA")
+      _f_u64(buf, data_va)
+      _f_u64(buf, tam_dados)
+      _f_u32(buf, data_off)
+      _f_u32(buf, 3)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+      _f_u32(buf, 0)
+    fim
+    # LC_MAIN (entry point)
+    _f_u32(buf, 2147483688)
+    _f_u32(buf, 24)
+    _f_u64(buf, text_off)
+    _f_u64(buf, 0)
+    # LC_LOAD_DYLINKER (/usr/lib/dyld)
+    _f_u32(buf, 14)
+    _f_u32(buf, 32)
+    _f_u32(buf, 12)
+    declarar dl_path = [47, 117, 115, 114, 47, 108, 105, 98, 47, 100, 121, 108, 100, 0]
+    para cada dl_b em dl_path faca
+      buf.colocar(dl_b)
+    fim
+    _f_zeros(buf, 6)
+    # LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib)
+    _f_u32(buf, 12)
+    _f_u32(buf, 56)
+    _f_u32(buf, 24)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    declarar lb_path = [47, 117, 115, 114, 47, 108, 105, 98, 47, 108, 105, 98, 83, 121, 115, 116, 101, 109, 46, 66, 46, 100, 121, 108, 105, 98, 0]
+    para cada lb_b em lb_path faca
+      buf.colocar(lb_b)
+    fim
+    _f_zeros(buf, 5)
+    # LC_SEGMENT_64 __LINKEDIT (cobre a assinatura)
+    _f_u32(buf, 25)
+    _f_u32(buf, 72)
+    _f_nome16(buf, "__LINKEDIT")
+    _f_u64(buf, link_va)
+    _f_u64(buf, _f_alinhar(sig_len, 4096))
+    _f_u64(buf, sig_off)
+    _f_u64(buf, sig_len)
+    _f_u32(buf, 7)
+    _f_u32(buf, 1)
+    _f_u32(buf, 0)
+    _f_u32(buf, 0)
+    # LC_BUILD_VERSION (macOS 11.0, SDK 14.0)
+    _f_u32(buf, 50)
+    _f_u32(buf, 24)
+    _f_u32(buf, 1)
+    _f_u32(buf, 720896)
+    _f_u32(buf, 917504)
+    _f_u32(buf, 0)
+    # LC_CODE_SIGNATURE (assinatura ad-hoc anexada ao fim do arquivo)
+    _f_u32(buf, 29)
+    _f_u32(buf, 16)
+    _f_u32(buf, sig_off)
+    _f_u32(buf, sig_len)
+    _f_pad(buf, text_off)
+    para cada b em cod faca
+      buf.colocar(b)
+    fim
+    _f_pad(buf, rdata_off)
+    para cada b2 em blob faca
+      buf.colocar(b2)
+    fim
+    _f_pad(buf, data_off)
+    _f_zeros(buf, tam_dados)
+    _f_pad(buf, sig_off)
+    declarar cd = []
+    _be32(cd, 4208856066)
+    _be32(cd, cd_len)
+    _be32(cd, 131328)
+    _be32(cd, 2)
+    _be32(cd, 95)
+    _be32(cd, 88)
+    _be32(cd, 0)
+    _be32(cd, numpag)
+    _be32(cd, sig_off)
+    cd.colocar(32)
+    cd.colocar(2)
+    cd.colocar(0)
+    cd.colocar(12)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be32(cd, 0)
+    _be64(cd, sig_off)
+    _be64(cd, 0)
+    _be64(cd, data_off)
+    _be64(cd, 1)
+    para cada bb_id em [78, 101, 98, 117, 108, 97, 0] faca
+      cd.colocar(bb_id)
+    fim
+    declarar pag = 0
+    enquanto pag < numpag faca
+      declarar ini_p = pag * 4096
+      declarar fim_p = ini_p + 4096
+      se fim_p > sig_off entao
+        fim_p = sig_off
+      fim
+      declarar pagina = []
+      declarar ipag = ini_p
+      enquanto ipag < fim_p faca
+        pagina.colocar(buf[ipag])
+        ipag = ipag + 1
+      fim
+      declarar hash_p = _sha256(pagina)
+      para cada hb em hash_p faca
+        cd.colocar(hb)
+      fim
+      pag = pag + 1
+    fim
+    _be32(buf, 4208856256)
+    _be32(buf, sig_len)
+    _be32(buf, 1)
+    _be32(buf, 0)
+    _be32(buf, 20)
+    para cada sb_b em cd faca
+      buf.colocar(sb_b)
+    fim
+    retornar buf
+  fim
+
+  funcao montar_alvo usando (esse, alvo: texto, codigo: lista, blob: lista, patches: lista, tam_dados: inteiro) -> lista
+    se alvo == "elf" entao
+      retornar esse.montar_elf(codigo, blob, patches, tam_dados)
+    fim
+    retornar esse.montar_macho(codigo, blob, patches, tam_dados)
+  fim
+fim

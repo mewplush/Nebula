@@ -1,0 +1,109 @@
+# Driver de teste da VM (8.5). Uso: neb run runprog.neb -- <prog.neb> [args]
+# Formata erros capturados como o S0 (tipo: msg / Arquivo / trecho) e sai com 1.
+
+importar principal_driver_fn, quebrar_mensagem de driver
+
+funcao texto_da_linha(caminho, linha)
+  se linha == nulo ou linha < 1 entao
+    retornar nulo
+  fim
+  declarar bytes = ler_bytes(caminho)
+  declarar txt = ""
+  para cada bb_em em bytes faca
+    txt = txt + caractere(bb_em)
+  fim
+  declarar partes = dividir(txt, "\n")
+  se linha - 1 >= tamanho(partes) entao
+    retornar nulo
+  fim
+  declarar ln = partes[linha - 1]
+  se termina_com(ln, "\r") entao
+    ln = subtexto(ln, 0, tamanho(ln) - 1)
+  fim
+  retornar ln
+fim
+
+funcao sublinhado(ln, col)
+  declarar s = ""
+  declarar i = 1
+  enquanto i < col faca
+    s = s + " "
+    i += 1
+  fim
+  declarar est = 0
+  se ln != nulo e col - 1 < tamanho(ln) entao
+    declarar j = col - 1
+    enquanto j < tamanho(ln) faca
+      declarar ch_j = ln[j]
+      se (ch_j >= "a" e ch_j <= "z") ou (ch_j >= "A" e ch_j <= "Z") ou (ch_j >= "0" e ch_j <= "9") ou ch_j == "_" entao
+        est += 1
+        j += 1
+      senao
+        quebrar
+      fim
+    fim
+  fim
+  se est == 0 entao
+    est = 1
+  fim
+  declarar carets = ""
+  declarar k = 0
+  enquanto k < est faca
+    carets = carets + "^"
+    k += 1
+  fim
+  retornar s + carets
+fim
+
+funcao principal()
+  declarar args = argumentos()
+  declarar resto = []
+  declarar inicio = 3
+  se tamanho(args) >= 2 e args[1] == "run" entao
+    inicio = 3
+  senao se tamanho(args) >= 4 e args[2] == "--" entao
+    inicio = 3
+  senao
+    inicio = 0
+  fim
+  declarar i = inicio
+  enquanto i < tamanho(args) faca
+    resto.colocar(args[i])
+    i += 1
+  fim
+  declarar caminho = resto[0]
+  tentar
+    principal_driver_fn(resto)
+  capturar erro
+    declarar msg_bruta = erro.mensagem
+    declarar arquivo_erro = caminho
+    se começa_com(msg_bruta, "arquivo|") entao
+      declarar resto_aq2 = subtexto(msg_bruta, 8, tamanho(msg_bruta))
+      declarar corte2 = encontrar(resto_aq2, "|")
+      se corte2 >= 0 entao
+        arquivo_erro = subtexto(resto_aq2, 0, corte2)
+        msg_bruta = subtexto(resto_aq2, corte2 + 1, tamanho(resto_aq2))
+      fim
+    fim
+    declarar q = quebrar_mensagem(msg_bruta)
+    declarar det = q[2]
+    declarar ll = q[0]
+    declarar cc = q[1]
+    declarar tipo_mostrar = erro.tipo
+    se tipo_mostrar == "ErroSintaxe" entao
+      tipo_mostrar = "Erro de Sintaxe"
+    fim
+    escrever_erro(tipo_mostrar + ": " + det + "\n")
+    se ll != nulo entao
+      escrever_erro("  Arquivo " + arquivo_erro + ", linha " + texto(ll) + ", coluna " + texto(cc) + "\n")
+      declarar ln = texto_da_linha(arquivo_erro, ll)
+      se ln != nulo e ln != "" entao
+        escrever_erro("  " + ln + "\n")
+        escrever_erro("  " + sublinhado(ln, cc) + "\n")
+      fim
+    senao
+      escrever_erro("  Arquivo " + arquivo_erro + "\n")
+    fim
+    sair(1)
+  fim
+fim

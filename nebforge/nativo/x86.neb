@@ -1,0 +1,562 @@
+# Codificador x86-64 (Stage 12.1): emissor de bytes de instruções para a
+# ABI de 64 bits (REX.W sempre ligado nos helpers de registrador).
+# Encodings conferidos byte a byte contra o MASM (`ml64`) em teste —
+# o produto final não depende de nenhuma ferramenta externa.
+# Buffer é lista de inteiros 0..255; métodos devolvem o próprio
+# codificador para encadear (exceto os que devolvem posição/valor).
+
+declarar constante RAX = 0
+declarar constante RCX = 1
+declarar constante RDX = 2
+declarar constante RBX = 3
+declarar constante RSP = 4
+declarar constante RBP = 5
+declarar constante RSI = 6
+declarar constante RDI = 7
+declarar constante R8 = 8
+declarar constante R9 = 9
+declarar constante R10 = 10
+declarar constante R11 = 11
+declarar constante R12 = 12
+declarar constante R13 = 13
+declarar constante R14 = 14
+declarar constante R15 = 15
+
+# Códigos de condição (4 bits baixos do Jcc).
+declarar constante CC_B = 2
+declarar constante CC_AE = 3
+declarar constante CC_E = 4
+declarar constante CC_NE = 5
+declarar constante CC_LE = 14
+declarar constante CC_GE = 13
+declarar constante CC_L = 12
+declarar constante CC_G = 15
+declarar constante CC_A = 7
+declarar constante CC_BE = 6
+
+classe CodificadorX86
+  declarar buf: lista = []
+
+  construtor(esse)
+  fim
+
+  funcao tamanho_bytes usando (esse) -> inteiro => tamanho(esse.buf)
+
+  # Cópia dos bytes emitidos até aqui.
+  funcao bytes usando (esse) -> lista => fatiar(esse.buf, 0)
+
+  # Byte único (mascara para 0..255).
+  funcao byte usando (esse, v: inteiro) -> CodificadorX86
+    esse.buf.colocar(bit_e(v, 255))
+    retornar esse
+  fim
+
+  # Bytes de uma lista (cada item mascarado para 0..255).
+  funcao bytes_de usando (esse, lista_b: lista) -> CodificadorX86
+    para cada b em lista_b faca
+      esse.buf.colocar(bit_e(b, 255))
+    fim
+    retornar esse
+  fim
+
+  # REX: 0100 WRXB (w/r/x/b são 0 ou 1).
+  funcao rex usando (esse, w: inteiro, r: inteiro, x: inteiro, b: inteiro) -> CodificadorX86
+    esse.buf.colocar(64 + w * 8 + r * 4 + x * 2 + b)
+    retornar esse
+  fim
+
+  # ModRM com mod/reg/rm truncados a 3 bits.
+  funcao modrm usando (esse, m: inteiro, reg: inteiro, rm: inteiro) -> CodificadorX86
+    esse.buf.colocar(m * 64 + bit_e(reg, 7) * 8 + bit_e(rm, 7))
+    retornar esse
+  fim
+
+  # Imediato little-endian de `quantos` bytes (sinal preservado p/ negativos).
+  funcao imm_le usando (esse, v: inteiro, quantos: inteiro) -> CodificadorX86
+    declarar x = v
+    declarar i = 0
+    enquanto i < quantos faca
+      esse.buf.colocar(bit_e(x, 255))
+      x = deslocar_direita(x, 8)
+      i = i + 1
+    fim
+    retornar esse
+  fim
+
+  # opcode /r com mod=11 na forma canônica do assembler (8B/03/2B/3B...):
+  # REX.W + opcode + ModRM(reg=dst, rm=src).
+  funcao reg_reg usando (esse, opcode: inteiro, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(opcode)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  funcao mov_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(139, dst, src)
+  funcao add_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(3, dst, src)
+  funcao sub_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(43, dst, src)
+  funcao cmp_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(59, dst, src)
+  funcao and_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(35, dst, src)
+  funcao or_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(11, dst, src)
+  funcao xor_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(51, dst, src)
+
+  # TEST r/m64, r64 (forma 85 /r: reg=src, rm=dst — a que o MASM usa).
+  funcao test_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(dst >= 8))
+    esse.byte(133)
+    esse.modrm(3, src, dst)
+    retornar esse
+  fim
+
+  # MOV r64, imm32 com extensão de sinal (forma curta do MASM p/ constantes).
+  funcao mov_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(199)
+    esse.modrm(3, 0, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  # MOV r64, imm64.
+  funcao mov_ri64 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(184 + bit_e(dst, 7))
+    esse.imm_le(imm, 8)
+    retornar esse
+  fim
+
+  funcao push_reg usando (esse, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(80 + bit_e(reg, 7))
+    retornar esse
+  fim
+
+  funcao pop_reg usando (esse, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(88 + bit_e(reg, 7))
+    retornar esse
+  fim
+
+  # ADD/SUB/CMP r64, imm8 (83 /0, /5, /7) — forma curta p/ constantes pequenas.
+  funcao add_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 0, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  funcao sub_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 5, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  funcao cmp_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 7, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  # CALL qword ptr [rip + disp32]: emite FF 15 + 4 zeros; devolve a posição
+  # do campo disp32 (relativo ao início do buffer) para patch posterior
+  # quando o layout final (RVA do IAT) for conhecido — ver MontadorPE.
+  funcao call_mem usando (esse) -> inteiro
+    esse.byte(255)
+    esse.byte(21)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+
+  # ADD/SUB r64, imm32 (81 /0, /5 id).
+  funcao add_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(129)
+    esse.modrm(3, 0, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  funcao sub_ri32 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(129)
+    esse.modrm(3, 5, dst)
+    esse.imm_le(imm, 4)
+    retornar esse
+  fim
+
+  # IMUL r64, r/m64 (0F AF /r): reg=dst, rm=src.
+  funcao imul_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(175)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # CQO + IDIV r64: quociente em RAX, resto em RDX. `reg` = divisor (RCX tipicamente).
+  funcao idiv_rr usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, 0)
+    esse.byte(153)
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(247)
+    esse.modrm(3, 7, reg)
+    retornar esse
+  fim
+
+  # NEG r64 (F7 /3).
+  funcao neg_rr usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(247)
+    esse.modrm(3, 3, reg)
+    retornar esse
+  fim
+
+  # SETcc r8 (0F 9x /0).
+  funcao setcc usando (esse, cc: inteiro, reg: inteiro) -> CodificadorX86
+    se reg >= 8 então
+      esse.byte(65)
+    fim
+    esse.byte(15)
+    esse.byte(144 + cc)
+    esse.modrm(3, 0, reg)
+    retornar esse
+  fim
+
+  # MOVZX r64, r8 (0F B6 /r): reg=dst, rm=src (byte baixo).
+  funcao movzx_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # MOV dst, [rbp + disp32] (8B /r, mod=10, rm=rbp).
+  funcao carregar_rbp usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(139)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV [rbp + disp32], src (89 /r, mod=10, rm=rbp).
+  funcao guardar_rbp usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, 0)
+    esse.byte(137)
+    esse.modrm(2, src, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV [rsp + disp32], src (89 /r, mod=10, rm=rsp + SIB 0x24).
+  funcao guardar_rsp usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, 0)
+    esse.byte(137)
+    esse.modrm(2, src, 4)
+    esse.byte(36)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # LEA dst, [rip + disp32] (8D /r mod=00 rm=101): devolve pos do disp32.
+  funcao lea_rip usando (esse, dst: inteiro) -> inteiro
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(141)
+    esse.modrm(0, dst, 5)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # MOV dst, [base] (8B /r mod=00 rm=base; base=rsp exige SIB 0x24).
+  funcao carregar_indireto usando (esse, dst: inteiro, base: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(0, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base], src (89 /r mod=00 rm=base).
+  funcao guardar_indireto usando (esse, base: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(0, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base], src8 (88 /r mod=00 rm=base) — byte baixo de src.
+  funcao guardar_indireto_b usando (esse, base: inteiro, src: inteiro) -> CodificadorX86
+    se base >= 8 entao
+      esse.byte(65)
+    fim
+    esse.byte(136)
+    esse.modrm(0, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOV [base + disp32], src (89 /r mod=10 rm=base).
+  funcao guardar_indireto_disp usando (esse, base: inteiro, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), 0, inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(2, src, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOV dst, [rsp + disp32] (8B /r mod=10 rm=rsp + SIB 0x24).
+  funcao carregar_rsp usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(139)
+    esse.modrm(2, dst, 4)
+    esse.byte(36)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # LEA dst, [rsp + disp8] (8D /r mod=01 rm=rsp + SIB 0x24 + disp8).
+  funcao lea_rsp8 usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(141)
+    esse.modrm(1, dst, 4)
+    esse.byte(36)
+    esse.byte(disp)
+    retornar esse
+  fim
+
+  # MOV dst, [base + idx*8] (8B /r mod=00 rm=100 SIB scale=3,index=idx,base).
+  funcao carregar_indice usando (esse, dst: inteiro, base: inteiro, idx: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(0, dst, 4)
+    esse.byte(192 + bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
+  # MOV [base + idx*8], src (89 /r mod=00 rm=100 SIB).
+  funcao guardar_indice usando (esse, base: inteiro, idx: inteiro, src: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(src >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(137)
+    esse.modrm(0, src, 4)
+    esse.byte(192 + bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
+  # CALL reg (FF /2) e JMP reg (FF /4).
+  funcao call_reg usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(255)
+    esse.modrm(3, 2, reg)
+    retornar esse
+  fim
+
+  funcao jmp_reg usando (esse, reg: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(reg >= 8))
+    esse.byte(255)
+    esse.modrm(3, 4, reg)
+    retornar esse
+  fim
+
+  # MOVZX dst, byte [base] (0F B6 /r mod=00 rm=base).
+  funcao carregar_indireto_b usando (esse, dst: inteiro, base: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(0, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    retornar esse
+  fim
+
+  # MOVSD xmm, [rbp+disp32] (F2 0F 10 /r mod=10 rm=rbp).
+  funcao movsd_casa usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.byte(242)
+    se dst >= 8 entao
+      esse.byte(68)
+    fim
+    esse.byte(15)
+    esse.byte(16)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOVSD [rbp+disp32], xmm (F2 0F 11 /r mod=10 rm=rbp).
+  funcao guardar_movsd_casa usando (esse, disp: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    se src >= 8 entao
+      esse.byte(68)
+    fim
+    esse.byte(15)
+    esse.byte(17)
+    esse.modrm(2, src, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # ADDSD/SUBSD/MULSD/DIVSD xmm, xmm (F2 0F 58/59/5C/5F).
+  funcao opsd usando (esse, opcode: inteiro, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(0, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(opcode)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # COMISD xmm1, xmm2 (66 0F 2F /r: reg=a, rm=b).
+  funcao comisd_rr usando (esse, a: inteiro, b: inteiro) -> CodificadorX86
+    esse.byte(102)
+    esse.rex(0, inteiro(a >= 8), 0, inteiro(b >= 8))
+    esse.byte(15)
+    esse.byte(47)
+    esse.modrm(3, a, b)
+    retornar esse
+  fim
+
+  # CVTTSD2SI r64, xmm (F2 REX.W 0F 2C /r: reg=int, rm=xmm; trunca).
+  funcao cvttsd2si_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(44)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # CVTSI2SD xmm, [rbp+disp32] (F2 REX.W 0F 2A /r mod=10 rm=rbp).
+  funcao cvtsi2sd_casa usando (esse, dst: inteiro, disp: inteiro) -> CodificadorX86
+    esse.byte(242)
+    esse.rex(1, inteiro(dst >= 8), 0, 0)
+    esse.byte(15)
+    esse.byte(42)
+    esse.modrm(2, dst, 5)
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # XORPD xmm, xmm (66 0F EF).
+  funcao xorpd_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
+    esse.byte(102)
+    esse.rex(0, inteiro(dst >= 8), 0, inteiro(src >= 8))
+    esse.byte(15)
+    esse.byte(239)
+    esse.modrm(3, dst, src)
+    retornar esse
+  fim
+
+  # MOV dst, [base + disp32] (8B /r mod=10 rm=base).
+  funcao carregar_indireto_disp usando (esse, dst: inteiro, base: inteiro, disp: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), 0, inteiro(base >= 8))
+    esse.byte(139)
+    esse.modrm(2, dst, base)
+    se bit_e(base, 7) == 4 entao
+      esse.byte(36)
+    fim
+    esse.imm_le(disp, 4)
+    retornar esse
+  fim
+
+  # MOVZX dst, byte [base + idx] (0F B6 /r mod=00 rm=100 SIB scale=0).
+  funcao carregar_indice_b usando (esse, dst: inteiro, base: inteiro, idx: inteiro) -> CodificadorX86
+    esse.rex(1, inteiro(dst >= 8), inteiro(idx >= 8), inteiro(base >= 8))
+    esse.byte(15)
+    esse.byte(182)
+    esse.modrm(0, dst, 4)
+    esse.byte(bit_e(idx, 7) * 8 + bit_e(base, 7))
+    retornar esse
+  fim
+
+  funcao syscall_instr usando (esse) -> CodificadorX86
+    esse.byte(15)
+    esse.byte(5)
+    retornar esse
+  fim
+
+  funcao leave usando (esse) -> CodificadorX86 => esse.byte(201)
+  funcao ud2 usando (esse) -> CodificadorX86
+    esse.byte(15)
+    esse.byte(11)
+    retornar esse
+  fim
+
+  funcao ret usando (esse) -> CodificadorX86 => esse.byte(195)
+  funcao nop usando (esse) -> CodificadorX86 => esse.byte(144)
+
+  # JMP rel32: emite opcode + 4 bytes zerados e devolve a posição do campo
+  # rel32 (para patch_rel32 depois de conhecer o alvo).
+  funcao jmp_rel32 usando (esse) -> inteiro
+    esse.byte(233)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # Jcc rel32 (0F cc): idem, devolve a posição do campo rel32.
+  funcao jcc_rel32 usando (esse, cc: inteiro) -> inteiro
+    esse.byte(15)
+    esse.byte(128 + cc)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # CALL rel32: idem.
+  funcao call_rel32 usando (esse) -> inteiro
+    esse.byte(232)
+    declarar p = tamanho(esse.buf)
+    esse.imm_le(0, 4)
+    retornar p
+  fim
+
+  # Volta (backward) relativo de 1 byte: JMP/Jcc rel8.
+  funcao jmp_rel8 usando (esse) -> inteiro
+    esse.byte(235)
+    declarar p = tamanho(esse.buf)
+    esse.byte(0)
+    retornar p
+  fim
+
+  # Preenche o campo rel32/rel8 em `pos` para saltar ao byte `alvo`:
+  # rel = alvo - (pos + tamanho_do_campo).
+  funcao patch_rel32 usando (esse, pos: inteiro, alvo: inteiro) -> CodificadorX86
+    declarar rel = alvo - (pos + 4)
+    declarar x = rel
+    declarar i = 0
+    enquanto i < 4 faca
+      esse.buf[pos + i] = bit_e(x, 255)
+      x = deslocar_direita(x, 8)
+      i = i + 1
+    fim
+    retornar esse
+  fim
+
+  funcao patch_rel8 usando (esse, pos: inteiro, alvo: inteiro) -> CodificadorX86
+    esse.buf[pos] = bit_e(alvo - (pos + 1), 255)
+    retornar esse
+  fim
+fim
