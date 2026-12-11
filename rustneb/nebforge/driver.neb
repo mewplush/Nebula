@@ -172,9 +172,46 @@ funcao principal_driver_fn(args)
   fim
   se modo == "build-native-nebforge" ou modo == "build-linux" ou modo == "build-mac" entao
     declarar pares_x = compilar_programa(caminho)
-    se tamanho(pares_x) != 1 entao
-      levantar "Erro em Tempo de Execução", "12.3: build nativo do nebforge aceita apenas o modulo principal (sem imports)"
+    declarar fundidas_x = []
+    declarar fatias_x = []
+    para cada par_x em pares_x faca
+      declarar ini_x = tamanho(fundidas_x)
+      para cada fn_rn em par_x[1].functions faca
+        para cada bl_rn em fn_rn.blocks faca
+          para cada ins_rn em bl_rn.instrs faca
+            se ins_rn.t == "MakeFunc" entao
+              ins_rn.func = ins_rn.func + ini_x
+              se tipo(ins_rn.defaults) == "lista" entao
+                para cada ent_rn em ins_rn.defaults faca
+                  se tipo(ent_rn) == "lista" e tamanho(ent_rn) > 0 e (tipo(ent_rn[0]) == "inteiro" ou tipo(ent_rn[0]) == "número") entao
+                    ent_rn[0] = ent_rn[0] + ini_x
+                  fim
+                fim
+              fim
+            senao se ins_rn.t == "MakeClass" entao
+              para cada met_rn em ins_rn.methods faca
+                met_rn.func = met_rn.func + ini_x
+                se tipo(met_rn.defaults) == "lista" entao
+                  para cada ent_m em met_rn.defaults faca
+                    se tipo(ent_m) == "lista" e tamanho(ent_m) > 0 e (tipo(ent_m[0]) == "inteiro" ou tipo(ent_m[0]) == "número") entao
+                      ent_m[0] = ent_m[0] + ini_x
+                    fim
+                  fim
+                fim
+              fim
+              se tipo(ins_rn.defaults) == "lista" e tamanho(ins_rn.defaults) > 0 e (tipo(ins_rn.defaults[0]) == "inteiro" ou tipo(ins_rn.defaults[0]) == "número") entao
+                ins_rn.defaults[0] = ins_rn.defaults[0] + ini_x
+              fim
+            fim
+          fim
+        fim
+      fim
+      para cada fn_x em par_x[1].functions faca
+        fundidas_x.colocar(fn_x)
+      fim
+      fatias_x.colocar({nome: par_x[0], inicio: ini_x, qtd: tamanho(par_x[1].functions)})
     fim
+    declarar modulo_x = {functions: fundidas_x, file: pares_x[0][1].file, modulos: fatias_x}
     se saida == nulo entao
       saida = "prog.exe"
     fim
@@ -191,11 +228,11 @@ funcao principal_driver_fn(args)
       mod_rt_drv = nulo
     fim
     se modo == "build-native-nebforge" entao
-      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "pe", mod_rt_drv))
+      escrever_bytes(saida, gerar_binario_com_runtime(modulo_x, "pe", mod_rt_drv))
     senao se modo == "build-linux" entao
-      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "elf", mod_rt_drv))
+      escrever_bytes(saida, gerar_binario_com_runtime(modulo_x, "elf", mod_rt_drv))
     senao
-      escrever_bytes(saida, gerar_binario_com_runtime(pares_x[0][1], "macho", mod_rt_drv))
+      escrever_bytes(saida, gerar_binario_com_runtime(modulo_x, "macho", mod_rt_drv))
     fim
     retornar
   fim

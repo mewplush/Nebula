@@ -179,7 +179,7 @@ Correções que fecharam as divergências:
   serem lidos. Do terminal, o comportamento é o normal (sem pausa).
 
 Bootstrap verde após cada lote; hash do ponto fixo
-`388715C0…` (10/dez/2026). Substituição do S0 pelo S3 verificada
+`A8666903…` (11/dez/2026). Substituição do S0 pelo S3 verificada
 (mesmo hash partindo do artefato S3) e geração nativa autônoma pelo
 S3 — ver `BOOTSTRAP.md`.
 
@@ -188,3 +188,62 @@ Projetos de capacidade em `projetos/` (saída idêntica interpretador
 contagem de soluções), `urna` (apuracao/ranking), `agenda`
 (classes + listas paralelas), `frequencia-texto`, `primos` (crivo),
 `fibonacci-memo`.
+
+## Backend nativo: multi-módulo + builtins de SO + LSP nativo (11/dez/2026)
+
+- **Builds nativas multi-módulo**: o driver funde as IRs de todos os
+  módulos (renumeração de fids, `MakeFunc`/`MakeClass`), o codegen
+  resolve globais por módulo (chaves `mi:nome` + bindings de import:
+  bare = exports públicos, nomeado = listado, alias = `@modulo`),
+  imports dentro de função não vazam para o módulo, e o loader busca
+  também `stdlib/` e o `stdlib/` ao lado do executável (espelhado no
+  loader Rust/Nebula, `nebanalysis` e LSP). Variádicos empacotam no
+  chamador (direto e bound; ctor variádico via caminho inline).
+- **Builtins novos no backend** (antes: erro limpo de geração):
+  `entrada_bytes`/`_rt_ler_byte_stdin`, `ler_bytes` (bytes crus
+  expandidos para qwords; tamanhos via `GetFileSize`/lseek),
+  `arquivo_existe`, `variavel_ambiente`/`ambiente` (PE + ELF via
+  `/proc/self/environ`), `argumentos` (PE sem argv0, como o Rust;
+  ELF pela stack inicial), `sair`, `escrever_erro`, `listar_diretorio`
+  (PE via `FindFirstFileA`/`FindNextFileA`, ordenado), bitwise
+  (`bit_e`/`bit_ou`/`bit_ou_exclusivo`/`deslocar_esquerda`/
+  `deslocar_direita` aritmético), `real` (parser decimal no runtime),
+  `piso`/`teto`/`arredondar`/`absoluto`, `inteiro(texto)` (parser no
+  runtime). Listas crescem além de uma página: alocação com commit de
+  64KB (PE) / mmap de 1MB (ELF) e commit sob demanda no anexar (PE).
+- **Semântica alinhada ao interpretador**: `tipo()` devolve
+  `número`/`string`/`dicionário`/`booleano` (também no caminho
+  dinâmico `_rt_tipo_de`, com detecção de dict/lista/texto);
+  globais inteiros/reais votados (`globais_int`/`globais_float`);
+  igualdade texto×dinâmico e dinâmico×dinâmico via `_rt_eh_texto`;
+  iteração de texto dinâmica via teste `_rt_eh_texto` no
+  `IterAdvance`; concat texto+inteiro (conversão) e texto+nulo
+  (`"nulo"`); forma property-style de `maiusculo`/`minusculo`/
+  `limpar`/`tamanho` (invoca no `MemberGet`, como no interpretador);
+  despacho de métodos de classe conhecidos no `MemberGet` (estáticos
+  inclusos); voto de retorno semeado pela anotação (`retorno_tipo`
+  no lowering); impressão de `INT64_MIN` corrigida.
+- **LSP em Nebula compilado como PE nativo** (`nebforge/lsp.neb` →
+  `lsp-nativo.exe` via S3): `initialize`/`shutdown`/`exit` respondem
+  em ~0,1s no total (VM/Cranelift: segundos de startup). Divergências
+  conhecidas nessa serialização: booleanos saem como `1`/`null` e
+  listas vazias como `""` (valores dinâmicos sem etiqueta — limitação
+  de representação, sem crash). O caminho padrão continua sendo o
+  servidor VM via `neb lsp --nebula`; o PE nativo é prova de conceito
+  funcional (crasha na análise profunda de alguns arquivos grandes,
+  ex. `didOpen` de `test_stdlib_tier2.neb`).
+- **Snippets do LSP**: corpos com `${...}` escapados (`\$`) — eram
+  interpretados como interpolação Nebula nos três motores.
+
+Limitações restantes do backend (além de `test_dict_hash_keys`):
+`ler_bytes`/`listar_diretorio`/`variavel_ambiente` sem suporte em
+Mach-O (erro limpo de geração); listas com >~8000 itens dependem de
+commit sob demanda no PE (caminho ainda frágil); dispatcher variádico
+genérico não empacota; captura de closure por cópia; sem objetos
+nativos (`janela`) no backend novo. Varredura diferencial final
+sobre `tests/test_*.neb` (backend novo × interpretador): **59 ok,
+37 erro-limpo, 7 gen-other, 8 interp-falha, 2 crash
+(`test_dict_hash_keys` e `test_stdlib_colecoes` — este agora gera e
+roda até a seção Matriz, com divergências residuais de impressão de
+textos dinâmicos), 1 diverge (`test_stdlib_texto`: `maiusculo` de
+não-ASCII byte a byte)**.

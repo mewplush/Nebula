@@ -23,16 +23,16 @@ declarar STRING_MEMBERS_LSP = ["tamanho", "maiusculo", "minusculo", "limpar", "d
 declarar DICT_MEMBERS_LSP = ["tamanho", "chaves", "valores", "tem", "apagar", "remover", "limpar"]
 declarar KEYWORDS_LSP = ["declarar", "constante", "se", "então", "entao", "senão", "senao", "fim", "enquanto", "faça", "faca", "para", "cada", "em", "função", "funcao", "estático", "estatico", "construtor", "retornar", "classe", "extende", "enum", "verdadeiro", "falso", "nulo", "não", "nao", "e", "ou", "importar", "de", "como", "usando", "tentar", "capturar", "caso", "comparar", "outro", "caminhando", "até", "ate", "mudando", "conferir", "levantar", "detalhes", "continuar", "parar", "quebrar", "super", "esse", "igual", "mas"]
 declarar SNIPPETS_LSP = [
-  {label: "se … fim", trigger: "se", body: "se ${1:condição} então\n\t$0\nfim"},
-  {label: "se … senão … fim", trigger: "se", body: "se ${1:condição} então\n\t$2\nsenão\n\t$0\nfim"},
-  {label: "enquanto … fim", trigger: "enquanto", body: "enquanto ${1:condição} faça\n\t$0\nfim"},
-  {label: "para cada … em … fim", trigger: "para", body: "para cada ${1:item} em ${2:itens} faça\n\t$0\nfim"},
-  {label: "caminhando … de … até … fim", trigger: "caminhando", body: "caminhando ${1:i} de ${2:0} até ${3:10} faça\n\t$0\nfim"},
-  {label: "função … fim", trigger: "função", body: "função ${1:nome} usando (${2})\n\t$0\nfim"},
-  {label: "função … => …", trigger: "função", body: "função ${1:nome} usando (${2}) => ${0:valor}"},
-  {label: "classe … fim", trigger: "classe", body: "classe ${1:Nome}\n\tconstrutor(esse${2})\n\t\t$0\n\tfim\nfim"},
-  {label: "tentar … capturar … fim", trigger: "tentar", body: "tentar\n\t$1\ncapturar ${2:erro}\n\t$0\nfim"},
-  {label: "de … importar …", trigger: "de", body: "de ${1:módulo} importar ${2:nome}"}
+  {label: "se … fim", trigger: "se", body: "se \${1:condição} então\n\t$0\nfim"},
+  {label: "se … senão … fim", trigger: "se", body: "se \${1:condição} então\n\t$2\nsenão\n\t$0\nfim"},
+  {label: "enquanto … fim", trigger: "enquanto", body: "enquanto \${1:condição} faça\n\t$0\nfim"},
+  {label: "para cada … em … fim", trigger: "para", body: "para cada \${1:item} em \${2:itens} faça\n\t$0\nfim"},
+  {label: "caminhando … de … até … fim", trigger: "caminhando", body: "caminhando \${1:i} de \${2:0} até \${3:10} faça\n\t$0\nfim"},
+  {label: "função … fim", trigger: "função", body: "função \${1:nome} usando (\${2})\n\t$0\nfim"},
+  {label: "função … => …", trigger: "função", body: "função \${1:nome} usando (\${2}) => \${0:valor}"},
+  {label: "classe … fim", trigger: "classe", body: "classe \${1:Nome}\n\tconstrutor(esse\${2})\n\t\t$0\n\tfim\nfim"},
+  {label: "tentar … capturar … fim", trigger: "tentar", body: "tentar\n\t$1\ncapturar \${2:erro}\n\t$0\nfim"},
+  {label: "de … importar …", trigger: "de", body: "de \${1:módulo} importar \${2:nome}"}
 ]
 
 # ---------- utilidades de texto/posicao ----------

@@ -12,12 +12,21 @@ declarar _rt_levantar = nulo
 declarar _rt_anexar_no_lugar = nulo
 declarar _rt_levantar_detalhes = nulo
 declarar _rt_texto_de_bytes = nulo
+declarar _rt_definir_tamanho = nulo
+declarar _rt_ler_byte_stdin = nulo
 
 funcao _rt_escrever_texto(s)
   _rt_escrever_pedaco(s, 8, 0, tamanho(s))
 fim
 
 funcao _rt_imprimir_inteiro(v, quebra)
+  se v == deslocar_esquerda(1, 63) entao
+    _rt_escrever_texto("-9223372036854775808")
+    se quebra == 1 entao
+      falar("")
+    fim
+    retornar
+  fim
   declarar buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
   declarar pos = 24
   declarar sinal = 0
@@ -77,7 +86,7 @@ fim
 
 funcao _rt_dict_obter(d, chave)
   declarar par = d[0]
-  enquanto par != 0 faca
+  enquanto par >= 1048576 faca
     se _rt_chave_igual(par[0], chave, d[1]) entao
       retornar par[1]
     fim
@@ -114,7 +123,155 @@ funcao _rt_msg_chave(chave)
   retornar _rt_texto_de_bytes(bs)
 fim
 
+funcao _rt_inteiro_de_texto(s)
+  declarar n_itx = tamanho(s)
+  declarar ini_itx = 0
+  enquanto ini_itx < n_itx faca
+    declarar cod_ini_itx = _rt_ler_byte(s + 8 + ini_itx)
+    se cod_ini_itx == 32 ou cod_ini_itx == 9 entao
+      ini_itx = ini_itx + 1
+    senao
+      quebrar
+    fim
+  fim
+  declarar fim_itx = n_itx
+  enquanto fim_itx > ini_itx faca
+    declarar cod_fim_itx = _rt_ler_byte(s + 8 + fim_itx - 1)
+    se cod_fim_itx == 32 ou cod_fim_itx == 9 entao
+      fim_itx = fim_itx - 1
+    senao
+      quebrar
+    fim
+  fim
+  declarar i_itx = ini_itx
+  declarar sinal_itx = 1
+  se i_itx < fim_itx e _rt_ler_byte(s + 8 + i_itx) == 45 entao
+    sinal_itx = -1
+    i_itx = i_itx + 1
+  senao se i_itx < fim_itx e _rt_ler_byte(s + 8 + i_itx) == 43 entao
+    i_itx = i_itx + 1
+  fim
+  declarar val_itx = 0
+  declarar dig_itx = 0
+  enquanto i_itx < fim_itx faca
+    declarar cod_itx = _rt_ler_byte(s + 8 + i_itx)
+    se cod_itx >= 48 e cod_itx <= 57 entao
+      val_itx = val_itx * 10 + (cod_itx - 48)
+      dig_itx = dig_itx + 1
+      i_itx = i_itx + 1
+    senao
+      quebrar
+    fim
+  fim
+  se dig_itx == 0 ou i_itx != fim_itx entao
+    _rt_levantar()
+    retornar 0
+  fim
+  se sinal_itx < 0 entao
+    retornar -val_itx
+  fim
+  retornar val_itx
+fim
+
+funcao _rt_real_de_texto(s)
+  declarar n_rtx = tamanho(s)
+  declarar ini_rtx = 0
+  enquanto ini_rtx < n_rtx faca
+    declarar cod_ini_rtx = _rt_ler_byte(s + 8 + ini_rtx)
+    se cod_ini_rtx == 32 ou cod_ini_rtx == 9 entao
+      ini_rtx = ini_rtx + 1
+    senao
+      quebrar
+    fim
+  fim
+  declarar fim_rtx = n_rtx
+  enquanto fim_rtx > ini_rtx faca
+    declarar cod_fim_rtx = _rt_ler_byte(s + 8 + fim_rtx - 1)
+    se cod_fim_rtx == 32 ou cod_fim_rtx == 9 entao
+      fim_rtx = fim_rtx - 1
+    senao
+      quebrar
+    fim
+  fim
+  declarar i_rtx = ini_rtx
+  declarar sinal_rtx = 1
+  se i_rtx < fim_rtx e _rt_ler_byte(s + 8 + i_rtx) == 45 entao
+    sinal_rtx = -1
+    i_rtx = i_rtx + 1
+  senao se i_rtx < fim_rtx e _rt_ler_byte(s + 8 + i_rtx) == 43 entao
+    i_rtx = i_rtx + 1
+  fim
+  declarar val_rtx = 0.0
+  declarar dig_rtx = 0
+  enquanto i_rtx < fim_rtx faca
+    declarar cod_r = _rt_ler_byte(s + 8 + i_rtx)
+    se cod_r >= 48 e cod_r <= 57 entao
+      val_rtx = val_rtx * 10.0 + (cod_r - 48)
+      dig_rtx = dig_rtx + 1
+      i_rtx = i_rtx + 1
+    senao
+      quebrar
+    fim
+  fim
+  se i_rtx < fim_rtx e _rt_ler_byte(s + 8 + i_rtx) == 46 entao
+    i_rtx = i_rtx + 1
+    declarar div_rtx = 10.0
+    enquanto i_rtx < fim_rtx faca
+      declarar cod_f = _rt_ler_byte(s + 8 + i_rtx)
+      se cod_f >= 48 e cod_f <= 57 entao
+        val_rtx = val_rtx + (cod_f - 48) / div_rtx
+        div_rtx = div_rtx * 10.0
+        dig_rtx = dig_rtx + 1
+        i_rtx = i_rtx + 1
+      senao
+        quebrar
+      fim
+    fim
+  fim
+  declarar sinal_exp_rtx = 1
+  declarar exp_rtx = 0
+  se i_rtx < fim_rtx e (_rt_ler_byte(s + 8 + i_rtx) == 101 ou _rt_ler_byte(s + 8 + i_rtx) == 69) entao
+    i_rtx = i_rtx + 1
+    se i_rtx < fim_rtx e _rt_ler_byte(s + 8 + i_rtx) == 43 entao
+      i_rtx = i_rtx + 1
+    senao se i_rtx < fim_rtx e _rt_ler_byte(s + 8 + i_rtx) == 45 entao
+      sinal_exp_rtx = -1
+      i_rtx = i_rtx + 1
+    fim
+    enquanto i_rtx < fim_rtx faca
+      declarar cod_e = _rt_ler_byte(s + 8 + i_rtx)
+      se cod_e >= 48 e cod_e <= 57 entao
+        exp_rtx = exp_rtx * 10 + (cod_e - 48)
+        i_rtx = i_rtx + 1
+      senao
+        quebrar
+      fim
+    fim
+  fim
+  se dig_rtx == 0 ou i_rtx != fim_rtx entao
+    _rt_levantar()
+    retornar 0.0
+  fim
+  declarar vezes_rtx = 0
+  enquanto exp_rtx > 0 e vezes_rtx < 400 faca
+    se sinal_exp_rtx > 0 entao
+      val_rtx = val_rtx * 10.0
+    senao
+      val_rtx = val_rtx / 10.0
+    fim
+    exp_rtx = exp_rtx - 1
+    vezes_rtx = vezes_rtx + 1
+  fim
+  se sinal_rtx < 0 entao
+    retornar -val_rtx
+  fim
+  retornar val_rtx
+fim
+
 funcao _rt_texto_de_inteiro(v)
+  se v == deslocar_esquerda(1, 63) entao
+    retornar _rt_texto_de_bytes([45, 57, 50, 50, 51, 51, 55, 50, 48, 51, 54, 56, 53, 52, 55, 55, 53, 56, 48, 56])
+  fim
   declarar digitos = []
   declarar x = v
   se x < 0 entao
@@ -333,8 +490,13 @@ funcao _rt_eh_lista(p)
   se n > 1000000 entao
     retornar falso
   fim
-  declarar c = p[1]
-  retornar c >= n e c <= n + 1000000
+  declarar c = 0
+  declarar k_eh = 0
+  enquanto k_eh < 8 faca
+    c = c + deslocar_esquerda(_rt_ler_byte(p + 8 + k_eh), k_eh * 8)
+    k_eh = k_eh + 1
+  fim
+  retornar (c == 0 ou c >= n) e c <= n + 1000000
 fim
 
 funcao _rt_lista_igual(a, b)
@@ -370,7 +532,18 @@ funcao _rt_imprimir_lista(v, quebra)
     se i > 0 entao
       escrever(", ")
     fim
-    _rt_imprimir_inteiro(v[i], 0)
+    declarar it_l = v[i]
+    se _rt_eh_texto(it_l) entao
+      escrever("\"")
+      _rt_escrever_texto(it_l)
+      escrever("\"")
+    senao se it_l >= 1048576 e tamanho(it_l) == 2 e (it_l[1] == 0 ou it_l[1] == 1) e (it_l[0] == 0 ou it_l[0] >= 1048576) entao
+      _rt_imprimir_dict(it_l, 0)
+    senao se _rt_eh_lista(it_l) entao
+      _rt_imprimir_lista(it_l, 0)
+    senao
+      _rt_imprimir_inteiro(it_l, 0)
+    fim
     i = i + 1
   fim
   escrever("]")
@@ -463,7 +636,18 @@ funcao _rt_imprimir_dict(d, quebra)
       _rt_imprimir_inteiro(par[0], 0)
     fim
     escrever(": ")
-    _rt_imprimir_inteiro(par[1], 0)
+    declarar val_d = par[1]
+    se _rt_eh_texto(val_d) entao
+      escrever("\"")
+      _rt_escrever_texto(val_d)
+      escrever("\"")
+    senao se val_d >= 1048576 e tamanho(val_d) == 2 e (val_d[1] == 0 ou val_d[1] == 1) e (val_d[0] == 0 ou val_d[0] >= 1048576) entao
+      _rt_imprimir_dict(val_d, 0)
+    senao se _rt_eh_lista(val_d) entao
+      _rt_imprimir_lista(val_d, 0)
+    senao
+      _rt_imprimir_inteiro(val_d, 0)
+    fim
     par = par[2]
   fim
   escrever("}")
@@ -499,7 +683,7 @@ fim
 
 funcao _rt_dict_buscar_par(d, chave)
   declarar par = d[0]
-  enquanto par != 0 faca
+  enquanto par >= 1048576 faca
     se _rt_chave_igual(par[0], chave, d[1]) entao
       retornar par
     fim
@@ -509,6 +693,13 @@ funcao _rt_dict_buscar_par(d, chave)
 fim
 
 funcao _rt_membro_obter(inst, nome)
+  se inst < 1048576 entao
+    _rt_levantar()
+    retornar 0
+  fim
+  se inst[1] == 0 ou inst[1] == 1 entao
+    retornar _rt_dict_obter(inst, nome)
+  fim
   declarar par_c = _rt_dict_buscar_par(inst[1], nome)
   se par_c != 0 entao
     retornar par_c[1]
@@ -522,12 +713,458 @@ funcao _rt_membro_obter(inst, nome)
 fim
 
 funcao _rt_membro_guardar(inst, nome, valor)
+  se inst < 1048576 entao
+    _rt_levantar()
+    retornar valor
+  fim
+  se inst[1] == 0 ou inst[1] == 1 entao
+    _rt_dict_guardar(inst, nome, valor)
+    retornar valor
+  fim
   _rt_dict_guardar(inst[1], nome, valor)
   retornar valor
 fim
 
 funcao _rt_retornar_esse(v)
   retornar v
+fim
+
+funcao _rt_tipo_de(v)
+  se v == 0 entao
+    retornar "nulo"
+  fim
+  se _rt_eh_texto(v) entao
+    retornar "string"
+  fim
+  se v >= 1048576 e tamanho(v) == 2 entao
+    declarar cls_v = v[0]
+    se cls_v >= 1048576 e cls_v[0] == -777 entao
+      retornar cls_v[4]
+    fim
+  fim
+  se v >= 1048576 e tamanho(v) == 2 e (v[1] == 0 ou v[1] == 1) e (v[0] == 0 ou v[0] >= 1048576) entao
+    retornar "dicionário"
+  fim
+  se _rt_eh_lista(v) entao
+    retornar "lista"
+  fim
+  retornar "número"
+fim
+
+funcao _rt_fatiar(orig, ini, fim_f)
+  declarar out_f = []
+  declarar limite_f = fim_f
+  se limite_f < 0 entao
+    limite_f = tamanho(orig)
+  fim
+  se limite_f > tamanho(orig) entao
+    limite_f = tamanho(orig)
+  fim
+  declarar i_f = ini
+  enquanto i_f < limite_f faca
+    _rt_lista_anexar(out_f, orig[i_f])
+    i_f = i_f + 1
+  fim
+  retornar out_f
+fim
+
+funcao _rt_inserir(l, i, v)
+  declarar idx = i
+  se idx < 0 entao
+    idx = 0
+  fim
+  se idx > tamanho(l) entao
+    idx = tamanho(l)
+  fim
+  _rt_lista_anexar(l, v)
+  declarar j = tamanho(l) - 1
+  enquanto j > idx faca
+    l[j] = l[j - 1]
+    j = j - 1
+  fim
+  l[idx] = v
+  retornar 0
+fim
+
+funcao _rt_remover_valor(l, v)
+  declarar i = 0
+  enquanto i < tamanho(l) faca
+    se l[i] == v entao
+      declarar j = i
+      enquanto j < tamanho(l) - 1 faca
+        l[j] = l[j + 1]
+        j = j + 1
+      fim
+      _rt_definir_tamanho(l, tamanho(l) - 1)
+      retornar verdadeiro
+    fim
+    i = i + 1
+  fim
+  retornar falso
+fim
+
+funcao _rt_ordenar_no_lugar(l)
+  declarar i_o = 0
+  enquanto i_o < tamanho(l) faca
+    declarar j_o = 0
+    enquanto j_o < tamanho(l) - 1 - i_o faca
+      declarar trocar_o = falso
+      se _rt_eh_texto(l[j_o]) e _rt_eh_texto(l[j_o + 1]) entao
+        se _rt_texto_comparar(l[j_o], l[j_o + 1]) > 0 entao
+          trocar_o = verdadeiro
+        fim
+      senao se l[j_o] > l[j_o + 1] entao
+        trocar_o = verdadeiro
+      fim
+      se trocar_o entao
+        declarar tmp_o = l[j_o]
+        l[j_o] = l[j_o + 1]
+        l[j_o + 1] = tmp_o
+      fim
+      j_o = j_o + 1
+    fim
+    i_o = i_o + 1
+  fim
+  retornar l
+fim
+
+funcao _rt_ordenar_copia(l)
+  declarar out_o2 = _rt_fatiar(l, 0, -1)
+  _rt_ordenar_no_lugar(out_o2)
+  retornar out_o2
+fim
+
+funcao _rt_inverter_copia(l)
+  declarar out_i2 = []
+  declarar j_i2 = tamanho(l) - 1
+  enquanto j_i2 >= 0 faca
+    _rt_lista_anexar(out_i2, l[j_i2])
+    j_i2 = j_i2 - 1
+  fim
+  retornar out_i2
+fim
+
+funcao _rt_inverter_no_lugar(l)
+  declarar a_i2 = 0
+  declarar b_i2 = tamanho(l) - 1
+  enquanto a_i2 < b_i2 faca
+    declarar tmp_i2 = l[a_i2]
+    l[a_i2] = l[b_i2]
+    l[b_i2] = tmp_i2
+    a_i2 = a_i2 + 1
+    b_i2 = b_i2 - 1
+  fim
+  retornar l
+fim
+
+funcao _rt_faixa(ini, fim_faixa, passo)
+  declarar out_g = []
+  se passo > 0 entao
+    declarar i_g = ini
+    enquanto i_g < fim_faixa faca
+      _rt_lista_anexar(out_g, i_g)
+      i_g = i_g + passo
+    fim
+  senao se passo < 0 entao
+    declarar i_g2 = ini
+    enquanto i_g2 > fim_faixa faca
+      _rt_lista_anexar(out_g, i_g2)
+      i_g2 = i_g2 + passo
+    fim
+  fim
+  retornar out_g
+fim
+
+funcao _rt_anexar_bytes_texto(bs, s)
+  declarar i_b2 = 0
+  enquanto i_b2 < tamanho(s) faca
+    _rt_lista_anexar(bs, _rt_ler_byte(s + 8 + i_b2))
+    i_b2 = i_b2 + 1
+  fim
+fim
+
+funcao _rt_juntar_texto(partes, sep)
+  declarar bs_j = []
+  declarar i_j = 0
+  enquanto i_j < tamanho(partes) faca
+    se i_j > 0 entao
+      _rt_anexar_bytes_texto(bs_j, sep)
+    fim
+    _rt_anexar_bytes_texto(bs_j, partes[i_j])
+    i_j = i_j + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_j)
+fim
+
+funcao _rt_casa_em(s, sub, i_c)
+  se i_c + tamanho(sub) > tamanho(s) entao
+    retornar falso
+  fim
+  declarar j_c = 0
+  enquanto j_c < tamanho(sub) faca
+    se _rt_ler_byte(s + 8 + i_c + j_c) != _rt_ler_byte(sub + 8 + j_c) entao
+      retornar falso
+    fim
+    j_c = j_c + 1
+  fim
+  retornar verdadeiro
+fim
+
+funcao _rt_dividir_texto(s, sep)
+  declarar out_d = []
+  se tamanho(sep) == 0 entao
+    declarar i_d0 = 0
+    enquanto i_d0 < tamanho(s) faca
+      declarar bs_d0 = [_rt_ler_byte(s + 8 + i_d0)]
+      out_d.colocar(_rt_texto_de_bytes(bs_d0))
+      i_d0 = i_d0 + 1
+    fim
+    retornar out_d
+  fim
+  declarar atual_d = []
+  declarar i_d = 0
+  enquanto i_d < tamanho(s) faca
+    se _rt_casa_em(s, sep, i_d) entao
+      out_d.colocar(_rt_texto_de_bytes(atual_d))
+      atual_d = []
+      i_d = i_d + tamanho(sep)
+    senao
+      _rt_lista_anexar(atual_d, _rt_ler_byte(s + 8 + i_d))
+      i_d = i_d + 1
+    fim
+  fim
+  out_d.colocar(_rt_texto_de_bytes(atual_d))
+  retornar out_d
+fim
+
+funcao _rt_substituir_texto(s, antes, depois)
+  se tamanho(antes) == 0 entao
+    retornar s
+  fim
+  declarar bs_s = []
+  declarar i_s = 0
+  enquanto i_s < tamanho(s) faca
+    se _rt_casa_em(s, antes, i_s) entao
+      _rt_anexar_bytes_texto(bs_s, depois)
+      i_s = i_s + tamanho(antes)
+    senao
+      _rt_lista_anexar(bs_s, _rt_ler_byte(s + 8 + i_s))
+      i_s = i_s + 1
+    fim
+  fim
+  retornar _rt_texto_de_bytes(bs_s)
+fim
+
+funcao _rt_limpar_texto(s)
+  declarar a_l = 0
+  enquanto a_l < tamanho(s) e (_rt_ler_byte(s + 8 + a_l) == 32 ou _rt_ler_byte(s + 8 + a_l) == 9 ou _rt_ler_byte(s + 8 + a_l) == 10 ou _rt_ler_byte(s + 8 + a_l) == 13) faca
+    a_l = a_l + 1
+  fim
+  declarar b_l = tamanho(s)
+  enquanto b_l > a_l e (_rt_ler_byte(s + 8 + b_l - 1) == 32 ou _rt_ler_byte(s + 8 + b_l - 1) == 9 ou _rt_ler_byte(s + 8 + b_l - 1) == 10 ou _rt_ler_byte(s + 8 + b_l - 1) == 13) faca
+    b_l = b_l - 1
+  fim
+  declarar bs_l = []
+  declarar i_l = a_l
+  enquanto i_l < b_l faca
+    _rt_lista_anexar(bs_l, _rt_ler_byte(s + 8 + i_l))
+    i_l = i_l + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_l)
+fim
+
+funcao _rt_maiusculo_texto(s)
+  declarar bs_m = []
+  declarar i_m = 0
+  enquanto i_m < tamanho(s) faca
+    declarar b_m = _rt_ler_byte(s + 8 + i_m)
+    se b_m >= 97 e b_m <= 122 entao
+      b_m = b_m - 32
+    fim
+    _rt_lista_anexar(bs_m, b_m)
+    i_m = i_m + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_m)
+fim
+
+funcao _rt_minusculo_texto(s)
+  declarar bs_m2 = []
+  declarar i_m2 = 0
+  enquanto i_m2 < tamanho(s) faca
+    declarar b_m2 = _rt_ler_byte(s + 8 + i_m2)
+    se b_m2 >= 65 e b_m2 <= 90 entao
+      b_m2 = b_m2 + 32
+    fim
+    _rt_lista_anexar(bs_m2, b_m2)
+    i_m2 = i_m2 + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_m2)
+fim
+
+funcao _rt_comeca_texto(s, pref)
+  retornar _rt_casa_em(s, pref, 0)
+fim
+
+funcao _rt_termina_texto(s, suf)
+  declarar ini_t = tamanho(s) - tamanho(suf)
+  se ini_t < 0 entao
+    retornar falso
+  fim
+  retornar _rt_casa_em(s, suf, ini_t)
+fim
+
+funcao _rt_encontrar_texto(s, sub)
+  se tamanho(sub) == 0 entao
+    retornar 0
+  fim
+  declarar i_e2 = 0
+  enquanto i_e2 + tamanho(sub) <= tamanho(s) faca
+    se _rt_casa_em(s, sub, i_e2) entao
+      retornar i_e2
+    fim
+    i_e2 = i_e2 + 1
+  fim
+  retornar -1
+fim
+
+funcao _rt_subtexto_texto(s, ini, fim_s)
+  declarar a_s2 = ini
+  declarar b_s2 = fim_s
+  se b_s2 < 0 entao
+    b_s2 = tamanho(s) + b_s2 + 1
+  fim
+  se a_s2 < 0 entao
+    a_s2 = tamanho(s) + a_s2
+    se a_s2 < 0 entao
+      a_s2 = 0
+    fim
+  fim
+  se b_s2 > tamanho(s) entao
+    b_s2 = tamanho(s)
+  fim
+  declarar bs_s2 = []
+  declarar i_s2 = a_s2
+  enquanto i_s2 < b_s2 faca
+    _rt_lista_anexar(bs_s2, _rt_ler_byte(s + 8 + i_s2))
+    i_s2 = i_s2 + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_s2)
+fim
+
+funcao _rt_codigo_char(s)
+  se tamanho(s) == 0 entao
+    retornar -1
+  fim
+  declarar b0 = _rt_ler_byte(s + 8)
+  se b0 < 128 entao
+    retornar b0
+  senao se b0 < 224 entao
+    retornar (b0 - 192) * 64 + (_rt_ler_byte(s + 9) - 128)
+  senao se b0 < 240 entao
+    retornar (b0 - 224) * 4096 + (_rt_ler_byte(s + 9) - 128) * 64 + (_rt_ler_byte(s + 10) - 128)
+  fim
+  retornar (b0 - 240) * 262144 + (_rt_ler_byte(s + 9) - 128) * 4096 + (_rt_ler_byte(s + 10) - 128) * 64 + (_rt_ler_byte(s + 11) - 128)
+fim
+
+funcao _rt_caractere_texto(cp)
+  declarar bs_c = []
+  se cp < 128 entao
+    bs_c.colocar(cp)
+  senao se cp < 2048 entao
+    bs_c.colocar(192 + inteiro(cp / 64))
+    bs_c.colocar(128 + cp % 64)
+  senao se cp < 65536 entao
+    bs_c.colocar(224 + inteiro(cp / 4096))
+    bs_c.colocar(128 + inteiro(cp / 64) % 64)
+    bs_c.colocar(128 + cp % 64)
+  senao
+    bs_c.colocar(240 + inteiro(cp / 262144))
+    bs_c.colocar(128 + inteiro(cp / 4096) % 64)
+    bs_c.colocar(128 + inteiro(cp / 64) % 64)
+    bs_c.colocar(128 + cp % 64)
+  fim
+  retornar _rt_texto_de_bytes(bs_c)
+fim
+
+funcao _rt_repetir_texto(s, n)
+  declarar bs_r = []
+  declarar vez_r = 0
+  enquanto vez_r < n faca
+    _rt_anexar_bytes_texto(bs_r, s)
+    vez_r = vez_r + 1
+  fim
+  retornar _rt_texto_de_bytes(bs_r)
+fim
+
+funcao _rt_estourar_lista(l)
+  se tamanho(l) == 0 entao
+    _rt_levantar()
+    retornar 0
+  fim
+  declarar v_e = l[tamanho(l) - 1]
+  _rt_definir_tamanho(l, tamanho(l) - 1)
+  retornar v_e
+fim
+
+funcao _rt_tamanho_valor(v)
+  retornar tamanho(v)
+fim
+
+funcao _rt_lista_contem(l, v)
+  declarar i_c3 = 0
+  enquanto i_c3 < tamanho(l) faca
+    se l[i_c3] == v entao
+      retornar verdadeiro
+    fim
+    i_c3 = i_c3 + 1
+  fim
+  retornar falso
+fim
+
+funcao _rt_lista_procurar(l, v)
+  declarar i_p3 = 0
+  enquanto i_p3 < tamanho(l) faca
+    se l[i_p3] == v entao
+      retornar i_p3
+    fim
+    i_p3 = i_p3 + 1
+  fim
+  retornar -1
+fim
+
+funcao _rt_fatiar_ini(l, ini)
+  retornar _rt_fatiar(l, ini, -1)
+fim
+
+funcao _rt_subtexto_ate(s, ini)
+  retornar _rt_subtexto_texto(s, ini, -1)
+fim
+
+funcao _rt_entrada_bytes(n)
+  declarar out_e = []
+  declarar lidos_e = 0
+  enquanto lidos_e < n faca
+    declarar b_e = _rt_ler_byte_stdin()
+    se b_e < 0 entao
+      quebrar
+    fim
+    _rt_lista_anexar(out_e, b_e)
+    lidos_e = lidos_e + 1
+  fim
+  retornar out_e
+fim
+
+funcao _rt_instanciar_sem_ctor(cls)
+  declarar inst = [cls, _rt_dict_novo(1)]
+  declarar atual = cls
+  enquanto atual != 0 faca
+    se atual[2] != 0 entao
+      declarar ligd = [atual[2], inst, 1]
+      ligd()
+    fim
+    atual = atual[3]
+  fim
+  retornar inst
 fim
 
 funcao _rt_instanciar(cls, a0, a1, a2, a3, a4, a5)
