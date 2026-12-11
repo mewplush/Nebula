@@ -100,6 +100,21 @@ classe CodificadorX86
   funcao or_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(11, dst, src)
   funcao xor_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86 => esse.reg_reg(51, dst, src)
 
+  # SHL/SAR r64, CL (forma D3 /4 e /7) — deslocar_esquerda/direita (aritmetico, como no Rust).
+  funcao shl_cl usando (esse, dst: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(211)
+    esse.modrm(3, 4, dst)
+    retornar esse
+  fim
+
+  funcao sar_cl usando (esse, dst: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(211)
+    esse.modrm(3, 7, dst)
+    retornar esse
+  fim
+
   # TEST r/m64, r64 (forma 85 /r: reg=src, rm=dst — a que o MASM usa).
   funcao test_rr usando (esse, dst: inteiro, src: inteiro) -> CodificadorX86
     esse.rex(1, inteiro(src >= 8), 0, inteiro(dst >= 8))
@@ -162,6 +177,14 @@ classe CodificadorX86
     esse.rex(1, 0, 0, inteiro(dst >= 8))
     esse.byte(131)
     esse.modrm(3, 7, dst)
+    esse.byte(imm)
+    retornar esse
+  fim
+
+  funcao xor_ri8 usando (esse, dst: inteiro, imm: inteiro) -> CodificadorX86
+    esse.rex(1, 0, 0, inteiro(dst >= 8))
+    esse.byte(131)
+    esse.modrm(3, 6, dst)
     esse.byte(imm)
     retornar esse
   fim

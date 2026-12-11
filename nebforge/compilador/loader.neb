@@ -832,6 +832,18 @@ funcao localizar_modulo(arquivo_atual, modulo)
   se encontrar(arquivo_atual, "\\") >= 0 entao
     sep_pad = "\\"
   fim
+  declarar args_loc = argumentos()
+  se tamanho(args_loc) > 0 entao
+    declarar tipo_arg0 = tipo(args_loc[0])
+    se (tipo_arg0 == "texto" ou tipo_arg0 == "string") e args_loc[0] != "" entao
+      declarar dir_exe_loc = dir_de(args_loc[0])
+      se dir_exe_loc != "" e dir_exe_loc != "." entao
+        dirs.colocar(dir_exe_loc + sep_pad + "stdlib")
+        dirs.colocar(dir_exe_loc)
+      fim
+    fim
+  fim
+  dirs.colocar("stdlib")
   declarar dirs_exp = []
   para cada base_x em dirs faca
     dirs_exp.colocar(base_x)

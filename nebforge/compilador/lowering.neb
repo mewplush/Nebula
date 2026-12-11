@@ -4,7 +4,7 @@
 importar resolver_programa, chave_pos, chave_pos_no de resolver
 
 funcao func_padrao()
-  retornar {name: "", file: "", param_count: 0, param_is_int: [], param_tipos: [], param_tipos: [], variadic_at: nulo, shared_slots: [], has_esse: falso, num_slots: 0, num_regs: 0, captures: [], blocks: []}
+  retornar {name: "", file: "", param_count: 0, param_is_int: [], param_tipos: [], retorno_tipo: nulo, variadic_at: nulo, shared_slots: [], has_esse: falso, num_slots: 0, num_regs: 0, captures: [], blocks: []}
 fim
 
 funcao termo_padrao()
@@ -252,7 +252,11 @@ classe Lowerer
       esse.stmts(ctx, corpo_node)
     fim
     declarar par = esse.finish_func(ctx)
-    esse.funcs[id] = {name: name, file: "", param_count: tamanho(effective), param_is_int: param_is_int, param_tipos: param_tipos, variadic_at: variadic_at, shared_slots: computed_shared(ctx.blocks), has_esse: is_method, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
+    declarar ret_tipo_lc = nulo
+    se contem(chaves(dono_no), "tiporet") entao
+      ret_tipo_lc = dono_no.tiporet
+    fim
+    esse.funcs[id] = {name: name, file: "", param_count: tamanho(effective), param_is_int: param_is_int, param_tipos: param_tipos, retorno_tipo: ret_tipo_lc, variadic_at: variadic_at, shared_slots: computed_shared(ctx.blocks), has_esse: is_method, num_slots: par[0], num_regs: par[1], captures: info.captures, blocks: ctx.blocks}
     retornar [id, defs_aligned]
   fim
 
