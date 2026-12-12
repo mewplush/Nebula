@@ -70,6 +70,14 @@ pub fn executar(codigo: &str, entrada: &str) -> String {
 }
 
 #[wasm_bindgen::prelude::wasm_bindgen]
+pub fn formatar(codigo: &str) -> String {
+    match rustneb::format_source("app.neb", codigo) {
+        Ok(s) => format!("{{\"formatado\":{}}}", json_texto(&s)),
+        Err(e) => format!("{{\"erro\":{}}}", json_texto(&e)),
+    }
+}
+
+#[wasm_bindgen::prelude::wasm_bindgen]
 pub fn diagnosticar(codigo: &str) -> String {
     match rustneb::check_diagnostics("app.neb", codigo) {
         Ok(diags) => rustneb::check_diagnostics_json(&diags),
