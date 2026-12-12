@@ -233,6 +233,20 @@ fn main() {
         Some("lsp") => {
             let rest: Vec<String> = args.collect();
             if rest.iter().any(|a| a == "--nebula") {
+                // Servidor LSP escrito em Nebula (nebforge/lsp.neb): prefere o
+                // executável nativo (neb-lsp.exe, gerado pelo NebForge ao lado
+                // deste binário) e cai para o VM via `neb run` se ele não existir.
+                let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("neb"));
+                if let Some(dir) = exe.parent() {
+                    let nome = if cfg!(windows) { "neb-lsp.exe" } else { "neb-lsp" };
+                    let nativo = dir.join(nome);
+                    if nativo.exists() {
+                        match std::process::Command::new(&nativo).status() {
+                            Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+                            Err(e) => eprintln!("Aviso: nao consegui iniciar {} ({}); usando o LSP via VM.", nativo.display(), e),
+                        }
+                    }
+                }
                 // Servidor LSP escrito em Nebula (nebforge/lsp.neb),
                 // executado pelo proprio VM hospedeiro via `neb run`.
                 let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("neb"));
