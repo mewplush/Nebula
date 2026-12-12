@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "nebwasm"
+version = "0.1.0"
+edition = "2021"
+description = "Runner Nebula para browser (rustneb compilado para WebAssembly)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rustneb = { path = "../rustneb" }
+nebrt = { path = "../rustneb/nebrt" }
+wasm-bindgen = "=0.2.100"
+
+[profile.release]
+opt-level = 2

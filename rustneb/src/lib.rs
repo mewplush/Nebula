@@ -19,6 +19,10 @@ pub fn run(filename: &str, source: &str) -> Result<(), String> {
 
 /// Como `run`, mas com módulos já embutidos (usado pelo .exe gerado).
 pub fn run_bundled(filename: &str, source: &str, modules: std::collections::HashMap<String, String>) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return run_inner(filename, source, modules);
+    }
     let filename = filename.to_string();
     let source = source.to_string();
     let handle = std::thread::Builder::new()
@@ -45,6 +49,10 @@ pub fn run_ir(filename: &str, source: &str) -> Result<(), String> {
 }
 
 pub fn run_ir_bundled(filename: &str, source: &str, modules: std::collections::HashMap<String, String>) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return run_ir_inner(filename, source, modules);
+    }
     let filename = filename.to_string();
     let source = source.to_string();
     let handle = std::thread::Builder::new()

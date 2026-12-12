@@ -5,6 +5,101 @@ use std::cell::RefCell;
 use crate::value::*;
 use crate::ops::{a_float, a_int, a_list, a_str, as_int, eq_val, slice_range, sort_values, stringify, val_to_string};
 
+// ---- E/S virtual para wasm32 (browser): buffers thread_local ----
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static WASM_STDIN: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WASM_STDIN_POS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static WASM_STDOUT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static WASM_STDERR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static WASM_EXIT: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_definir_entrada(bytes: &[u8]) {
+    WASM_STDIN.with(|b| *b.borrow_mut() = bytes.to_vec());
+    WASM_STDIN_POS.with(|p| p.set(0));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_limpar() {
+    WASM_STDOUT.with(|b| b.borrow_mut().clear());
+    WASM_STDERR.with(|b| b.borrow_mut().clear());
+    WASM_EXIT.with(|c| c.set(None));
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_tomar_saida() -> String {
+    WASM_STDOUT.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_tomar_erro() -> String {
+    WASM_STDERR.with(|b| std::mem::take(&mut *b.borrow_mut()))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wasm_tomar_exit() -> Option<i32> {
+    WASM_EXIT.with(|c| c.get())
+}
+
+fn emitir_saida(s: &str) {
+    if cfg!(target_arch = "wasm32") {
+        #[cfg(target_arch = "wasm32")]
+        WASM_STDOUT.with(|b| b.borrow_mut().push_str(s));
+    } else {
+        print!("{}", s);
+    }
+}
+
+fn emitir_erro(s: &str) {
+    if cfg!(target_arch = "wasm32") {
+        #[cfg(target_arch = "wasm32")]
+        WASM_STDERR.with(|b| b.borrow_mut().push_str(s));
+    } else {
+        eprint!("{}", s);
+    }
+}
+
+fn flush_saida() {
+    if !cfg!(target_arch = "wasm32") {
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_ler_bytes_stdin(n: usize) -> Vec<u8> {
+    WASM_STDIN.with(|b| {
+        let dados = b.borrow();
+        let pos = WASM_STDIN_POS.with(|p| p.get());
+        let fim = (pos + n).min(dados.len());
+        let fatia = dados[pos..fim].to_vec();
+        WASM_STDIN_POS.with(|p| p.set(fim));
+        fatia
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn wasm_ler_linha_stdin() -> Option<String> {
+    WASM_STDIN.with(|b| {
+        let dados = b.borrow();
+        let pos = WASM_STDIN_POS.with(|p| p.get());
+        if pos >= dados.len() {
+            return None;
+        }
+        let mut fim = pos;
+        while fim < dados.len() && dados[fim] != b'\n' {
+            fim += 1;
+        }
+        let tem_nl = fim < dados.len();
+        let texto = String::from_utf8_lossy(&dados[pos..fim]).to_string();
+        WASM_STDIN_POS.with(|p| p.set(if tem_nl { fim + 1 } else { fim }));
+        Some(texto)
+    })
+}
+
+
 fn format_neb(fmt: &str, args: &[Value]) -> String {
     let mut out = String::new();
     let mut chars = fmt.chars().peekable();
@@ -160,7 +255,7 @@ pub fn native_specs() -> &'static [NativeSpec] {
 pub fn install_builtins_into(g: &Env) {
         g.define("falar", Value::Native(Rc::new(|args| {
             let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
-            println!("{}", out.join(" "));
+            emitir_saida(&format!("{}\n", out.join(" ")));
             Ok(Value::Null)
         })));
         g.define("tipo", Value::Native(Rc::new(|args| {
@@ -203,10 +298,22 @@ pub fn install_builtins_into(g: &Env) {
         g.define("str", Value::Native(Rc::new(|args| { Ok(Value::Str(stringify(args.get(0).unwrap_or(&Value::Null)))) })));
         g.define("mostrar", Value::Native(Rc::new(|args| {
             let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
-            println!("{}", out.join(" "));
+            emitir_saida(&format!("{}\n", out.join(" ")));
             Ok(Value::Null)
         })));
         g.define("entrada", Value::Native(Rc::new(|_args| {
+            if cfg!(target_arch = "wasm32") {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    return match wasm_ler_linha_stdin() {
+                        None => Ok(Value::Null),
+                        Some(mut s) => {
+                            if s.ends_with('\r') { s.pop(); }
+                            Ok(Value::Str(s))
+                        }
+                    };
+                }
+            }
             use std::io::Write;
             std::io::stdout().flush().ok();
             let mut s = String::new();
@@ -219,9 +326,17 @@ pub fn install_builtins_into(g: &Env) {
             Ok(Value::Str(s))
         })));
         g.define("entrada_bytes", Value::Native(Rc::new(|args| {
+            let n = as_int(args.get(0)).unwrap_or(0);
+            if cfg!(target_arch = "wasm32") {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    if n <= 0 { return Ok(Value::List(Rc::new(RefCell::new(Vec::new())))); }
+                    let bs = wasm_ler_bytes_stdin(n as usize);
+                    return Ok(Value::List(Rc::new(RefCell::new(bs.into_iter().map(|b| Value::Int(b as i64)).collect()))));
+                }
+            }
             use std::io::{Read, Write};
             std::io::stdout().flush().ok();
-            let n = as_int(args.get(0)).unwrap_or(0);
             if n <= 0 { return Ok(Value::List(Rc::new(RefCell::new(Vec::new())))); }
             let mut buf = vec![0u8; n as usize];
             let mut got = 0usize;
@@ -256,22 +371,34 @@ pub fn install_stdlib_into(g: &Env) {
 
         // ---- arquivos ----
         def("ler_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             std::fs::read_to_string(&path).map(Value::Str).map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui ler '{}': {}", path, e)))
         }));
         def("escrever_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let texto = a_str(&args, 1)?;
             std::fs::write(&path, &texto).map(|_| Value::Null).map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui escrever '{}': {}", path, e)))
         }));
         def("arquivo_existe", Rc::new(|args| Ok(Value::Bool(std::path::Path::new(&a_str(&args, 0)?).exists()))));
         def("ler_bytes", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             std::fs::read(&path)
                 .map(|bs| Value::List(Rc::new(RefCell::new(bs.into_iter().map(|b| Value::Int(b as i64)).collect()))))
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui ler '{}': {}", path, e)))
         }));
         def("escrever_bytes", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let list = a_list(&args, 1)?;
             let mut bytes: Vec<u8> = Vec::new();
@@ -284,10 +411,13 @@ pub fn install_stdlib_into(g: &Env) {
             std::fs::write(&path, &bytes).map(|_| Value::Null).map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui escrever '{}': {}", path, e)))
         }));
         def("escrever_erro", Rc::new(|args| {
-            eprint!("{}", val_to_string(args.get(0).unwrap_or(&Value::Null)));
+            emitir_erro(&val_to_string(args.get(0).unwrap_or(&Value::Null)));
             Ok(Value::Null)
         }));
         def("listar_diretorio", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let rd = std::fs::read_dir(&path).map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui listar '{}': {}", path, e)))?;
             let mut names: Vec<String> = Vec::new();
@@ -298,24 +428,37 @@ pub fn install_stdlib_into(g: &Env) {
 
         // ---- processo ----
         def("argumentos", Rc::new(|_| {
+            if cfg!(target_arch = "wasm32") {
+                return Ok(Value::List(Rc::new(RefCell::new(Vec::new()))));
+            }
             Ok(Value::List(Rc::new(RefCell::new(std::env::args().skip(1).map(Value::Str).collect()))))
         }));
         def("variavel_ambiente", Rc::new(|args| {
             match std::env::var(a_str(&args, 0)?) { Ok(v) => Ok(Value::Str(v)), Err(_) => Ok(Value::Null) }
         }));
         def("diretorio_atual", Rc::new(|_| {
+            if cfg!(target_arch = "wasm32") {
+                return Ok(Value::Str("/".to_string()));
+            }
             std::env::current_dir().map(|p| Value::Str(p.to_string_lossy().to_string()))
                 .map_err(|e| NativeError::Msg(format!("não consegui obter o diretório atual: {}", e)))
         }));
         def("escrever", Rc::new(|args| {
             use std::io::Write;
             let out: Vec<String> = args.iter().map(|v| stringify(v)).collect();
-            print!("{}", out.join(" "));
-            let _ = std::io::stdout().flush();
+            emitir_saida(&out.join(" "));
+            flush_saida();
             Ok(Value::Null)
         }));
         def("sair", Rc::new(|args| {
             let code = if args.is_empty() { 0 } else { a_int(&args, 0)? as i32 };
+            if cfg!(target_arch = "wasm32") {
+                #[cfg(target_arch = "wasm32")]
+                {
+                    WASM_EXIT.with(|c| c.set(Some(code)));
+                    return Err(NativeError::Msg("__neb_sair__".to_string()));
+                }
+            }
             std::process::exit(code);
         }));
 
@@ -476,6 +619,9 @@ pub fn install_stdlib_into(g: &Env) {
 
         // ---- arquivo/diretório/sistema (Tier 2) ----
         def("anexar_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let texto = a_str(&args, 1)?;
             use std::io::Write;
@@ -486,23 +632,35 @@ pub fn install_stdlib_into(g: &Env) {
             Ok(Value::Null)
         }));
         def("remover_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let p = std::path::Path::new(&path);
             let r = if p.is_dir() { std::fs::remove_dir(&path) } else { std::fs::remove_file(&path) };
             r.map(|_| Value::Null).map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui remover '{}': {}", path, e)))
         }));
         def("renomear_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let de = a_str(&args, 0)?;
             let para = a_str(&args, 1)?;
             std::fs::rename(&de, &para).map(|_| Value::Null)
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui renomear '{}' para '{}': {}", de, para, e)))
         }));
         def("criar_diretorio", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             std::fs::create_dir_all(&path).map(|_| Value::Null)
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui criar o diretório '{}': {}", path, e)))
         }));
         def("remover_diretorio", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             std::fs::remove_dir_all(&path).map(|_| Value::Null)
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui remover o diretório '{}': {}", path, e)))
@@ -510,11 +668,17 @@ pub fn install_stdlib_into(g: &Env) {
         def("eh_diretorio", Rc::new(|args| Ok(Value::Bool(std::path::Path::new(&a_str(&args, 0)?).is_dir()))));
         def("eh_arquivo", Rc::new(|args| Ok(Value::Bool(std::path::Path::new(&a_str(&args, 0)?).is_file()))));
         def("tamanho_arquivo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             std::fs::metadata(&path).map(|md| Value::Int(md.len() as i64))
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui ler '{}': {}", path, e)))
         }));
         def("data_modificacao", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::typed("Erro de Arquivo", "arquivo indisponível no browser".to_string()));
+            }
             let path = a_str(&args, 0)?;
             let md = std::fs::metadata(&path)
                 .map_err(|e| NativeError::typed("Erro de Arquivo", format!("não consegui ler '{}': {}", path, e)))?;
@@ -555,6 +719,9 @@ pub fn install_stdlib_into(g: &Env) {
 
         // ---- processo (Tier 2; sem shell — segurança) ----
         def("executar_processo", Rc::new(|args| {
+            if cfg!(target_arch = "wasm32") {
+                return Err(NativeError::Msg("processo externo indisponível no browser".to_string()));
+            }
             let cmd = a_str(&args, 0)?;
             let lista = a_list(&args, 1)?;
             let mut argv: Vec<String> = Vec::new();
@@ -651,6 +818,7 @@ pub fn install_stdlib_into(g: &Env) {
         }));
 
         // ---- janela (Stage 11.2; objeto opaco, ver janela.rs) ----
+        #[cfg(not(target_arch = "wasm32"))]
         crate::janela::install_janela_into(g);
 
         // aliases em inglês / nomes alternativos
@@ -691,8 +859,12 @@ fn bytes_aleatorios(n: usize) -> Vec<u8> {
         }
     }
     let mut estado: u64 = {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
-        nanos ^ ((std::process::id() as u64) << 32) ^ 0x9E3779B97F4A7C15
+        if cfg!(target_arch = "wasm32") {
+            0x9E3779B97F4A7C15 ^ (n as u64).wrapping_mul(0x2545F4914F6CDD1D)
+        } else {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0);
+            nanos ^ ((std::process::id() as u64) << 32) ^ 0x9E3779B97F4A7C15
+        }
     };
     if estado == 0 { estado = 0x2545F4914F6CDD1D; }
     let mut buf = Vec::with_capacity(n);
