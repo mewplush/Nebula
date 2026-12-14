@@ -10,6 +10,7 @@ import time
 import unicodedata
 from pathlib import Path
 
+
 from .config import DANGEROUS_BUILTINS, STATE
 from .errors import RTError, ValorError
 from .tokens import TT_IDENTIFIER, Token
@@ -275,22 +276,29 @@ class BuiltInFunction(BaseFunction):
 		value = exec_ctx.symbol_table.get('value')
 
 		if isinstance(value, Number):
-			return RTResult().success(value)
-		elif isinstance(value, (String, Boolean, Nulo)):
+			# trunca decimais (ex.: int(3.9) -> 3)
 			try:
 				return RTResult().success(Number(int(value.value)))
-			except ValueError:
+			except Exception:
+				return RTResult().success(Number(value.value))
+		elif isinstance(value, Nulo):
+			return RTResult().failure(ValorError(
+				self.pos_start, self.pos_end,
+				"conversão para número recebeu nulo: entrada() ficou sem linha para ler. O campo Entrada tem menos linhas do que o programa lê: confira quantas vezes o programa chama entrada() e preencha o campo Entrada",
+				exec_ctx
+			))
+		elif isinstance(value, (String, Boolean)):
+			try:
+				raw = str(value.value).strip()
+				if raw.lower() in ('verdadeiro', 'true'): return RTResult().success(Number(1))
+				if raw.lower() in ('falso', 'false', 'nulo', 'none', ''): return RTResult().success(Number(0))
+				return RTResult().success(Number(int(float(raw))))
+			except Exception:
 				return RTResult().failure(ValorError(
 					self.pos_start, self.pos_end,
 					f"'{value}' não pode ser convertido para número.",
 					exec_ctx
 				))
-		elif isinstance(value, (List, Dict, Tuple, Set)):
-			return RTResult().failure(ValorError(
-				self.pos_start, self.pos_end,
-				f"'{value}' não pode ser convertido para número.",
-				exec_ctx
-			))
 		else:
 			return RTResult().failure(ValorError(
 				self.pos_start, self.pos_end,
