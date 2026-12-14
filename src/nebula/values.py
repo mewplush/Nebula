@@ -50,17 +50,42 @@ class Value:
 	def get_comparison_ne(self, other):
 		return None, self.illegal_operation(other)
 
+	def _erro_comparacao(self, other):
+		def tipo(v):
+			if isinstance(v, Number):
+				return "número"
+			if isinstance(v, String):
+				return "string"
+			return type(v).__name__.lower()
+		a, b = tipo(self), tipo(other)
+		par = {type(self).__name__, type(other).__name__}
+		if par == {"String", "Number"}:
+			msg = f"Comparação inválida entre {a} e {b}: tipos diferentes não se comparam com <, >, <= ou >=. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de comparar"
+		else:
+			msg = f"Comparação inválida entre {a} e {b}: só números com números e textos com textos podem ser comparados com <, >, <= ou >="
+		if not other.pos_end:
+			other.pos_end = self.pos_end
+		return RTError(self.pos_start, other.pos_end, msg, self.context)
+
 	def get_comparison_lt(self, other):
-		return None, self.illegal_operation(other)
+		if isinstance(self, String) and isinstance(other, String):
+			return Boolean(int(self.value < other.value)).set_context(self.context), None
+		return None, self._erro_comparacao(other)
 
 	def get_comparison_gt(self, other):
-		return None, self.illegal_operation(other)
+		if isinstance(self, String) and isinstance(other, String):
+			return Boolean(int(self.value > other.value)).set_context(self.context), None
+		return None, self._erro_comparacao(other)
 
 	def get_comparison_lte(self, other):
-		return None, self.illegal_operation(other)
+		if isinstance(self, String) and isinstance(other, String):
+			return Boolean(int(self.value <= other.value)).set_context(self.context), None
+		return None, self._erro_comparacao(other)
 
 	def get_comparison_gte(self, other):
-		return None, self.illegal_operation(other)
+		if isinstance(self, String) and isinstance(other, String):
+			return Boolean(int(self.value >= other.value)).set_context(self.context), None
+		return None, self._erro_comparacao(other)
 
 	def anded_by(self, other):
 		return Boolean(int(self.is_true() and other.is_true())).set_context(self.context), None
@@ -205,7 +230,7 @@ class Number(Value):
 		elif isinstance(other, String):
 			return Boolean(int(str(self.value) in other.value)).set_context(self.context), None
 		return Boolean(0).set_context(self.context), None
-	
+
 	def copy(self):
 		copy = Number(self.value)
 		copy.set_pos(self.pos_start, self.pos_end)
@@ -690,7 +715,9 @@ class Class(BaseFunction):
 		instance.symbol_table = SymbolTable(self.symbol_table)
 		instance.symbol_table.set("esse", instance) 
 	
-		constructor = self.find_member("principal")
+		constructor = self.find_member("construtor")
+		if not isinstance(constructor, Function):
+			constructor = self.find_member("principal")
 		if isinstance(constructor, Function):
 			bound = constructor.copy()
 			bound.obj = instance
@@ -792,6 +819,7 @@ class Instance(Value):
 		'dived_by': 'dividir', 'mod_by': 'resto', 'powed_by': 'potência',
 		'get_comparison_lt': 'menor_que', 'get_comparison_gt': 'maior_que',
 		'get_comparison_lte': 'menor_ou_igual', 'get_comparison_gte': 'maior_ou_igual',
+		'toString': 'str',
 	}
 
 	def _same_instance(self, other):
@@ -825,6 +853,7 @@ class Instance(Value):
 	def get_comparison_gt(self, other): return self._call_operator('get_comparison_gt', other)
 	def get_comparison_lte(self, other): return self._call_operator('get_comparison_lte', other)
 	def get_comparison_gte(self, other): return self._call_operator('get_comparison_gte', other)
+	def toString(self): return self._call_operator('toString')
 
 	def get_comparison_eq(self, other):
 		method = self._bound_method('igual_a')
@@ -873,8 +902,10 @@ class SuperRef(Value):
 		return member
 
 	def execute(self, args):
-		# super(args) == chamar o construtor (`principal`) da superclasse
-		constructor = self.get('principal')
+		# super(args) == chamar o construtor da superclasse
+		constructor = self.get('construtor')
+		if constructor is None:
+			constructor = self.get('principal')
 		if constructor is None:
 			return RTResult().success(Number.null)
 		return constructor.execute(args)
