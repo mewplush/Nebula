@@ -304,14 +304,36 @@ fn eq_val_inner(a: &Value, b: &Value, depth: usize) -> bool {
     }
 }
 
+fn msg_cmp_invalida(l: &Value, r: &Value) -> String {
+    let (a, b) = (l.type_name_pt(), r.type_name_pt());
+    let mistura = (matches!(l, Value::Str(_)) && matches!(r, Value::Int(_) | Value::Float(_)))
+        || (matches!(r, Value::Str(_)) && matches!(l, Value::Int(_) | Value::Float(_)));
+    if mistura {
+        format!("Comparação inválida entre {a} e {b}: tipos diferentes não se comparam com <, >, <= ou >=. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de comparar")
+    } else {
+        format!("Comparação inválida entre {a} e {b}: só números com números e textos com textos podem ser comparados com <, >, <= ou >=")
+    }
+}
+fn msg_num_invalida(l: &Value, r: &Value) -> String {
+    let (a, b) = (l.type_name_pt(), r.type_name_pt());
+    let mistura = (matches!(l, Value::Str(_)) && matches!(r, Value::Int(_) | Value::Float(_)))
+        || (matches!(r, Value::Str(_)) && matches!(l, Value::Int(_) | Value::Float(_)));
+    if mistura {
+        format!("Operação numérica inválida entre {a} e {b}: os dois lados precisam ser números. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de operar")
+    } else {
+        format!("Operação numérica inválida entre {a} e {b}: os dois lados precisam ser números")
+    }
+}
 fn num_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->i64,ff:fn(f64,f64)->f64)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Int(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Float(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Float(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Float(ff(a,b as f64))), _=>Err(NebError::runtime("Operação numérica inválida",file,Some(pos))) }
+    let msg = msg_num_invalida(&l, &r);
+    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Int(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Float(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Float(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Float(ff(a,b as f64))), _=>Err(NebError::runtime(msg,file,Some(pos))) }
 }
 fn num_bin_int(l:Value,r:Value,pos:Pos,file:&str,f:fn(i64,i64)->Option<i64>)->IResult{
     match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero",file,Some(pos))), _=>Err(NebError::runtime("Operação inteira inválida",file,Some(pos))) }
 }
 fn cmp_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool,fs:fn(&str,&str)->bool)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(fs(&a,&b))), _=>Err(NebError::runtime("Comparação inválida",file,Some(pos))) }
+    let msg = msg_cmp_invalida(&l, &r);
+    match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Bool(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Bool(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Bool(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Bool(ff(a,b as f64))), (Value::Str(a),Value::Str(b))=>Ok(Value::Bool(fs(&a,&b))), _=>Err(NebError::runtime(msg,file,Some(pos))) }
 }
 pub(crate) fn as_int(v: Option<&Value>) -> Result<i64, String> { match v { Some(Value::Int(n))=>Ok(*n), _=>Err("esperava número inteiro".to_string()) } }
 pub(crate) fn a_str(args: &[Value], i: usize) -> Result<String, String> {
