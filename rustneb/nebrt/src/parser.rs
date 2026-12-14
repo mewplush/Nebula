@@ -790,7 +790,11 @@ impl Parser {
                         if matches!(self.peek(), TokKind::Comma) { self.advance(); continue; }
                         break;
                     }
-                    if !matches!(self.peek(), TokKind::RParen) { return Err(self.err("Esperava-se ')'")); }
+                    if !matches!(self.peek(), TokKind::RParen) {
+                        return Err(self.err(if matches!(self.peek(), TokKind::Ident(_) | TokKind::Str(_) | TokKind::InterpStr(_) | TokKind::Int(_) | TokKind::Float(_) | TokKind::LParen | TokKind::LBracket) {
+                            "Esperava-se ')' ou ',' entre os argumentos: faltou um operador (ex.: +) ou uma vírgula entre os valores"
+                        } else { "Esperava-se ')'" }));
+                    }
                     self.advance();
                     expr = Expr::Call { callee: Box::new(expr), args, pos: p };
                 }
@@ -803,7 +807,11 @@ impl Parser {
                     let p=self.peek_pos(); self.advance(); self.eat_newlines();
                     let idx = self.expr()?;
                     self.eat_newlines();
-                    if !matches!(self.peek(), TokKind::RBracket) { return Err(self.err("Esperava-se ']'")); }
+                    if !matches!(self.peek(), TokKind::RBracket) {
+                        return Err(self.err(if matches!(self.peek(), TokKind::Ident(_) | TokKind::Str(_) | TokKind::InterpStr(_) | TokKind::Int(_) | TokKind::Float(_) | TokKind::LParen | TokKind::LBracket) {
+                            "Esperava-se ']' aqui: feche o índice ou use um operador entre os valores"
+                        } else { "Esperava-se ']'" }));
+                    }
                     self.advance();
                     expr = Expr::Index { target: Box::new(expr), index: Box::new(idx), pos: p };
                 }
