@@ -718,7 +718,7 @@ class Parser:
 			if res.error: return res
 			return res.success(while_expr)
 	
-		elif tok.matches(TT_KEYWORD, 'função'):
+		elif tok.matches(TT_KEYWORD, 'função') or tok.matches(TT_KEYWORD, 'construtor'):
 			func_def = res.register(self.func_def())
 			if res.error: return res
 			return res.success(func_def)
@@ -749,6 +749,12 @@ class Parser:
 			return res.success(switch_expr)
 
 		elif tok.type == TT_LPAREN:
+			# lambda JS-style: () => expr  |  (a, b) => expr  |  (a, b) => { ... }
+			lambda_node = self._try_lambda()
+			if lambda_node is not None:
+				if lambda_node.error: return lambda_node
+				return lambda_node
+
 			pos_start = tok.pos_start.copy()
 			res.register_advancement()
 			self.advance()
@@ -757,6 +763,7 @@ class Parser:
 			if self.current_tok.type == TT_RPAREN:
 				res.register_advancement()
 				self.advance()
+				# () vazio depois de não ser lambda (sem =>) => tupla vazia
 				return res.success(TupleNode(elements, pos_start, self.current_tok.pos_end.copy()))
 
 			expr = res.register(self.expr())
@@ -791,7 +798,7 @@ class Parser:
 			else:
 				return res.failure(InvalidSyntaxError(
 					self.current_tok.pos_start, self.current_tok.pos_end,
-					"Esperava-se ')' ou ','"
+					"Esperava-se ')' ou ',': faltou um operador (ex.: +) ou uma vírgula entre os valores"
 				))
 		
 		elif tok.type == TT_LBRACKET:
@@ -811,6 +818,124 @@ class Parser:
 			"Syntaxe Inválida"
 		))
 	
+	def _try_lambda(self):
+		"""Tenta parsear uma lambda JS-style: (params) => expr  ou (params) => { stmts }.
+		Retorna ParseResult com FuncDefNode se for lambda, None se não for, ou ParseResult com erro."""
+		# mini-scan a partir do token atual '(' para decidir se é lambda
+		i = self.tok_idx
+		toks = self.tokens
+		j = i + 1  # after '('
+		if j < len(toks) and toks[j].type == TT_RPAREN:
+			j += 1
+		elif j < len(toks) and toks[j].type == TT_IDENTIFIER:
+			while True:
+				if j >= len(toks) or toks[j].type != TT_IDENTIFIER:
+					return None
+				j += 1
+				# skip optional type annotation : type
+				if j < len(toks) and toks[j].type == TT_COLON:
+					j += 1
+					while j < len(toks) and toks[j].type in (TT_IDENTIFIER, TT_KEYWORD):
+						j += 1
+						while j + 1 < len(toks) and toks[j].type == TT_DOT and toks[j+1].type == TT_IDENTIFIER:
+							j += 2
+						if j < len(toks) and toks[j].type == TT_LBRACKET:
+							depth2 = 0
+							while j < len(toks):
+								if toks[j].type == TT_LBRACKET: depth2 += 1
+								elif toks[j].type == TT_RBRACKET:
+									depth2 -= 1
+									j += 1
+									break
+								j += 1
+						if j < len(toks) and toks[j].matches(TT_KEYWORD, 'ou'):
+							j += 1
+							continue
+						break
+				# skip default value = expr
+				if j < len(toks) and toks[j].type == TT_EQ:
+					depth = 0
+					j += 1
+					while j < len(toks):
+						tt = toks[j].type
+						if tt in (TT_LPAREN, TT_LBRACKET, TT_LBRACE): depth += 1
+						elif tt in (TT_RPAREN, TT_RBRACKET, TT_RBRACE):
+							if depth == 0: break
+							depth -= 1
+						elif tt == TT_COMMA and depth == 0:
+							break
+						j += 1
+				if j < len(toks) and toks[j].type == TT_COMMA:
+					j += 1
+					continue
+				elif j < len(toks) and toks[j].type == TT_RPAREN:
+					j += 1
+					break
+				else:
+					return None
+		else:
+			return None
+
+		# só é lambda se vier '=>'
+		if j >= len(toks) or toks[j].type != TT_ARROW:
+			return None
+
+		# Parse real (consumindo tokens)
+		res = ParseResult()
+		pos_start = self.current_tok.pos_start.copy()
+		res.register_advancement()
+		self.advance()  # consume '('
+		arg_name_toks = []
+		arg_types = []
+		default_value_pairs = []
+		if self.current_tok.type != TT_RPAREN:
+			while True:
+				if self.current_tok.type != TT_IDENTIFIER:
+					return res.failure(InvalidSyntaxError(self.current_tok.pos_start, self.current_tok.pos_end, "Esperava-se identificador no parâmetro da lambda"))
+				tok = self.current_tok
+				arg_name_toks.append(tok)
+				self.advance(res)
+				arg_types.append(None)
+				if self.current_tok.type == TT_COLON:
+					self.advance(res)
+					arg_types[-1] = res.register(self.type_expr())
+					if res.error: return res
+				if self.current_tok.type == TT_EQ:
+					self.advance(res)
+					default_value_pairs.append((tok.value, res.register(self.expr())))
+					if res.error: return res
+				else:
+					default_value_pairs.append((None, None))
+				if self.current_tok.type == TT_COMMA:
+					self.advance(res)
+					continue
+				break
+		if self.current_tok.type != TT_RPAREN:
+			return res.failure(InvalidSyntaxError(self.current_tok.pos_start, self.current_tok.pos_end, "Esperava-se ')' na lambda"))
+		res.register_advancement(); self.advance()  # consume ')'
+		if self.current_tok.type != TT_ARROW:
+			return res.failure(InvalidSyntaxError(self.current_tok.pos_start, self.current_tok.pos_end, "Esperava-se '=>' na lambda"))
+		res.register_advancement(); self.advance()  # consume '=>'
+
+		# Corpo: { ... } (estilo JS) ou expressão única
+		if self.current_tok.type == TT_LBRACE:
+			res.register_advancement(); self.advance()  # consume '{'
+			while self.current_tok.type == TT_NEWLINE:
+				res.register_advancement(); self.advance()
+			if self.current_tok.type == TT_RBRACE:
+				body = ListNode([], self.current_tok.pos_start.copy(), self.current_tok.pos_start.copy())
+			else:
+				body = res.register(self.statements())
+				if res.error: return res
+			if self.current_tok.type != TT_RBRACE:
+				return res.failure(InvalidSyntaxError(self.current_tok.pos_start, self.current_tok.pos_end, "Esperava-se '}' para fechar o corpo da lambda"))
+			res.register_advancement(); self.advance()
+			return res.success(FuncDefNode(None, arg_name_toks, body, False, False, default_vals=default_value_pairs, arg_types=arg_types, return_type=None))
+		else:
+			node_to_return = res.register(self.expr())
+			if res.error: return res
+			return res.success(FuncDefNode(None, arg_name_toks, node_to_return, True, False, default_vals=default_value_pairs, arg_types=arg_types, return_type=None))
+
 	def list_expr(self):
 		res = ParseResult()
 		element_nodes = []
@@ -1171,12 +1296,15 @@ class Parser:
 
 	def func_def(self):
 		res = ParseResult()
-		if not self.current_tok.matches(TT_KEYWORD, 'função'):
+		# aceita 'função' (forma antiga) ou 'construtor' (nova)
+		is_constructor = self.current_tok.matches(TT_KEYWORD, 'construtor')
+		if not (self.current_tok.matches(TT_KEYWORD, 'função') or is_constructor):
 			return res.failure(InvalidSyntaxError(
 				self.current_tok.pos_start, self.current_tok.pos_end,
-				'Esperava-se "função"'
+				'Esperava-se "função" ou "construtor"'
 			))
-		
+
+		kw_tok = self.current_tok
 		self.advance(res)
 		is_private = False
 
@@ -1184,15 +1312,20 @@ class Parser:
 			self.advance(res)
 			is_private = True
 
-		if self.current_tok.type == TT_IDENTIFIER:
-			var_name_tok = self.current_tok
-			self.advance(res)
-			if not self.current_tok.matches(TT_KEYWORD, 'usando'):
+		if is_constructor:
+			# construtor (a, b) ... fim
+			var_name_tok = Token(TT_IDENTIFIER, 'construtor', kw_tok.pos_start, kw_tok.pos_end)
+			if self.current_tok.type != TT_LPAREN:
 				return res.failure(InvalidSyntaxError(
 					self.current_tok.pos_start, self.current_tok.pos_end,
-					"Esperava-se 'usando'"
+					"Esperava-se '(' após 'construtor'"
 				))
+		elif self.current_tok.type == TT_IDENTIFIER:
+			var_name_tok = self.current_tok
 			self.advance(res)
+			# aceita 'usando' (antigo) ou diretamente '(' (novo estilo)
+			if self.current_tok.matches(TT_KEYWORD, 'usando'):
+				self.advance(res)
 			if self.current_tok.type != TT_LPAREN:
 				return res.failure(InvalidSyntaxError(
 					self.current_tok.pos_start, self.current_tok.pos_end,
@@ -1576,7 +1709,7 @@ class Parser:
 					if self.current_tok.type != TT_RPAREN:
 						return res.failure(InvalidSyntaxError(
 							self.current_tok.pos_start, self.current_tok.pos_end,
-							"Esperava-se ')' ou ','"
+							"Esperava-se ')' ou ',': faltou um operador (ex.: +) ou uma vírgula entre os valores"
 						))
 					res.register_advancement()
 					self.advance()
