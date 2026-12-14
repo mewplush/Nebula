@@ -26,23 +26,67 @@ class Value:
 		self.context = context
 		return self
 
+	def _erro_operacao(self, simbolo, other):
+		def tipo(v):
+			if isinstance(v, Number):
+				return "número"
+			if isinstance(v, String):
+				return "string"
+			if isinstance(v, List):
+				return "lista"
+			if isinstance(v, Dict):
+				return "dicionário"
+			if isinstance(v, Nulo):
+				return "nulo"
+			if isinstance(v, Boolean):
+				return "booleano"
+			return type(v).__name__.lower()
+		a, b = tipo(self), tipo(other)
+		msg = f"Operação '{simbolo}' inválida entre {a} e {b}: tipos incompatíveis para este operador"
+		if isinstance(self, (List, Dict)) or isinstance(other, (List, Dict)):
+			msg += ". Se um lado é a lista inteira e você está num laço para cada, opere sobre a variável do laço (ex.: l), não sobre a lista"
+		if isinstance(self, Nulo) or isinstance(other, Nulo):
+			msg += ". Se um lado é nulo, ele pode vir de entrada() sem linha para ler: preencha o campo Entrada com mais linhas"
+		if not other.pos_end:
+			other.pos_end = self.pos_end
+		return RTError(self.pos_start, other.pos_end, msg, self.context)
+
 	def added_to(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_operacao('+', other)
 
 	def subbed_by(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_operacao('-', other)
 
 	def multed_by(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_operacao('*', other)
 
 	def dived_by(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_operacao('/', other)
 
 	def powed_by(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_operacao('^', other)
+
+	def _erro_resto(self, other):
+		def tipo(v):
+			if isinstance(v, Number):
+				return "número"
+			if isinstance(v, String):
+				return "string"
+			if isinstance(v, List):
+				return "lista"
+			if isinstance(v, Dict):
+				return "dicionário"
+			return type(v).__name__.lower()
+		a, b = tipo(self), tipo(other)
+		msg = f"Operação inteira inválida entre {a} e {b}: o resto (%) só aceita números inteiros dos dois lados"
+		if isinstance(self, (List, Dict)) or isinstance(other, (List, Dict)):
+			msg += ". Se um lado é a lista inteira e você está num laço para cada, teste a variável do laço (ex.: l % 2 == 0), não a lista"
+		if not other.pos_end:
+			other.pos_end = self.pos_end
+		return RTError(self.pos_start, other.pos_end, msg, self.context)
 
 	def mod_by(self, other):
-		return None, self.illegal_operation(other)
+		return None, self._erro_resto(other)
 
 	def get_comparison_eq(self, other):
 		return None, self.illegal_operation(other)

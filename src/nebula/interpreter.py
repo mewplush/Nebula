@@ -168,6 +168,8 @@ class Interpreter:
 			suggestion = suggest_name(var_name, context.symbol_table)
 			if suggestion:
 				message += f". Você quis dizer '{suggestion}'?"
+			else:
+				message += f": declare a variável antes de usar (ex.: declarar {var_name} = ...)"
 			return res.failure(RTError(
 				node.pos_start, node.pos_end,
 				message,
@@ -396,11 +398,17 @@ class Interpreter:
 					break
 			if not found:
 				obj.elements.append((String(attr_name), value))
+			# dicionários são copiados ao acessar; grava de volta na variável para a mutação persistir
+			if isinstance(node.obj_node, VarAccessNode):
+				context.symbol_table.set(node.obj_node.var_name_tok.value, obj)
 			return res.success(value)
 		else:
 			obj.properties[attr_name] = value
+			if isinstance(node.obj_node, VarAccessNode):
+				context.symbol_table.set(node.obj_node.var_name_tok.value, obj)
 			return res.success(value)
 	
+
 	def visit_ArrayAccessNode(self, node, context):
 		res = RTResult()
 		
@@ -410,26 +418,30 @@ class Interpreter:
 		index = res.register(self.visit(node.index_node, context))
 		if res.error: return res
 		
-		if isinstance(obj, List):
+		if isinstance(obj, (List, Tuple, Set)):
 			try:
-				value = (obj.elements[int(index.value)])
-
+				value = obj.elements[int(index.value)]
 				if isinstance(value, str):
 					return res.success(String(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-				elif isinstance(value, int) or isinstance(value, float):
+				elif isinstance(value, (int, float)):
 					return res.success(Number(value).set_context(context).set_pos(node.pos_start, node.pos_end))
 				elif isinstance(value, list):
-					for i in value:
-						if len(i) < 2:
-							return res.success(List(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-						else:
-							return res.success(Dict(value).set_context(context).set_pos(node.pos_start, node.pos_end))
+					return res.success(List(value).set_context(context).set_pos(node.pos_start, node.pos_end))
 				else:
 					return res.success(value.copy())
-			except:
+			except Exception:
 				return res.failure(RTError(
 					node.pos_start, node.pos_end,
-					f"Index {index} não existe",
+					f"Índice {index} fora do intervalo",
+					context
+				))
+		elif isinstance(obj, String):
+			try:
+				return res.success(String(obj.value[int(index.value)]).set_context(context).set_pos(node.pos_start, node.pos_end))
+			except Exception:
+				return res.failure(RTError(
+					node.pos_start, node.pos_end,
+					f"Índice {index} fora do intervalo",
 					context
 				))
 		elif isinstance(obj, Dict):
@@ -441,35 +453,47 @@ class Interpreter:
 				f"Chave '{index}' não encontrada",
 				context
 			))
-		elif isinstance(obj, Set):
-			try:
-				value = (obj.elements[int(index.value)])
-
-				if isinstance(value, str):
-					return res.success(String(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-				elif isinstance(value, int) or isinstance(value, float):
-					return res.success(Number(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-				elif isinstance(value, list):
-					for i in value:
-						if len(i) < 2:
-							return res.success(List(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-						else:
-							return res.success(Dict(value).set_context(context).set_pos(node.pos_start, node.pos_end))
-				else:
-					return res.success(value.copy())
-			except:
-				return res.failure(RTError(
-					node.pos_start, node.pos_end,
-					f"Index {index} não existe",
-					context
-				))
 		
 		return res.failure(RTError(
 			node.pos_start, node.pos_end,
-			"Acesso usando [index] somente disponível para listas",
+			"Acesso por índice não é suportado para este tipo",
 			context
 		))
-	
+
+	def visit_ArrayAssignNode(self, node, context):
+		res = RTResult()
+		obj = res.register(self.visit(node.obj_node, context))
+		if res.error: return res
+		index = res.register(self.visit(node.index_node, context))
+		if res.error: return res
+		value = res.register(self.visit(node.value_node, context))
+		if res.error: return res
+
+		if isinstance(obj, List):
+			try:
+				obj.elements[int(index.value)] = value
+				return res.success(value)
+			except Exception:
+				return res.failure(RTError(
+					node.pos_start, node.pos_end,
+					f"Índice {index} fora do intervalo",
+					context
+				))
+		elif isinstance(obj, Dict):
+			for i, (k, v) in enumerate(obj.elements):
+				if k.value == index.value:
+					obj.elements[i] = (k, value)
+					return res.success(value)
+			key = index if isinstance(index, String) else String(str(index.value))
+			obj.elements.append((key, value))
+			return res.success(value)
+
+		return res.failure(RTError(
+			node.pos_start, node.pos_end,
+			"Atribuição por índice não é suportada para este tipo",
+			context
+		))
+
 	def visit_SwitchNode(self, node, context):
 		res = RTResult()
 		
