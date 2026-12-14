@@ -120,11 +120,12 @@ impl Interpreter {
             }
             Stmt::IndexAssign { target, index, value, pos } => {
                 let t = self.eval(target, env)?; let idx = self.eval(index, env)?; let v = self.eval(value, env)?;
+                let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
                 match (t, idx) {
                     (Value::List(list), Value::Int(i)) => {
                         let mut l = list.borrow_mut();
                         let ix = if i<0 { (l.len() as i64 + i) as usize } else { i as usize };
-                        if ix >= l.len() { return Err(FlowError::Err(NebError::runtime("Índice fora do intervalo", &self.file, Some(*pos)))); }
+                        if ix >= l.len() { return Err(FlowError::Err(NebError::runtime(if l.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", l.len(), l.len() as i64 - 1) }, &self.file, Some(*pos)))); }
                         l[ix] = v; Ok(())
                     }
                     (Value::Dict(dict), key) => {
@@ -132,7 +133,7 @@ impl Interpreter {
                             .map_err(|m| FlowError::Err(NebError::runtime(m, &self.file, Some(*pos))))?;
                         Ok(())
                     }
-                    _ => Err(FlowError::Err(NebError::runtime("Atribuição por índice inválida", &self.file, Some(*pos))))
+                    _ => Err(FlowError::Err(NebError::runtime(format!("Atribuição por índice inválida: não dá para atribuir em {ta} com índice {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), &self.file, Some(*pos))))
                 }
             }
             Stmt::If { cond, then_body, else_body, .. } => {
@@ -313,7 +314,7 @@ impl Interpreter {
             Expr::Bool(b,_) => Ok(Value::Bool(*b)),
             Expr::Nulo(_) => Ok(Value::Null),
             Expr::Error { pos, .. } => Err(NebError::syntax("Expressão inválida", &self.file, Some(*pos))),
-            Expr::Var(name, pos) => env.get(name).ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido", name), &self.file, Some(*pos))),
+            Expr::Var(name, pos) => env.get(name).ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido: declare a variável antes de usar (ex.: declarar {} = ...)", name, name), &self.file, Some(*pos))),
             Expr::Super(pos) => {
                 let inst = env.get("esse").or_else(|| env.get("self"));
                 match inst {
@@ -391,24 +392,25 @@ impl Interpreter {
             }
             Expr::Index { target, index, pos } => {
                 let t = self.eval(target, env)?; let idx = self.eval(index, env)?;
+                let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
                 match (t, idx) {
                     (Value::List(l), Value::Int(i)) => {
                         let list=l.borrow(); let ix = if i<0 { (list.len() as i64 + i) as usize } else { i as usize };
-                        list.get(ix).cloned().ok_or_else(|| NebError::runtime("Índice fora do intervalo", &self.file, Some(*pos)))
+                        list.get(ix).cloned().ok_or_else(|| NebError::runtime(if list.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", list.len(), list.len() as i64 - 1) }, &self.file, Some(*pos)))
                     }
                     (Value::Str(s), Value::Int(i)) => {
                         let chars: Vec<char>=s.chars().collect(); let ix = if i<0 { (chars.len() as i64 + i) as usize } else { i as usize };
-                        chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| NebError::runtime("Índice fora do intervalo", &self.file, Some(*pos)))
+                        chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| NebError::runtime(if chars.is_empty() { "Índice fora do intervalo: o texto está vazio".to_string() } else { format!("Índice {i} fora do intervalo: o texto tem {} caracteres (índices válidos de 0 a {})", chars.len(), chars.len() as i64 - 1) }, &self.file, Some(*pos)))
                     }
                     (Value::Dict(d), key) => {
                         let dict = d.borrow();
                         match dict.get(&key) {
                             Ok(Some(v)) => Ok(v),
-                            Ok(None) => Err(NebError::runtime(format!("Chave '{}' não encontrada", key), &self.file, Some(*pos))),
+                            Ok(None) => Err(NebError::runtime(format!("Chave '{}' não encontrada neste dicionário: confira a grafia da chave", key), &self.file, Some(*pos))),
                             Err(m) => Err(NebError::runtime(m, &self.file, Some(*pos))),
                         }
                     }
-                    _ => Err(NebError::runtime("Índice inválido", &self.file, Some(*pos)))
+                    _ => Err(NebError::runtime(format!("Índice inválido: não dá para indexar {ta} com {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), &self.file, Some(*pos)))
                 }
             }
             Expr::Lambda { params, defaults, param_types, body, .. } => {

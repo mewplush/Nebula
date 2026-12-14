@@ -1,4 +1,4 @@
-Erro em Tempo de Execução: Operação numérica inválida
+Erro em Tempo de Execução: Operação numérica inválida entre string e número: os dois lados precisam ser números. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de operar
   Arquivo tests/test_type_error.neb, linha 1, coluna 11
   falar("a" - 1)
             ^

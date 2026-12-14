@@ -1,4 +1,4 @@
-Erro em Tempo de Execução: Chave 'zzz' não encontrada
+Erro em Tempo de Execução: Chave 'zzz' não encontrada neste dicionário: confira a grafia da chave
   Arquivo tests/test_dict_missing_key.neb, linha 2, coluna 8
   falar(d["zzz"])
          ^

@@ -575,7 +575,7 @@ pub fn install_stdlib_into(g: &Env) {
             let idx = if args.len() < 2 { items.len() - 1 } else {
                 let i = a_int(&args, 1)?; let n = items.len() as i64;
                 let ix = if i < 0 { i + n } else { i };
-                if ix < 0 || ix >= n { return Err(NativeError::Msg("Índice fora do intervalo".to_string())); }
+                if ix < 0 || ix >= n { return Err(NativeError::Msg(format!("Índice {i} fora do intervalo: a lista tem {n} itens (índices válidos de 0 a {})", n - 1))); }
                 ix as usize
             };
             Ok(items.remove(idx))

@@ -1991,7 +1991,7 @@ extern "C" fn h_load_global(ctx: i64, frame: i64, name_idx: i64, dst_reg: i64, l
     };
     match v {
         Some(v) => { set_reg(owner, dst_reg as usize, v); 0 }
-        None => { let f = cur_file(interp, owner); error_parts_here("Erro de Nome", format!("Nome '{}' não está definido", name), &f, Pos::new(line as usize, col as usize)) },
+        None => { let f = cur_file(interp, owner); error_parts_here("Erro de Nome", format!("Nome '{}' não está definido: declare a variável antes de usar (ex.: declarar {} = ...)", name, name), &f, Pos::new(line as usize, col as usize)) },
     }
 }
 

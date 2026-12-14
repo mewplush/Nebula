@@ -11,6 +11,9 @@ use crate::value::*;
 pub type IResult = Result<Value, NebError>;
 
 pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IResult {
+        let (ta, tb) = (l.type_name_pt().to_string(), r.type_name_pt().to_string());
+        let tem_colecao = matches!(l, Value::List(_) | Value::Dict(_)) || matches!(r, Value::List(_) | Value::Dict(_));
+        let tem_nulo = matches!(l, Value::Null) || matches!(r, Value::Null);
         match op {
             BinOp::Add => match (l,r) {
                 (Value::Int(a),Value::Int(b))=>a.checked_add(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos))),
@@ -21,7 +24,7 @@ pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IRes
                 (Value::Str(a),b)=>Ok(Value::Str(format!("{}{}",a,stringify(&b)))),
                 (a,Value::Str(b))=>Ok(Value::Str(format!("{}{}",stringify(&a),b))),
                 (Value::List(a),Value::List(b))=>{ let mut v=a.borrow().clone(); v.extend(b.borrow().clone()); Ok(Value::List(Rc::new(RefCell::new(v)))) }
-                _=>Err(NebError::runtime("Operação '+' inválida", file, Some(pos)))
+                _=>Err(NebError::runtime(msg_op_invalida("+", &ta, &tb, tem_colecao, tem_nulo), file, Some(pos)))
             },
             BinOp::Sub => match (l,r) {
                 (Value::Int(a),Value::Int(b))=>a.checked_sub(b).map(Value::Int).ok_or_else(|| NebError::runtime("Estouro de inteiro", file, Some(pos))),
@@ -33,14 +36,14 @@ pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IRes
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float(a as f64 * b)),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a * b as f64)),
                 (Value::Str(s),Value::Int(n))=>Ok(Value::Str(s.repeat(n.max(0) as usize))),
-                _=>Err(NebError::runtime("Operação '*' inválida", file, Some(pos)))
+                _=>Err(NebError::runtime(msg_op_invalida("*", &ta, &tb, tem_colecao, tem_nulo), file, Some(pos)))
             },
             BinOp::Div => match (l,r) {
                 (Value::Int(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a as f64 / b as f64)) },
                 (Value::Float(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a/b)) },
                 (Value::Int(a),Value::Float(b))=> if b==0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a as f64 / b)) },
                 (Value::Float(a),Value::Int(b))=> if b==0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a / b as f64)) },
-                _=>Err(NebError::runtime("Operação '/' inválida", file, Some(pos)))
+                _=>Err(NebError::runtime(msg_op_invalida("/", &ta, &tb, tem_colecao, tem_nulo), file, Some(pos)))
             },
             BinOp::Mod => match (l, r) {
                 (Value::Float(a), Value::Float(b)) => if b == 0.0 { Err(NebError::runtime("Divisão por zero", file, Some(pos))) } else { Ok(Value::Float(a % b)) },
@@ -55,7 +58,7 @@ pub fn binop_values(op: BinOp, l: Value, r: Value, pos: Pos, file: &str) -> IRes
                 (Value::Float(a),Value::Float(b))=>Ok(Value::Float(a.powf(b))),
                 (Value::Int(a),Value::Float(b))=>Ok(Value::Float((a as f64).powf(b))),
                 (Value::Float(a),Value::Int(b))=>Ok(Value::Float(a.powf(b as f64))),
-                _=>Err(NebError::runtime("Operação '^' inválida", file, Some(pos)))
+                _=>Err(NebError::runtime(msg_op_invalida("^", &ta, &tb, tem_colecao, tem_nulo), file, Some(pos)))
             },
             BinOp::Eq => Ok(Value::Bool(eq_val(&l,&r))),
             BinOp::Ne => Ok(Value::Bool(!eq_val(&l,&r))),
@@ -158,7 +161,7 @@ pub fn member_get_value(target: Value, name: &str, pos: Pos, file: &str) -> IRes
                         let idx = if args.is_empty() { items.len() - 1 } else {
                             let i = a_int(&args, 0)?; let n = items.len() as i64;
                             let ix = if i < 0 { i + n } else { i };
-                            if ix < 0 || ix >= n { return Err(NativeError::Msg("Índice fora do intervalo".to_string())); }
+                            if ix < 0 || ix >= n { return Err(NativeError::Msg(format!("Índice {i} fora do intervalo: a lista tem {n} itens (índices válidos de 0 a {})", n - 1))); }
                             ix as usize
                         };
                         Ok(items.remove(idx))
@@ -308,28 +311,62 @@ fn msg_cmp_invalida(l: &Value, r: &Value) -> String {
     let (a, b) = (l.type_name_pt(), r.type_name_pt());
     let mistura = (matches!(l, Value::Str(_)) && matches!(r, Value::Int(_) | Value::Float(_)))
         || (matches!(r, Value::Str(_)) && matches!(l, Value::Int(_) | Value::Float(_)));
-    if mistura {
+    let mut msg = if mistura {
         format!("Comparação inválida entre {a} e {b}: tipos diferentes não se comparam com <, >, <= ou >=. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de comparar")
     } else {
         format!("Comparação inválida entre {a} e {b}: só números com números e textos com textos podem ser comparados com <, >, <= ou >=")
+    };
+    if matches!(l, Value::Null) || matches!(r, Value::Null) {
+        msg += ". Se um lado é nulo, ele pode vir de entrada() sem linha para ler: preencha o campo Entrada com mais linhas";
     }
+    msg
 }
 fn msg_num_invalida(l: &Value, r: &Value) -> String {
     let (a, b) = (l.type_name_pt(), r.type_name_pt());
     let mistura = (matches!(l, Value::Str(_)) && matches!(r, Value::Int(_) | Value::Float(_)))
         || (matches!(r, Value::Str(_)) && matches!(l, Value::Int(_) | Value::Float(_)));
-    if mistura {
+    let colecao = matches!(l, Value::List(_) | Value::Dict(_)) || matches!(r, Value::List(_) | Value::Dict(_));
+    let mut msg = if mistura {
         format!("Operação numérica inválida entre {a} e {b}: os dois lados precisam ser números. Se um lado veio de entrada(), ele é texto: use inteiro(...) ou real(...) para converter antes de operar")
     } else {
         format!("Operação numérica inválida entre {a} e {b}: os dois lados precisam ser números")
+    };
+    if colecao {
+        msg += ". Se um lado é a lista inteira e você está num laço para cada, opere sobre a variável do laço (ex.: l), não sobre a lista";
     }
+    if matches!(l, Value::Null) || matches!(r, Value::Null) {
+        msg += ". Se um lado é nulo, ele pode vir de entrada() sem linha para ler: preencha o campo Entrada com mais linhas";
+    }
+    msg
+}
+fn msg_op_invalida(simbolo: &str, a: &str, b: &str, tem_colecao: bool, tem_nulo: bool) -> String {
+    let mut msg = format!("Operação '{simbolo}' inválida entre {a} e {b}: tipos incompatíveis para este operador");
+    if tem_colecao {
+        msg += ". Se um lado é a lista inteira e você está num laço para cada, opere sobre a variável do laço (ex.: l), não sobre a lista";
+    }
+    if tem_nulo {
+        msg += ". Se um lado é nulo, ele pode vir de entrada() sem linha para ler: preencha o campo Entrada com mais linhas";
+    }
+    msg
+}
+fn msg_resto_invalido(l: &Value, r: &Value) -> String {
+    let (a, b) = (l.type_name_pt(), r.type_name_pt());
+    let mut msg = format!("Operação inteira inválida entre {a} e {b}: o resto (%) só aceita números inteiros dos dois lados");
+    if matches!(l, Value::List(_) | Value::Dict(_)) || matches!(r, Value::List(_) | Value::Dict(_)) {
+        msg += ". Se um lado é a lista inteira e você está num laço para cada, teste a variável do laço (ex.: l % 2 == 0), não a lista";
+    }
+    if matches!(l, Value::Null) || matches!(r, Value::Null) {
+        msg += ". Se um lado é nulo, ele pode vir de entrada() sem linha para ler: preencha o campo Entrada com mais linhas";
+    }
+    msg
 }
 fn num_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->i64,ff:fn(f64,f64)->f64)->IResult{
     let msg = msg_num_invalida(&l, &r);
     match (l,r){ (Value::Int(a),Value::Int(b))=>Ok(Value::Int(fi(a,b))), (Value::Float(a),Value::Float(b))=>Ok(Value::Float(ff(a,b))), (Value::Int(a),Value::Float(b))=>Ok(Value::Float(ff(a as f64,b))), (Value::Float(a),Value::Int(b))=>Ok(Value::Float(ff(a,b as f64))), _=>Err(NebError::runtime(msg,file,Some(pos))) }
 }
 fn num_bin_int(l:Value,r:Value,pos:Pos,file:&str,f:fn(i64,i64)->Option<i64>)->IResult{
-    match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero",file,Some(pos))), _=>Err(NebError::runtime("Operação inteira inválida",file,Some(pos))) }
+    let msg = msg_resto_invalido(&l, &r);
+    match (l,r){ (Value::Int(a),Value::Int(b))=> f(a,b).map(Value::Int).ok_or_else(|| NebError::runtime("Divisão por zero",file,Some(pos))), _=>Err(NebError::runtime(msg,file,Some(pos))) }
 }
 fn cmp_bin(l:Value,r:Value,pos:Pos,file:&str,fi:fn(i64,i64)->bool,ff:fn(f64,f64)->bool,fs:fn(&str,&str)->bool)->IResult{
     let msg = msg_cmp_invalida(&l, &r);

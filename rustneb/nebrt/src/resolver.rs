@@ -178,7 +178,7 @@ impl Resolver {
         }
         match best {
             Some((_, cand)) => NebError::name_err(format!("Nome '{}' não está definido. Você quis dizer '{}'?", name, cand), &self.file, Some(pos)),
-            None => NebError::name_err(format!("Nome '{}' não está definido", name), &self.file, Some(pos)),
+            None => NebError::name_err(format!("Nome '{}' não está definido: declare a variável antes de usar (ex.: declarar {} = ...)", name, name), &self.file, Some(pos)),
         }
     }
     fn cur_ctx(&self) -> usize { self.ctxs.len() - 1 }

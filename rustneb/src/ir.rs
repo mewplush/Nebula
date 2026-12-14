@@ -1380,7 +1380,7 @@ impl IRInterp {
                     Some(v) => Some(v.clone()),
                     None => fr.globals.borrow().vars.get(name).cloned(),
                 };
-                let v = v.ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido", name), &file, Some(*pos)))?;
+                let v = v.ok_or_else(|| NebError::name_err(format!("Nome '{}' não está definido: declare a variável antes de usar (ex.: declarar {} = ...)", name, name), &file, Some(*pos)))?;
                 fr.set(*dst, v);
             }
             Instr::StoreGlobal { name, src, pos } => {
@@ -1453,25 +1453,26 @@ impl IRInterp {
             }
             Instr::IndexGet { dst, target, index, pos } => {
                 let t = fr.get(*target); let idx = fr.get(*index);
+                let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
                 let v = match (t, idx) {
                     (Value::List(l), Value::Int(i)) => {
                         let list = l.borrow();
                         let ix = if i < 0 { (list.len() as i64 + i) as usize } else { i as usize };
-                        list.get(ix).cloned().ok_or_else(|| NebError::runtime("Índice fora do intervalo", &file, Some(*pos)))?
+                        list.get(ix).cloned().ok_or_else(|| NebError::runtime(if list.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", list.len(), list.len() as i64 - 1) }, &file, Some(*pos)))?
                     }
                     (Value::Str(s), Value::Int(i)) => {
                         let chars: Vec<char> = s.chars().collect();
                         let ix = if i < 0 { (chars.len() as i64 + i) as usize } else { i as usize };
-                        chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| NebError::runtime("Índice fora do intervalo", &file, Some(*pos)))?
+                        chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| NebError::runtime(if chars.is_empty() { "Índice fora do intervalo: o texto está vazio".to_string() } else { format!("Índice {i} fora do intervalo: o texto tem {} caracteres (índices válidos de 0 a {})", chars.len(), chars.len() as i64 - 1) }, &file, Some(*pos)))?
                     }
                     (Value::Dict(d), key) => {
                         match d.borrow().get(&key) {
                             Ok(Some(v)) => v,
-                            Ok(None) => return Err(NebError::runtime(format!("Chave '{}' não encontrada", key), &file, Some(*pos))),
+                            Ok(None) => return Err(NebError::runtime(format!("Chave '{}' não encontrada neste dicionário: confira a grafia da chave", key), &file, Some(*pos))),
                             Err(m) => return Err(NebError::runtime(m, &file, Some(*pos))),
                         }
                     }
-                    _ => return Err(NebError::runtime("Índice inválido", &file, Some(*pos))),
+                    _ => return Err(NebError::runtime(format!("Índice inválido: não dá para indexar {ta} com {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), &file, Some(*pos))),
                 };
                 fr.set(*dst, v);
             }
@@ -1493,18 +1494,19 @@ impl IRInterp {
             }
             Instr::IndexSet { target, index, src, pos } => {
                 let t = fr.get(*target); let idx = fr.get(*index); let v = fr.get(*src);
+                let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
                 match (t, idx) {
                     (Value::List(list), Value::Int(i)) => {
                         let mut l = list.borrow_mut();
                         let ix = if i < 0 { (l.len() as i64 + i) as usize } else { i as usize };
-                        if ix >= l.len() { return Err(NebError::runtime("Índice fora do intervalo", &file, Some(*pos))); }
+                        if ix >= l.len() { return Err(NebError::runtime(if l.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", l.len(), l.len() as i64 - 1) }, &file, Some(*pos))); }
                         l[ix] = v;
                     }
                     (Value::Dict(dict), key) => {
                         dict.borrow_mut().set(key, v)
                             .map_err(|m| NebError::runtime(m, &file, Some(*pos)))?;
                     }
-                    _ => return Err(NebError::runtime("Atribuição por índice inválida", &file, Some(*pos))),
+                    _ => return Err(NebError::runtime(format!("Atribuição por índice inválida: não dá para atribuir em {ta} com índice {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), &file, Some(*pos))),
                 }
             }
             Instr::MakeList { dst, items } => {

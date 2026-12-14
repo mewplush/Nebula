@@ -1,4 +1,4 @@
-Erro em Tempo de Execução: Índice fora do intervalo
+Erro em Tempo de Execução: Índice 5 fora do intervalo: a lista tem 2 itens (índices válidos de 0 a 1)
   Arquivo tests/test_index_out_of_bounds.neb, linha 2, coluna 8
   falar(l[5])
          ^

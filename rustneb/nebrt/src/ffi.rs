@@ -380,24 +380,25 @@ pub unsafe extern "C" fn rt_index_get(target: *const TValue, index: *const TValu
     // SAFETY: invariantes 1 e 2.
     let (t, idx) = unsafe { (value_from(&*target), value_from(&*index)) };
     let pos = cur_pos();
+    let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
     let r: Result<Value, NebError> = (|| {
         match (t, idx) {
             (Value::List(l), Value::Int(i)) => {
                 let list = l.borrow();
                 let ix = if i < 0 { (list.len() as i64 + i) as usize } else { i as usize };
-                list.get(ix).cloned().ok_or_else(|| with_file(|f| NebError::runtime("Índice fora do intervalo", f, Some(pos))))
+                list.get(ix).cloned().ok_or_else(|| with_file(|f| NebError::runtime(if list.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", list.len(), list.len() as i64 - 1) }, f, Some(pos))))
             }
             (Value::Str(s), Value::Int(i)) => {
                 let chars: Vec<char> = s.chars().collect();
                 let ix = if i < 0 { (chars.len() as i64 + i) as usize } else { i as usize };
-                chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| with_file(|f| NebError::runtime("Índice fora do intervalo", f, Some(pos))))
+                chars.get(ix).map(|c| Value::Str(c.to_string())).ok_or_else(|| with_file(|f| NebError::runtime(if chars.is_empty() { "Índice fora do intervalo: o texto está vazio".to_string() } else { format!("Índice {i} fora do intervalo: o texto tem {} caracteres (índices válidos de 0 a {})", chars.len(), chars.len() as i64 - 1) }, f, Some(pos))))
             }
             (Value::Dict(d), key) => match d.borrow().get(&key) {
                 Ok(Some(v)) => Ok(v),
-                Ok(None) => with_file(|f| Err(NebError::runtime(format!("Chave '{}' não encontrada", key), f, Some(pos)))),
+                Ok(None) => with_file(|f| Err(NebError::runtime(format!("Chave '{}' não encontrada neste dicionário: confira a grafia da chave", key), f, Some(pos)))),
                 Err(m) => with_file(|f| Err(NebError::runtime(m, f, Some(pos)))),
             },
-            _ => with_file(|f| Err(NebError::runtime("Índice inválido", f, Some(pos)))),
+            _ => with_file(|f| Err(NebError::runtime(format!("Índice inválido: não dá para indexar {ta} com {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), f, Some(pos)))),
         }
     })();
     match r { Ok(v) => write_out(out, v), Err(e) => err(e) }
@@ -411,18 +412,19 @@ pub unsafe extern "C" fn rt_index_set(target: *const TValue, index: *const TValu
     // mutar o clone superficial do valor é visível através da caixa original.
     let (t, idx, v) = unsafe { (value_from(&*target), value_from(&*index), value_from(&*value)) };
     let pos = cur_pos();
+    let (ta, tb) = (t.type_name_pt().to_string(), idx.type_name_pt().to_string());
     let r: Result<(), NebError> = (|| {
         match (t, idx) {
             (Value::List(list), Value::Int(i)) => {
                 let mut l = list.borrow_mut();
                 let ix = if i < 0 { (l.len() as i64 + i) as usize } else { i as usize };
-                if ix >= l.len() { return with_file(|f| Err(NebError::runtime("Índice fora do intervalo", f, Some(pos)))); }
+                if ix >= l.len() { return with_file(|f| Err(NebError::runtime(if l.is_empty() { "Índice fora do intervalo: a lista está vazia".to_string() } else { format!("Índice {i} fora do intervalo: a lista tem {} itens (índices válidos de 0 a {})", l.len(), l.len() as i64 - 1) }, f, Some(pos)))); }
                 l[ix] = v;
                 Ok(())
             }
             (Value::Dict(dict), key) => dict.borrow_mut().set(key, v)
                 .map_err(|m| with_file(|f| NebError::runtime(m, f, Some(pos)))),
-            _ => with_file(|f| Err(NebError::runtime("Atribuição por índice inválida", f, Some(pos)))),
+            _ => with_file(|f| Err(NebError::runtime(format!("Atribuição por índice inválida: não dá para atribuir em {ta} com índice {tb}. Use lista[inteiro], texto[inteiro] ou dicionário[chave]"), f, Some(pos)))),
         }
     })();
     match r { Ok(()) => RT_OK, Err(e) => err(e) }
