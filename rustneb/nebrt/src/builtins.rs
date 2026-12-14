@@ -291,7 +291,9 @@ pub fn install_builtins_into(g: &Env) {
                 Some(Value::Float(n))=>Ok(Value::Int(*n as i64)),
                 Some(Value::Str(s))=> s.trim().parse::<i64>().map(Value::Int).map_err(|_| NativeError::Msg(format!("não é possível converter '{}' para inteiro", s))),
                 Some(Value::Bool(b))=>Ok(Value::Int(if *b {1} else {0})),
-                _=>Err(NativeError::Msg("inteiro() argumento inválido".to_string()))
+                Some(Value::Null)=>Err(NativeError::Msg("inteiro() recebeu nulo: entrada() ficou sem linha para ler. O campo Entrada tem menos linhas do que o programa lê: confira quantas vezes o programa chama entrada() e preencha o campo Entrada".to_string())),
+                None=>Err(NativeError::Msg("inteiro() espera 1 argumento".to_string())),
+                Some(outro)=>Err(NativeError::Msg(format!("inteiro() argumento inválido: recebeu {}; esperado texto numérico ou número", outro.type_name_pt())))
             }
         })));
         g.define("texto", Value::Native(Rc::new(|args| { Ok(Value::Str(stringify(args.get(0).unwrap_or(&Value::Null)))) })));
@@ -518,7 +520,9 @@ pub fn install_stdlib_into(g: &Env) {
                     if let Ok(n) = t.parse::<i64>() { return Ok(Value::Int(n)); }
                     t.parse::<f64>().map(Value::Float).map_err(|_| NativeError::Msg(format!("não é possível converter '{}' para número", s)))
                 }
-                _ => Err(NativeError::Msg("número() argumento inválido".to_string())),
+                Some(Value::Null) => Err(NativeError::Msg("número() recebeu nulo: entrada() ficou sem linha para ler. O campo Entrada tem menos linhas do que o programa lê: confira quantas vezes o programa chama entrada() e preencha o campo Entrada".to_string())),
+                None => Err(NativeError::Msg("número() espera 1 argumento".to_string())),
+                Some(outro) => Err(NativeError::Msg(format!("número() argumento inválido: recebeu {}; esperado texto numérico ou número", outro.type_name_pt()))),
             }
         }));
         def("real", Rc::new(|args| {
